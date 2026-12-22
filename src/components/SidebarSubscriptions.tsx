@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 单条节目和信息源退订使用 SubscriptionRemoveDialog。List 借用侧栏滚动视口。appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
- * [OUTPUT]: 订阅列表按 28 pt 估算行高，选中行跟随主题色。订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
+ * [OUTPUT]: 按形态分组为文章（含 HN 速读）、播客、视频与动态。订阅列表按 28 pt 估算行高，选中行跟随主题色。订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
  * [POS]: Sidebar 的「订阅」核心区块，按“主题与人”统一组织所有订阅源（形态筛选交由中间栏 StreamList），严格保持零左竖线与零悬停抖动
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -81,6 +81,8 @@ import {
   folderBucketKey,
   makeSubKey,
   resolveSidebarDrop,
+  SIDEBAR_MODALITY_GROUPS,
+  sidebarModalityOf,
   sortSidebarFolders,
   sortSidebarItems,
   type MeasuredDropTarget,
@@ -468,25 +470,23 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
 
   const flatKindGroups = computed(() => {
     const items = orderedFlatMembers();
-    const media = items.filter((m) => m.kind === "show");
-    const articles = items.filter((m) => m.kind === "rss" || m.kind === "qiaomu");
-    const socials = items.filter((m) => m.kind === "social");
-    const showHnInSocial =
-      isSidebarModuleVisible(sipSettings(), "hn") && !pinnedSet().has(PIN_HN_KEY);
-    return [
-      { id: "media", label: "音视频", items: media, hasHn: false },
-      { id: "article", label: "文章", items: articles, hasHn: false },
-      { id: "social", label: "动态", items: socials, hasHn: showHnInSocial },
-    ].filter((g) => g.items.length > 0 || g.hasHn);
+    // Hacker News 速读属于阅读，放进「文章」组。
+    const showHn = isSidebarModuleVisible(sipSettings(), "hn") && !pinnedSet().has(PIN_HN_KEY);
+    return SIDEBAR_MODALITY_GROUPS.map((g) => ({
+      id: g.id,
+      label: g.label,
+      items: items.filter((m) => sidebarModalityOf(m) === g.id),
+      hasHn: g.id === "article" && showHn,
+    })).filter((g) => g.items.length > 0 || g.hasHn);
   });
 
   const editModalityBuckets = computed(() => {
     const all = allFlatMembers();
-    return [
-      { id: "media", label: "音视频", keys: all.filter((m) => m.kind === "show").map((m) => m.subKey) },
-      { id: "article", label: "文章", keys: all.filter((m) => m.kind === "rss" || m.kind === "qiaomu").map((m) => m.subKey) },
-      { id: "social", label: "动态", keys: all.filter((m) => m.kind === "social").map((m) => m.subKey) },
-    ].filter((g) => g.keys.length > 0);
+    return SIDEBAR_MODALITY_GROUPS.map((g) => ({
+      id: g.id,
+      label: g.label,
+      keys: all.filter((m) => sidebarModalityOf(m) === g.id).map((m) => m.subKey),
+    })).filter((g) => g.keys.length > 0);
   });
 
   function orderedQiaomuByDivider(div: string): SidebarMember[] {
@@ -866,7 +866,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
             onSelect: () => void setSidebarSubGrouping("flat"),
           },
           {
-            label: "按形态分组（音视频 / 文章 / 动态）",
+            label: "按形态分组（文章 / 播客 / 视频 / 动态）",
             checked: subGrouping() === "kind",
             onSelect: () => void setSidebarSubGrouping("kind"),
           },

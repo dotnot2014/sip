@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on types (MediaShow, ObsidianSource, PersonalFeed, QiaomuSource, SidebarSortMode)
- * [OUTPUT]: exports SidebarSubKind, SidebarMember, SidebarDragItem, MeasuredDropTarget, ResolvedDrop, makeSubKey, folderBucketKey, branchBucketKey, sortSidebarItems, sortSidebarFolders, computeReorderedKeys, resolveSidebarDrop
+ * [OUTPUT]: exports SidebarSubKind, SidebarMember, SidebarDragItem, MeasuredDropTarget, ResolvedDrop, makeSubKey, folderBucketKey, branchBucketKey, sortSidebarItems, sortSidebarFolders, computeReorderedKeys, resolveSidebarDrop, SidebarModality, SIDEBAR_MODALITY_GROUPS, sidebarModalityOf (按形态分组：文章 / 播客 / 视频 / 动态)
  * [POS]: Pure sorting, bucket indexing, and drag-and-drop hit-testing engine for SidebarSubscriptions and tests
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -76,6 +76,28 @@ export type ResolvedDrop =
       action: "ungroup-sub";
       bucket: string;
     };
+
+export type SidebarModality = "article" | "podcast" | "video" | "social";
+
+/** 按形态分组的展示顺序与标题。 */
+export const SIDEBAR_MODALITY_GROUPS: { id: SidebarModality; label: string }[] = [
+  { id: "article", label: "文章" },
+  { id: "podcast", label: "播客" },
+  { id: "video", label: "视频" },
+  { id: "social", label: "动态" },
+];
+
+const VIDEO_SHOW_KINDS = new Set(["youtube", "bilibili", "ted", "video"]);
+
+/** 订阅成员归属的形态：节目按来源区分播客与视频，其余按订阅类型。 */
+export function sidebarModalityOf(m: Pick<SidebarMember, "kind" | "rawShow">): SidebarModality | null {
+  if (m.kind === "show") {
+    return VIDEO_SHOW_KINDS.has(String(m.rawShow?.kind || "").toLowerCase()) ? "video" : "podcast";
+  }
+  if (m.kind === "rss" || m.kind === "qiaomu") return "article";
+  if (m.kind === "social") return "social";
+  return null;
+}
 
 export function makeSubKey(kind: SidebarSubKind, id: string): string {
   return `${kind}:${id}`;

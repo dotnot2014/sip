@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SidebarOrder.tsx 提供隔离侧栏测试窗口。sidebarOrder.ts 提供纯排序与拖拽命中计算函数。
- * [OUTPUT]: 验证侧栏分组默认折叠、四维排序切换、本地多文件夹添加，以及拖拽排序/跨组移入/移出分组纯函数。
+ * [OUTPUT]: 验证侧栏分组默认折叠、按形态分为文章/播客/视频、四维排序切换、本地多文件夹添加，以及拖拽排序/跨组移入/移出分组纯函数。
  * [POS]: 侧栏「订阅」层级重构、排序与多本地 Obsidian 文件夹回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,6 +10,8 @@ import {
   computeReorderedKeys,
   folderBucketKey,
   resolveSidebarDrop,
+  SIDEBAR_MODALITY_GROUPS,
+  sidebarModalityOf,
   sortSidebarFolders,
   sortSidebarItems,
   type MeasuredDropTarget,
@@ -319,4 +321,18 @@ test("频道与分组右键菜单保持极简层级，二级子菜单包含分�
   expect(folderTopLevel).not.toContain("下移分组");
   expect(folderTopLevel).not.toContain("管理分组…");
   await app.closeMenu();
+});
+
+test("按形态分组把订阅分成文章、播客、视频与动态", () => {
+  const show = (kind: string) => ({ kind: "show" as const, rawShow: { kind } as any });
+  expect(SIDEBAR_MODALITY_GROUPS.map((g) => g.label)).toEqual(["文章", "播客", "视频", "动态"]);
+  expect(sidebarModalityOf({ kind: "rss" })).toBe("article");
+  expect(sidebarModalityOf({ kind: "qiaomu" })).toBe("article");
+  expect(sidebarModalityOf(show("xiaoyuzhou"))).toBe("podcast");
+  expect(sidebarModalityOf(show("podcast"))).toBe("podcast");
+  expect(sidebarModalityOf(show("qiaomu"))).toBe("podcast");
+  expect(sidebarModalityOf(show("youtube"))).toBe("video");
+  expect(sidebarModalityOf(show("bilibili"))).toBe("video");
+  expect(sidebarModalityOf(show("TED"))).toBe("video");
+  expect(sidebarModalityOf({ kind: "social" })).toBe("social");
 });
