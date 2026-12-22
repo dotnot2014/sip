@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on AudioPlayer and signal from "nsh", sipApi from ../api/client, unifiedSettings and sipSettings from ../store/appStore, ttsCatalog, and ttsText
- * [OUTPUT]: exports singleton sipTts (SipTtsController) providing single-active-session coordination, LRU audio caching, concurrent deduplication, adaptive prefetching (1 cloud / 3 local), live rate adjustment, paused seeking, and lossless voice audition/preview
+ * [OUTPUT]: exports singleton sipTts (SipTtsController) providing single-active-session coordination, LRU audio caching, concurrent deduplication, early adaptive prefetching started when a segment is ready (2 cloud / 3 local), live rate adjustment (re-applied after each segment starts; saved rate re-read at session start until changed in-app), paused seeking, and lossless voice audition/preview
  * [POS]: Central TTS playback controller shared by BookReaderWorkspace, DeepReader, ArticleReader, and TtsVoicePopover
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -93,6 +93,8 @@ export class SipTtsController {
   private selectionOnly = false;
   private deferred = false;
   private savedForPreview: SavedPreviewSession | null = null;
+  /** 用户本次运行中手动调过语速；否则每次开播都重新读取已保存的语速（构造时设置往往尚未加载）。 */
+  private rateTouched = false;
 
   constructor() {
     this.rate.set(initialRate());
@@ -218,7 +220,9 @@ export class SipTtsController {
     const nextRate =
       typeof opts.rate === "number" && opts.rate >= 0.5 && opts.rate <= 2
         ? opts.rate
-        : this.rate();
+        : this.rateTouched
+          ? this.rate()
+          : initialRate();
 
     this.ownerId.set(opts.ownerId);
     this.items.set(opts.items);
@@ -283,6 +287,15 @@ export class SipTtsController {
       const url = await this.synthesizeOne(prof, item.text);
       if (gen !== this.generation) return;
 
+      // Prefetch as soon as this segment is ready (not after play starts), so the next
+      // segments synthesize while this one plays: 3 ahead for local models, 2 for cloud.
+      if (this.ownerId() !== PREVIEW_OWNER_ID) {
+        const ahead = prof.engine === "local" ? 3 : 2;
+        for (let offset = 1; offset <= ahead && list[idx + offset]; offset++) {
+          void this.synthesizeOne(prof, list[idx + offset].text).catch(() => {});
+        }
+      }
+
       // Pre-warm next sentence on local models at faster playback rates
       if (prof.engine === "local" && this.rate() > 1 && list[idx + 1]) {
         await this.synthesizeOne(prof, list[idx + 1].text).catch(() => {});
@@ -317,16 +330,11 @@ export class SipTtsController {
         return;
       }
 
+      // 部分平台在 play() 时把速率重置为 1.0，开播后再套一次当前语速。
+      this.applyRate(audio);
       this.state.set("playing");
       this.recordRecentVoice(prof);
 
-      // Adaptive speculative prefetch: 3 ahead for local models, 1 ahead for cloud/edge/macos
-      if (this.ownerId() !== PREVIEW_OWNER_ID) {
-        const ahead = prof.engine === "local" ? 3 : 1;
-        for (let offset = 1; offset <= ahead && list[idx + offset]; offset++) {
-          void this.synthesizeOne(prof, list[idx + offset].text).catch(() => {});
-        }
-      }
     } catch (e) {
       if (gen !== this.generation) return;
       this.releasePlayer();
@@ -401,7 +409,10 @@ export class SipTtsController {
       }
       const gen = this.generation;
       this.state.set("playing");
-      void this.player.play().catch((err) => {
+      const player = this.player;
+      void player.play().then(() => {
+        if (gen === this.generation) this.applyRate(player);
+      }).catch((err) => {
         if (gen !== this.generation) return;
         this.state.set("error");
         this.error.set(String(err?.message || err));
@@ -411,9 +422,16 @@ export class SipTtsController {
 
   setRate(next: number): void {
     const clamped = Math.max(0.5, Math.min(2.0, Number(next) || 1.0));
+    this.rateTouched = true;
     this.rate.set(clamped);
-    if (this.player) {
-      this.player.rate = clamped;
+    if (this.player) this.applyRate(this.player);
+  }
+
+  private applyRate(player: AudioPlayer): void {
+    try {
+      if (player.rate !== this.rate()) player.rate = this.rate();
+    } catch {
+      // 播放器已释放或平台不支持变速时忽略
     }
   }
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_server 提供本机监听器、鉴权规则和 JSON-RPC 分派。Hyper 负责 HTTP/1 消息边界。
- * [OUTPUT]: Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
+ * [OUTPUT]: 视频链接剪藏跳过网页正文抽取，交给音视频库。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
  * [POS]: MCP、剪藏和书签共享本机 HTTP 服务。解析与读写鉴权按请求执行。连接结束时先关闭发送端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -360,7 +360,11 @@ async fn clipper(
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .unwrap_or_default();
-                if !has_md && !raw_html.trim().is_empty() && !url_str.trim().is_empty() {
+                if !has_md
+                    && !raw_html.trim().is_empty()
+                    && !url_str.trim().is_empty()
+                    && !crate::web_clipper::is_clip_media_url(&url_str)
+                {
                     match crate::readability::extract_from_html(&raw_html, &url_str) {
                         Ok(ext) => {
                             if let Some(obj) = v.as_object_mut() {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", ttsText, and ttsCatalog
- * [OUTPUT]: verifies Markdown/HTML speech cleaning, adaptive engine chunking, fingerprint progress resume, recent-8 deduplication, word-timing estimation, and voice label formatting
+ * [OUTPUT]: verifies Markdown/HTML speech cleaning, AI answer fence stripping, adaptive engine chunking, fingerprint progress resume, recent-8 deduplication, word-timing estimation, and voice label formatting
  * [POS]: Automated regression suite guarding Sip's unified read-aloud TTS architecture
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,9 @@ import {
   cleanHtmlForSpeech,
   cleanMarkdownForSpeech,
   estimateWordMarks,
+  extractAnswerSpeechSentences,
   extractArticleSpeechSentences,
+  packSpeechSentences,
   getSavedTtsIndex,
   markIndexAtTime,
   rememberTtsProgress,
@@ -93,8 +95,12 @@ test("extractArticleSpeechSentences handles long articles beyond 900 chars witho
     engine: "edge",
   });
   expect(sentences[0]).toBe("长文测试");
-  expect(sentences.length).toBe(41);
-  expect(sentences[40]).toContain("第 40 段");
+  const joined = sentences.join("");
+  for (let i = 1; i <= 40; i++) expect(joined).toContain(`第 ${i} 段`);
+  // 云端引擎把短句合并成较长的段落，减少请求和段间停顿
+  expect(sentences.length < 41).toBe(true);
+  expect(sentences.slice(1).every((s) => s.length <= 160)).toBe(true);
+  expect(sentences[sentences.length - 1]).toContain("第 40 段");
 });
 
 test("speechFingerprint + progress resume matches exact content and resets when ended", () => {
@@ -144,4 +150,26 @@ test("ttsPreviewTextForVoice picks concise Chinese or English sample text by voi
   expect(ttsPreviewTextForVoice("edge", "zh-CN-YunxiNeural")).toBe(TTS_PREVIEW_ZH);
   expect(ttsPreviewTextForVoice("edge", "en-US-AriaNeural")).toBe(TTS_PREVIEW_EN);
   expect(ttsPreviewTextForVoice("elevenlabs", "JBFqnCBsd6RMkjVDRZzb")).toBe(TTS_PREVIEW_EN);
+});
+
+test("extractAnswerSpeechSentences 只读 AI 回答正文，跳过图解和代码块", () => {
+  const answer = [
+    "## 结论",
+    "通用模型决定上限。稳定运营决定下限。",
+    "```mindmap",
+    "# 不应被读出",
+    "```",
+    "详见 [原文](https://example.com/a)。",
+  ].join("\n");
+  const cloud = extractAnswerSpeechSentences(answer, "edge");
+  expect(cloud.join("|")).toBe("结论。通用模型决定上限。稳定运营决定下限。详见 原文。");
+  expect(extractAnswerSpeechSentences("```svg\n<svg/>\n```", "edge").length).toBe(0);
+  expect(extractAnswerSpeechSentences(answer, "local").every((s) => s.length <= 40)).toBe(true);
+});
+
+test("packSpeechSentences 合并短句、保留长度上限，并给无标点标题补停顿", () => {
+  expect(packSpeechSentences(["标题", "第一句。", "Second line"], 160)).toEqual(["标题。第一句。Second line"]);
+  expect(packSpeechSentences(["Heading", "Body."], 160)).toEqual(["Heading. Body."]);
+  expect(packSpeechSentences(["甲。", "乙。", "丙。"], 4)).toEqual(["甲。乙。", "丙。"]);
+  expect(packSpeechSentences(["a", "b"], 0)).toEqual(["a", "b"]);
 });

@@ -27,6 +27,7 @@ import {
   Text,
   View,
   WebView,
+  untracked,
   type WebViewRef,type ViewRef,type Bounds,Overlay,
 } from "nsh";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
@@ -319,6 +320,13 @@ export function BookReaderWorkspace() {
   // ── Read-Aloud TTS Transport State (powered by shared sipTts) ─────────────
   const ttsOpen = signal(false);
   const ttsHasNextSection = signal(false);
+  // 其他朗读源（如 AI 回答）接管共享 sipTts 时收起本页朗读条，避免误控别人的会话。
+  let lastTtsOwner: string | null = null;
+  effect(() => {
+    const owner = sipTts.ownerId();
+    if (owner && owner !== BOOK_TTS_OWNER && owner !== "__tts_preview__" && owner !== lastTtsOwner && untracked(ttsOpen)) ttsOpen.set(false);
+    lastTtsOwner = owner;
+  });
   const ttsSelectionScope = signal(false);
 
   let lastEscTick = escapeDismissTick();

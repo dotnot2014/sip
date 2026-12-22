@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ttsCatalog 提供系统音色。depends on nsh primitives (cleanup, PanResponder, signal, Text, View), appStore, ttsCatalog, ttsController, Icons, PlaybackControls, Popup, SipSpinner, SipTooltip, TtsVoicePopover
- * [OUTPUT]: exports TtsTransportBar zero-jitter unified read-aloud bar with sentence slider (drag preview, release commit), paused seeking, permanent follow/locate control, searchable voice picker, and live rate switching
+ * [OUTPUT]: 可选连播开关与随机下一篇按钮；状态提示可点击定位。 exports TtsTransportBar zero-jitter unified read-aloud bar with sentence slider (drag preview, release commit), paused seeking, permanent follow/locate control, searchable voice picker, and live rate switching
  * [POS]: Shared read-aloud transport bar mounted in BookReaderWorkspace, ArticleReader, and DeepReader
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,6 +18,7 @@ import {
   Play,
   RotateCcw,
   Settings,
+  Shuffle,
   SkipBack,
   SkipForward,
   Square,
@@ -44,8 +45,13 @@ export interface TtsTransportBarProps {
   onRestart?: () => void;
   /** Optional callback after selecting a new voice profile */
   onProfileChange?: (profile: TtsProfile) => void;
-  /** Optional helper hint on the right side of the status row */
+  /** Optional helper hint on the right side of the status row (clicking it calls onLocate) */
   statusHint?: string;
+  /** Optional auto-continue toggle: after finishing, jump to a random next item */
+  autoNext?: () => boolean;
+  onToggleAutoNext?: () => void;
+  /** Optional "next item" action (skip the rest and continue with the next article) */
+  onNextItem?: () => void;
 }
 
 export function TtsTransportBar(props: TtsTransportBarProps) {
@@ -338,6 +344,52 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             </View>
           </If>
 
+          <If when={Boolean(props.onToggleAutoNext)}>
+            <View
+              testID="read-auto-next"
+              role="button"
+              accessibilityLabel={props.autoNext?.() ? "关闭读完自动续播" : "开启读完自动续播"}
+              tooltip={
+                <SipTooltip
+                  label={() =>
+                    props.autoNext?.()
+                      ? "连播已开：读完随机接下一篇大白话讲解"
+                      : "连播已关：读完就停"
+                  }
+                />
+              }
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
+              class={
+                props.autoNext?.()
+                  ? "h-7 px-2 flex-row items-center gap-1 rounded-md bg-sip-dot/12 hover:bg-sip-dot/20 active:opacity-75"
+                  : "h-7 px-2 flex-row items-center gap-1 rounded-md hover:bg-accent active:opacity-75"
+              }
+              onPress={() => props.onToggleAutoNext?.()}
+            >
+              <Ico icon={Shuffle} size={12.5} class={props.autoNext?.() ? SIP_ACCENT.icon : "text-muted-foreground"} />
+              <If when={!props.compact}>
+                <Text class={props.autoNext?.() ? "text-[11px] font-medium text-foreground" : "text-[11px] text-muted-foreground"}>
+                  连播
+                </Text>
+              </If>
+            </View>
+          </If>
+
+          <If when={Boolean(props.onNextItem)}>
+            <View
+              testID="read-next-item"
+              role="button"
+              accessibilityLabel="随机换下一篇"
+              tooltip={<SipTooltip label="跳过本篇，随机读下一篇大白话讲解" />}
+              activeStyle={sipIconPressStyle(false)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
+              class={iconBtn}
+              onPress={() => props.onNextItem?.()}
+            >
+              <Ico icon={SkipForward} size={13.5} class={SIP_ACCENT.icon} />
+            </View>
+          </If>
+
           <View
             role="button"
             accessibilityLabel="朗读与音色设置"
@@ -411,7 +463,14 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
         </View>
 
         <If when={Boolean(props.statusHint)}>
-          <Text class="text-[10.5px] text-muted-foreground">{props.statusHint}</Text>
+          <View
+            role="button"
+            style={{ cursor: props.onLocate ? "pointer" : "default", flexShrink: 1 }}
+            class="rounded px-1 py-0.5 hover:bg-accent/50 active:opacity-75 max-w-[260px]"
+            onPress={() => props.onLocate?.()}
+          >
+            <Text class="text-[10.5px] text-muted-foreground line-clamp-1">{props.statusHint}</Text>
+          </View>
         </If>
       </View>
 

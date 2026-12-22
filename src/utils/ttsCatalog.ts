@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopPlatform 统一系统识别。depends on sipApi from ../api/client, unifiedSettings from ../store/appStore, and MacOsVoiceItem from ../types
- * [OUTPUT]: 设置与朗读弹窗共用系统音色和一次进行中的查询。exports TTS_VOICE_CATALOG (voices + selectable models), OPENAI_VOICES, TtsProfile, TtsModelOption, TtsRecentChoice, ttsPreviewTextForVoice, engine readiness & model-option helpers, voice label resolution, recent-choice LRU management (max 8, credential-free), and unified TTS settings persistence
+ * [OUTPUT]: 设置与朗读弹窗共用系统音色和一次进行中的查询。保存语速时同步写入 sip.readRate。exports TTS_VOICE_CATALOG (voices + selectable models), OPENAI_VOICES, TtsProfile, TtsModelOption, TtsRecentChoice, ttsPreviewTextForVoice, engine readiness & model-option helpers, voice label resolution, recent-choice LRU management (max 8, credential-free), and unified TTS settings persistence
  * [POS]: Single source of truth for TTS voice/model catalogs, active profile resolution, preview sample copy, and recent voice history across SettingsVoicePanel, TtsVoicePopover, and SipTtsController
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -438,10 +438,14 @@ export async function persistTtsProfile(profile: TtsProfile, opts?: { rate?: num
       },
     },
   };
-  if (typeof opts?.rate === "number" && opts.rate >= 0.5 && opts.rate <= 2) {
-    nextSubcast.ttsRate = opts.rate;
-  }
-  const saved = await sipApi.saveSettings({ subcast: nextSubcast });
+  const hasRate = typeof opts?.rate === "number" && opts.rate >= 0.5 && opts.rate <= 2;
+  if (hasRate) nextSubcast.ttsRate = opts!.rate;
+  // 朗读优先读取 sip.readRate，设置页改语速时一并写入，避免两处语速互相遮挡。
+  const saved = await sipApi.saveSettings(
+    hasRate && u.sip
+      ? { subcast: nextSubcast, sip: { ...u.sip, readRate: opts!.rate } }
+      : { subcast: nextSubcast }
+  );
   unifiedSettings.set(saved);
 }
 

@@ -122,6 +122,7 @@ import { ActivityCenterDialog } from "./ActivityCenterDialog";
 import { AiMemoryDialog } from "./AiMemoryDialog";
 import { AiArtifactModal } from "./AiArtifactModal";
 import { BriefingMiniPlayer } from "./BriefingMiniPlayer";
+import { ReadAloudMiniBar } from "./ReadAloudMiniBar";
 import { BriefingPictorialDialog } from "./BriefingPictorialDialog";
 import { openActivityCenter } from "../store/activity";
 import {
@@ -1259,6 +1260,8 @@ export function SipShell(props: PosterOptions = {}) {
 
       {/* Persistent Daily Briefing Mini Player (continues playing across views) */}
       <BriefingMiniPlayer walking={walking} />
+      {/* Article / AI answer read-aloud keeps playing in the background across views */}
+      <ReadAloudMiniBar />
       <BriefingPictorialDialog />
 
       <AgentCliUpdateFailedDialog />

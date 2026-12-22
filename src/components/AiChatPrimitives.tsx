@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, appStore.notify
- * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。exports AiThinkingPill, AiQuestionNavRail, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
+ * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。回答操作栏可用当前音色朗读并停止回答，离开视图后继续后台播放。exports AiThinkingPill, AiQuestionNavRail, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,11 +24,17 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Square,
   Trash2,
+  Volume2,
   X,
   Zap,
   Ico,
 } from "./Icons";
+import { sipTts } from "../utils/ttsController";
+import { resolveActiveTtsProfile } from "../utils/ttsCatalog";
+import { extractAnswerSpeechSentences } from "../utils/ttsText";
+import { setInlineTtsHost } from "../store/readAloud";
 import { ChatModelPicker } from "./ChatModelPicker";
 import { Popup, popupAnchor } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
@@ -686,6 +692,8 @@ export function AiSourceStack(props: {
 }
 
 /** Designme.dev-style unified Answer Action Bar (Copy, Draw Diagram, Regenerate, Save Note). */
+let answerTtsSeq = 0;
+
 export function AiAnswerActionBar(props: {
   modelLabel?: () => string;
   content: () => string;
@@ -710,6 +718,37 @@ export function AiAnswerActionBar(props: {
       ratioMenuOpen.set(false);
     }
   });
+
+  const ttsOwner = `ai-answer:${++answerTtsSeq}`;
+  const ttsState = () => (sipTts.isOwner(ttsOwner) ? sipTts.state() : "idle");
+  const ttsActive = () => ["loading", "playing", "paused"].includes(ttsState());
+  let reportedTtsError = false;
+  effect(() => {
+    if (ttsState() !== "error") {
+      reportedTtsError = false;
+      return;
+    }
+    if (reportedTtsError) return;
+    reportedTtsError = true;
+    notify(`朗读失败：${sipTts.error() || "语音合成不可用"}`);
+  });
+  // 回答离开视图后朗读继续在后台播放，由全局迷你朗读条接管控制。
+  setInlineTtsHost(ttsOwner, true);
+  cleanup(() => setInlineTtsHost(ttsOwner, false));
+
+  function handleReadAloud() {
+    if (ttsActive()) {
+      sipTts.stop(ttsOwner);
+      return;
+    }
+    const profile = resolveActiveTtsProfile();
+    const sentences = extractAnswerSpeechSentences(props.content(), profile.engine);
+    if (!sentences.length) {
+      notify("这条回答没有可朗读的文字");
+      return;
+    }
+    sipTts.start({ ownerId: ttsOwner, items: sentences.map((text) => ({ text })), profile });
+  }
 
   function handleCopy() {
     void Clipboard.write({ text: props.content() });
@@ -882,6 +921,31 @@ export function AiAnswerActionBar(props: {
             <Text class="text-[10px] text-muted-foreground">存笔记</Text>
           </View>
         </If>
+
+        <View
+          testID="ai-answer-read-aloud"
+          onPress={handleReadAloud}
+          role="button"
+          accessibilityLabel={ttsActive() ? "停止朗读" : "朗读回答"}
+          activeStyle={sipPressStyle(false, 0.94)}
+          style={{ cursor: "pointer", ...sipButtonTransition() }}
+          class={
+            ttsActive()
+              ? "flex-row items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 hover:bg-primary/15"
+              : "flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+          }
+        >
+          <SipTooltip label={ttsActive() ? "停止朗读这条回答" : "用当前朗读音色读出这条回答"} />
+          <If
+            when={ttsState() === "loading"}
+            else={<Ico icon={ttsActive() ? Square : Volume2} size={10} class={ttsActive() ? SIP_ACCENT.icon : "text-muted-foreground"} />}
+          >
+            <SipSpinner size={10} color={SIP_ACCENT.mark} />
+          </If>
+          <Text class={ttsActive() ? "text-[10px] font-medium text-foreground" : "text-[10px] text-muted-foreground"}>
+            {ttsState() === "loading" ? "准备中…" : ttsActive() ? "停止" : "朗读"}
+          </Text>
+        </View>
 
         <View
           onPress={handleCopy}

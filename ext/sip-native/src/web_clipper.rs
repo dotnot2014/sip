@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [OUTPUT]: exports is_clip_media_url (YouTube/B 站视频剪藏直接进音视频库), resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -82,6 +82,24 @@ fn choose_clip_md_path(clip_dir: &Path, clean_title: &str, url: &str) -> PathBuf
     } else {
         candidate
     }
+}
+
+/// 剪藏时应直接导入音视频库的单个视频链接（YouTube 视频/Shorts/直播、B 站视频）。
+pub fn is_clip_media_url(url: &str) -> bool {
+    if subcast_core::feeds::youtube_video_id(url).is_some() {
+        return true;
+    }
+    let low = url.trim().to_ascii_lowercase();
+    let Some(rest) = low
+        .strip_prefix("https://")
+        .or_else(|| low.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let path = &rest[host.len()..];
+    (host == "b23.tv" && path.len() > 1)
+        || ((host == "bilibili.com" || host.ends_with(".bilibili.com")) && path.starts_with("/video/"))
 }
 
 pub fn default_clip_folder() -> PathBuf {
@@ -929,12 +947,25 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    if kind == "media" && raw_md.is_empty() {
+    // 视频页（YouTube / B 站单集）即使扩展附带了模板 Markdown，也进音视频库，
+    // 这样才能拿到字幕、转写和精读，而不是一篇只有嵌入框的空壳网页。
+    if (kind == "media" && raw_md.is_empty()) || is_clip_media_url(&url) {
         let media_res = crate::media::subscribe_media(state, &url).await?;
+        let title = media_res["episode"]["title"]
+            .as_str()
+            .or_else(|| media_res["show"]["title"].as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| non_empty_str(payload, "title"))
+            .unwrap_or(&url)
+            .to_string();
         return Ok(json!({
             "ok": true,
             "kind": "media",
+            "title": title,
             "url": url,
+            "folderName": "音视频",
+            "imageCount": 0,
+            "highlightsImported": 0,
             "media": media_res,
             "openedInSip": open_in_sip,
         }));
@@ -1163,6 +1194,29 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn video_pages_are_clipped_into_the_media_library() {
+        for url in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.bilibili.com/video/BV1GJ411x7h7/?spm_id_from=333",
+            "https://b23.tv/abc123",
+        ] {
+            assert!(is_clip_media_url(url), "{url} 应作为视频导入");
+        }
+        for url in [
+            "https://www.youtube.com/@lexfridman",
+            "https://www.youtube.com/results?search_query=rust",
+            "https://space.bilibili.com/123",
+            "https://example.com/video/1",
+            "https://x.com/vista8/status/123",
+            "https://notbilibili.com/video/BV1",
+        ] {
+            assert!(!is_clip_media_url(url), "{url} 不应作为视频导入");
+        }
+    }
     use super::*;
 
     #[test]

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on sipApi from ../api/client and unifiedSettings from ../store/appStore
- * [OUTPUT]: exports cleanMarkdownForSpeech, cleanHtmlForSpeech, splitSpeechSentences, extractArticleSpeechSentences, speechFingerprint, estimateWordMarks, markIndexAtTime, and persistent LRU ttsProgress helpers
+ * [OUTPUT]: exports cleanMarkdownForSpeech, cleanHtmlForSpeech, splitSpeechSentences, extractArticleSpeechSentences, extractAnswerSpeechSentences, packSpeechSentences (cloud 160-char chunks), speechFingerprint, estimateWordMarks, markIndexAtTime, and persistent LRU ttsProgress helpers
  * [POS]: Shared speech text preparation, adaptive chunking (cloud 240 chars vs local 40-char clauses), fingerprint-verified progress resume, and word-timing estimation adapted from qiaomu-audio
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -256,6 +256,38 @@ export function cleanHtmlForSpeech(html: string): string {
     .trim();
 }
 
+/** Max characters per synthesized chunk after packing; local models keep their short clauses. */
+export function packLengthForEngine(engine: string): number {
+  return engine === "local" ? 0 : 160;
+}
+
+/**
+ * Packs consecutive short sentences into larger chunks so cloud TTS makes fewer requests
+ * and the player crosses fewer segment boundaries (each clip carries its own lead/tail silence).
+ */
+export function packSpeechSentences(sentences: string[], maxLength: number): string[] {
+  if (maxLength <= 0) return sentences;
+  const out: string[] = [];
+  let buf = "";
+  for (const s of sentences) {
+    if (!buf) {
+      buf = s;
+      continue;
+    }
+    // Headings and list items carry no terminal punctuation: add one so the voice still pauses.
+    const cjk = /[\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]$/.test(buf);
+    const ended = /[。！？.!?；;：:，,、…」』"”'’）)]$/.test(buf);
+    const sep = ended ? (cjk ? "" : " ") : cjk ? "。" : ". ";
+    if (buf.length + sep.length + s.length <= maxLength) buf += sep + s;
+    else {
+      out.push(buf);
+      buf = s;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
 export function chunkingForEngine(engine: string): { maxLength: number; clauses: boolean } {
   return engine === "local"
     ? { maxLength: 40, clauses: true }
@@ -306,7 +338,10 @@ export function extractArticleSpeechSentences(
 ): string[] {
   const cleaned = opts.isHtml ? cleanHtmlForSpeech(raw) : cleanMarkdownForSpeech(raw);
   const { maxLength, clauses } = chunkingForEngine(opts.engine || "edge");
-  const body = splitSpeechSentences(cleaned, { maxLength, clauses });
+  const body = packSpeechSentences(
+    splitSpeechSentences(cleaned, { maxLength, clauses }),
+    packLengthForEngine(opts.engine || "edge")
+  );
   const title = (opts.title || "").replace(/\s+/g, " ").trim();
   if (title && WORD.test(title)) {
     // Avoid duplicating title if the first sentence is identical
@@ -315,6 +350,15 @@ export function extractArticleSpeechSentences(
     }
   }
   return body;
+}
+
+/** Speakable sentences for an AI chat answer: drops artifact/code fences, keeps prose only. */
+export function extractAnswerSpeechSentences(markdown: string, engine = "edge"): string[] {
+  const { maxLength, clauses } = chunkingForEngine(engine);
+  return packSpeechSentences(
+    splitSpeechSentences(cleanMarkdownForSpeech(markdown), { maxLength, clauses }),
+    packLengthForEngine(engine)
+  );
 }
 
 // ── Fingerprint & Persistent Progress (LRU 500, no article text stored) ──────

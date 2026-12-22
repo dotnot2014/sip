@@ -37,6 +37,17 @@ import { Menu } from "nsh/desktop";
 import { SelectionBar,selectionAction } from "./SelectionTools";
 import { FirstTouchQuickBar } from "./FirstTouchShowcase";
 import { TtsTransportBar } from "./TtsTransportBar";
+import {
+  ARTICLE_TTS_OWNER,
+  articleSpeechActive,
+  autoNextRewrite,
+  playNextRewriteNow,
+  readingArticle,
+  setAutoNextRewrite,
+  setInlineTtsHost,
+  startArticleSpeech,
+  stopArticleSpeech,
+} from "../store/readAloud";
 import { t } from "../utils/i18n";
 import { resolveActiveTtsProfile } from "../utils/ttsCatalog";
 import { sipTts } from "../utils/ttsController";
@@ -611,10 +622,13 @@ export function ArticleReader(props: {
     recordScroll(y, maxY);
     articleScrollRef.scrollTo({ y, animated: false });
   }
-  const ARTICLE_TTS_OWNER = "article-reader";
-  const ttsOpen = signal(false);
-  const ttsLoading = computed(() => ttsOpen() && sipTts.isOwner(ARTICLE_TTS_OWNER) && sipTts.state() === "loading");
-  const ttsPlaying = computed(() => ttsOpen() && sipTts.isOwner(ARTICLE_TTS_OWNER) && sipTts.state() === "playing");
+  // 文章朗读由全局会话持有：切换文章或离开阅读页后继续后台播放，读完随机续播下一篇大白话讲解。
+  const ttsOpen = articleSpeechActive;
+  const readingThis = () => readingArticle()?.id === activeArticle()?.id;
+  const ttsLoading = computed(() => ttsOpen() && readingThis() && sipTts.state() === "loading");
+  const ttsPlaying = computed(() => ttsOpen() && readingThis() && sipTts.state() === "playing");
+  setInlineTtsHost(ARTICLE_TTS_OWNER, true);
+  cleanup(() => setInlineTtsHost(ARTICLE_TTS_OWNER, false));
   let player: AudioPlayer | null = null;
   let loadedAudioUrl = "";
   let audioAnchorSec = 0;
@@ -625,7 +639,6 @@ export function ArticleReader(props: {
   cleanup(() => {
     readerMounted = false;
     cancelDismissTimer();
-    stopTts();
     if (player) {
       try {
         player.pause();
@@ -671,8 +684,7 @@ export function ArticleReader(props: {
   });
 
   function stopTts() {
-    sipTts.stop(ARTICLE_TTS_OWNER);
-    ttsOpen.set(false);
+    stopArticleSpeech();
   }
 
   let lastResetArticleId: string | null = null;
@@ -746,7 +758,6 @@ export function ArticleReader(props: {
         })
         .catch(() => {});
     }
-    stopTts();
     const url = art?.audioUrl ?? "";
     if (url !== loadedAudioUrl) {
       if (player) {
@@ -904,10 +915,9 @@ export function ArticleReader(props: {
       return;
     }
 
-    ttsOpen.set(true);
-    sipTts.start({
-      ownerId: ARTICLE_TTS_OWNER,
-      items: sentences.map((text) => ({ text })),
+    startArticleSpeech({
+      article: art,
+      sentences,
       index: startIdx,
       profile: prof,
       progressKey,
@@ -917,7 +927,7 @@ export function ArticleReader(props: {
   }
 
   function toggleReadAloud() {
-    if (ttsOpen() && sipTts.isOwner(ARTICLE_TTS_OWNER)) {
+    if (ttsOpen() && readingThis()) {
       stopTts();
       return;
     }
@@ -2869,7 +2879,15 @@ export function ArticleReader(props: {
       <If when={ttsOpen() && Boolean(activeArticle())}>
         <TtsTransportBar
           onClose={stopTts}
-          onRestart={() => startArticleReadAloud({ fromStart: true })}
+          onRestart={() => (readingThis() ? startArticleReadAloud({ fromStart: true }) : undefined)}
+          onLocate={() => {
+            const id = readingArticle()?.id;
+            if (id && !readingThis()) void openArticle(id);
+          }}
+          statusHint={readingThis() ? undefined : `正在读：${readingArticle()?.title ?? ""}`}
+          autoNext={autoNextRewrite}
+          onToggleAutoNext={() => setAutoNextRewrite(!autoNextRewrite())}
+          onNextItem={playNextRewriteNow}
         />
       </If>
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。recognition 读取本机默认模型。SIP_ACCENT 提供品牌橙。SettingsSegmentedTabs 与 SettingsSecretField 提供子标签切换与已保存密钥安全态。depends on nsh primitives (AudioPlayer, cleanup, computed, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore, ttsCatalog (TTS_VOICE_CATALOG, persistTtsProfile, ttsPreviewTextForVoice), Icons, SipArt (SipSpinner), SipButton, SipTooltip
- * [OUTPUT]: exports SettingsVoicePanel (ASR + TTS sub-tabs), SettingsAsrSection (local/cloud tabbed switcher), and SettingsTtsSection with state hydration, saved-key masking, click-to-preview voice chips with sequence-token cancellation, and automatic persistence on ready engines
+ * [OUTPUT]: 语速改动立即作用于正在进行的朗读，并以 sip.readRate 为准回显。exports SettingsVoicePanel (ASR + TTS sub-tabs), SettingsAsrSection (local/cloud tabbed switcher), and SettingsTtsSection with state hydration, saved-key masking, click-to-preview voice chips with sequence-token cancellation, and automatic persistence on ready engines
  * [POS]: Mounted as Settings › 语音与朗读 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import { toFileUrl } from "../utils/desktopFiles";
 import { AudioPlayer, cleanup, computed, effect, openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
+import { sipTts } from "../utils/ttsController";
 import {
   activeTasks,
   notify,
@@ -515,7 +516,10 @@ export function SettingsTtsSection() {
     selectedEngine.set(engine);
     selectedVoice.set(profile.voice);
     if (engine === "system") loadSystemVoices();
-    if (typeof s.ttsRate === "number" && s.ttsRate > 0) {
+    const readRate = Number(unifiedSettings()?.sip?.readRate);
+    if (Number.isFinite(readRate) && readRate >= 0.5 && readRate <= 2) {
+      ttsRate.set(readRate);
+    } else if (typeof s.ttsRate === "number" && s.ttsRate > 0) {
       ttsRate.set(s.ttsRate);
     }
   });
@@ -728,6 +732,7 @@ export function SettingsTtsSection() {
   function onPickRate(rate: number) {
     const wasPlaying = playingPreview();
     ttsRate.set(rate);
+    sipTts.setRate(rate);
     if (engineReady()) {
       void autoSaveTts(selectedEngine(), selectedVoice().trim(), rate);
       if (wasPlaying) {
