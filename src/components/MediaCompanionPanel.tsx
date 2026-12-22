@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
- * [OUTPUT]: 保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
  * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -560,10 +560,15 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     return -1;
   });
 
+  // 只在打开问答或切换单集时回到底部；单集详情原地刷新不能把用户拉回底部。
+  let lastChatResetKey = "";
   effect(() => {
     const isChat = shownTab() === "chat";
     const epId = props.detail().episode.id;
-    if (!isChat || !epId) return;
+    const key = isChat && epId ? epId : "";
+    if (key === lastChatResetKey) return;
+    lastChatResetKey = key;
+    if (!key) return;
     mediaChatScroll.resetToBottom();
   });
 

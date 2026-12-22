@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -492,12 +492,16 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
 
   // Snap to bottom of existing history when opening AI tab or switching book/session
   let lastBookIdForReset = "";
+  let lastChatResetKey = "";
   effect(() => {
     const isAi = props.tab() === "ai";
     const bid = props.book().id;
     const sid = activeSession()?.id ?? "";
-    if (!isAi || !bid) return;
-    void sid;
+    // 只在打开问答、切书或切会话时回到底部；书籍对象原地更新不能把用户拉回底部。
+    const key = isAi && bid ? `${bid}\u0000${sid}` : "";
+    if (key === lastChatResetKey) return;
+    lastChatResetKey = key;
+    if (!key) return;
     if (lastBookIdForReset && lastBookIdForReset !== bid) {
       pendingUserQuestion.set(null);
     }
