@@ -466,17 +466,15 @@ export function SocialVideoTab(props: { platform: ManagedVideoPlatform }) {
           when={filteredShows().length > 0}
           else={
             <View class="rounded-xl border border-dashed border-border py-8 px-4 items-center gap-1.5">
-              <Text class="text-[13px] font-medium text-foreground">
+              <Text class="text-[13px] font-medium text-foreground text-center">
                 {platformShows().length === 0
                   ? isYt()
-                    ? "还没有订阅 YouTube 频道"
-                    : "还没有订阅 B 站 UP 主"
-                  : "没有匹配的订阅"}
+                    ? "还没有订阅频道"
+                    : "还没有订阅 UP 主"
+                  : "没有匹配订阅"}
               </Text>
               <Text class="text-[12px] text-muted-foreground text-center">
-                {isYt()
-                  ? "登录后点击上方「导入订阅」，或前往「探索发现 → 视频与播客」搜索频道与视频。"
-                  : "扫码登录后点击上方「导入关注」，或前往「探索发现 → 视频与播客」搜索 UP 主与视频。"}
+                可点击上方导入，或去「探索发现」搜索
               </Text>
             </View>
           }

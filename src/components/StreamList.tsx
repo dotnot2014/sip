@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机文件操作文案。downloadEpisodeMedia 统一视频导出入口。savedCounts 提供各类收藏总数。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
- * [OUTPUT]: 列表顶部采用方案 2 顶栏合一设计，计数与筛选图标收进顶栏，仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，多标签/筛选芯片/搜索框无边框轻浮）。收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频并复用 `ArticleStreamRow`/`EpisodeStreamRow`，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and unified top header + filter popover
+ * [OUTPUT]: 剪藏入口按列表净宽收起导入文字。空列表用等宽竖排操作。列表顶部采用方案 2 顶栏合一设计，计数与筛选图标收进顶栏，仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，多标签/筛选芯片/搜索框无边框轻浮）。收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频并复用 `ArticleStreamRow`/`EpisodeStreamRow`，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and unified top header + filter popover
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -562,6 +562,13 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
   });
 
   const isClipsHub = computed(() => isClipsHubChannel(activeChannel()));
+  // 预留系统窗口按钮的空间。窄栏保留五个操作，数量由下方标签显示。
+  const headerLeft = () => (props.sidebarInline ?? sidebarVisible()) ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT;
+  const headerSpace = () => (props.width ?? streamWidth()) - headerLeft();
+  const compactClips = () => isClipsHub() && headerSpace() < 320;
+  const toolWidth = () => compactClips() ? 24 : SIP_LAYOUT.TOOLBAR_BTN_H;
+  const clipsTitle = () => headerSpace() < 218 || (compactClips() && t("nav.clipsAndImports").length > 5)
+    ? t("stream.clipsShort") : t("nav.clipsAndImports");
   const isClipsAll = computed(() => activeChannel().mode === "clips");
   const clipsArticlesTotal = computed(() =>
     obsidianSources().reduce((sum, s) => sum + Math.max(0, s.fileCount || 0), 0)
@@ -1456,18 +1463,20 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
           class="flex-row items-center justify-between gap-2 pr-3 border-b border-border"
           style={{
             height: SIP_LAYOUT.TOP_BAR_H,
-            paddingLeft: (props.sidebarInline ?? sidebarVisible()) ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
+            paddingLeft: headerLeft(),
           }}
         >
           <View class="flex-row items-baseline gap-1.5 flex-1 min-w-0">
-            <Text
-              testID="stream-header-title"
-              class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground"
-              style={{ flexShrink: 1 }}
-            >
-              {isClipsHub() ? "剪藏与导入" : activeChannel().label}
-            </Text>
-            <If when={!streamLoading() && !canRecommendSort() && !isHnView() && activeChannel().mode !== "bookmarks" && streamHeaderCount() > 0}>
+            <If when={!isClipsHub() || headerSpace() >= 202}>
+              <Text
+                testID="stream-header-title"
+                class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground"
+                style={{ flexShrink: 1 }}
+              >
+                {isClipsHub() ? clipsTitle() : activeChannel().label}
+              </Text>
+            </If>
+            <If when={!isClipsHub() && !streamLoading() && !canRecommendSort() && !isHnView() && activeChannel().mode !== "bookmarks" && streamHeaderCount() > 0}>
               <Text
                 testID="stream-header-count"
                 class="text-[11.5px] tabular-nums text-muted-foreground"
@@ -1482,6 +1491,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               <View
                 ref={clipsImportAnchor.ref}
                 testID="media-collection-import-btn"
+                accessibilityLabel={t("stream.import")}
                 onPress={() => {
                   menuOpen.set(false);
                   filterMenuOpen.set(false);
@@ -1490,19 +1500,17 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 role="button"
                 tooltip={
                   <SipTooltip
-                    label="导入音视频链接、本地文件或 Markdown 文件夹"
+                    label={() => t("stream.importChoices")}
                     disabled={clipsImportOpen}
                   />
                 }
-                style={{ cursor: "pointer", height: 24 }}
-                class={
-                  clipsImportOpen()
-                    ? "flex-row items-center gap-1 rounded-md border border-border bg-accent px-2 mr-1"
-                    : "flex-row items-center gap-1 rounded-md border border-border bg-card px-2 mr-1 hover:bg-accent active:opacity-75"
-                }
+                style={{ cursor: "pointer", height: 24, width: compactClips() ? toolWidth() : undefined }}
+                class={`flex-row items-center justify-center rounded-md border border-border ${compactClips() ? "" : "gap-1 px-2 mr-1"} ${clipsImportOpen() ? "bg-accent" : "bg-card hover:bg-accent active:opacity-75"}`}
               >
-                <Ico icon={Plus} size={12} class="text-foreground/80" />
-                <Text class="text-[11.5px] font-medium text-foreground">{t("stream.import")}</Text>
+                <Ico icon={Plus} size={compactClips() ? 14 : 12} class="text-foreground/80" />
+                <If when={!compactClips()}>
+                  <Text testID="clips-import-label" class="text-[11.5px] font-medium text-foreground">{t("stream.import")}</Text>
+                </If>
               </View>
             </If>
             <If when={isSocialAggregate()}>
@@ -1540,7 +1548,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 testID="stream-filter-btn"
                 role="button"
                 tooltip={<SipTooltip label={activeFilterTooltip} placement="bottom" disabled={filterMenuOpen} />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: toolWidth() }}
                 onPress={() => {
                   menuOpen.set(false);
                   filterMenuOpen.update((v) => !v);
@@ -1584,7 +1592,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               testID="stream-search-toggle"
               accessibilityLabel={searchOpen() ? t("stream.closeSearch") : t("stream.searchCurrentList")}
               tooltip={<SipTooltip label={() => (searchOpen() ? t("stream.closeSearch") : t("stream.searchCurrentList"))} shortcut={() => searchOpen() ? "Esc" : isMedia() ? "/" : "Mod+F"} />}
-              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: toolWidth() }}
               class="items-center justify-center rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
             >
               <Ico
@@ -1594,13 +1602,14 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               />
             </View>
             <View
+              testID="stream-refresh"
               onPress={() => {
                 if (streamLoading()) return;
                 void loadCurrentStream(true);
               }}
               role="button"
               tooltip={<SipTooltip label={() => (streamLoading() ? t("stream.refreshing") : t("stream.refreshCurrentList"))} />}
-              style={{ cursor: streamLoading() ? "default" : "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+              style={{ cursor: streamLoading() ? "default" : "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: toolWidth() }}
               class="items-center justify-center rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
             >
               <If
@@ -1617,7 +1626,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               }}
               role="button"
               tooltip={<SipTooltip label={() => t("stream.listViewAndBatch")} disabled={menuOpen} />}
-              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: toolWidth() }}
               class={
                 menuOpen()
                   ? "items-center justify-center rounded-md bg-black/[0.07] dark:bg-white/[0.12]"
@@ -1649,7 +1658,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 class="flex-row items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-accent active:opacity-75"
               >
                 <Ico icon={Link2} size={13} class="text-muted-foreground" />
-                <Text class="text-[12px] text-foreground">粘贴音视频链接…</Text>
+                <Text class="text-[12px] text-foreground">{t("stream.pasteMediaLink")}</Text>
               </View>
               <View
                 testID="clips-import-local-media-btn"
@@ -1662,7 +1671,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 class="flex-row items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-accent active:opacity-75"
               >
                 <Ico icon={FileAudio} size={13} class="text-muted-foreground" />
-                <Text class="text-[12px] text-foreground">导入本地音视频文件…</Text>
+                <Text class="text-[12px] text-foreground">{t("stream.actionLocalMedia")}</Text>
               </View>
               <View
                 testID="clips-import-folder-btn"
@@ -1675,7 +1684,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 class="flex-row items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-accent active:opacity-75"
               >
                 <Ico icon={Folder} size={13} class="text-muted-foreground" />
-                <Text class="text-[12px] text-foreground">添加本地 / Obsidian 文件夹…</Text>
+                <Text class="text-[12px] text-foreground">{t("stream.actionAddFolder")}</Text>
               </View>
             </View>
           </Popup>
@@ -1890,23 +1899,23 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                   {
                     id: "all" as const,
                     testID: "clips-tab-all",
-                    label: "全部",
+                    label: t("stream.all"),
                     count: clipsGrandTotal,
                     active: () => activeChannel().mode === "clips",
-                    onPress: () => void selectChannel({ mode: "clips", label: "剪藏与导入" }),
+                    onPress: () => void selectChannel({ mode: "clips", label: t("nav.clipsAndImports") }),
                   },
                   {
                     id: "articles" as const,
                     testID: "clips-tab-articles",
-                    label: "文章",
+                    label: t("nav.savedArticles"),
                     count: clipsArticlesTotal,
                     active: () => activeChannel().mode === "obsidian",
-                    onPress: () => void selectChannel({ mode: "obsidian", label: "文章" }),
+                    onPress: () => void selectChannel({ mode: "obsidian", label: t("nav.savedArticles") }),
                   },
                   {
                     id: "media" as const,
                     testID: "clips-tab-media",
-                    label: "音视频",
+                    label: t("nav.savedMedia"),
                     count: clipsMediaTotal,
                     active: () => {
                       const ch = activeChannel();
@@ -1921,7 +1930,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       void selectChannel({
                         mode: "media",
                         collection: "imported",
-                        label: "音视频",
+                        label: t("nav.savedMedia"),
                       }),
                   },
                 ]
@@ -2529,36 +2538,32 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                           kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "inbox"}
                           title={
                             activeChannel().mode === "x_bookmarks"
-                              ? "尚未同步 X 书签"
+                              ? t("stream.emptyXBookmarksTitle")
                               : activeChannel().mode === "social"
-                                ? "还没有动态"
+                                ? t("stream.emptySocialTitle")
                                 : activeChannel().mode === "bookmarks"
                                   ? t("stream.emptySavedTitle")
-                                  : "暂无内容"
+                                  : t("stream.emptyDefaultTitle")
                           }
                           hint={
                             activeChannel().mode === "x_bookmarks"
-                              ? "连接乔木剪藏扩展、本机 CLI 或 X API v2 自动导入"
+                              ? t("stream.emptyXBookmarksHint")
                               : activeChannel().mode === "social"
                                 ? "feedId" in activeChannel() && (activeChannel() as { feedId?: string }).feedId
-                                  ? "该博主暂时还没有可显示的动态"
-                                  : "前往「探索发现」订阅 X / 微博 / Bluesky / 即刻"
+                                  ? t("stream.emptySocialCreatorHint")
+                                  : t("stream.emptySocialHint")
                                 : activeChannel().mode === "bookmarks"
                                   ? t("stream.emptySavedHint")
-                                  : "换个筛选或去「探索发现」订阅"
+                                  : t("stream.emptyDefaultHint")
                           }
                         >
                           <If when={activeChannel().mode === "x_bookmarks"}>
-                            <View
+                            <SipButton
+                              label={t("stream.configureXBookmarks")}
+                              size="sm"
+                              variant="primary"
                               onPress={() => openSettingsPage("x_bookmarks")}
-                              role="button"
-                              style={{ cursor: "pointer" }}
-                              class="rounded-lg bg-primary hover:opacity-90 active:opacity-75 px-3.5 py-1.5"
-                            >
-                              <Text class="text-[12px] font-medium text-primary-foreground">
-                                配置 X 书签同步
-                              </Text>
-                            </View>
+                            />
                           </If>
                         </SipEmptyState>
                       }
@@ -2566,11 +2571,11 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       <SipEmptyState
                         compact
                         kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "inbox"}
-                        title="没有匹配的内容"
-                        hint="当前筛选或搜索条件下暂无结果"
+                        title={t("stream.emptyFilterTitle")}
+                        hint={t("stream.emptyFilterHint")}
                       >
                         <SipButton
-                          label="重置筛选"
+                          label={t("stream.resetFilters")}
                           size="sm"
                           variant="secondary"
                           onPress={() => {
@@ -2650,60 +2655,85 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         compact
                         kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "media"}
                         title={
-                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMedia") :
-                          mediaCollection() === "local"
-                            ? "还没有本地音视频"
-                            : mediaCollection() === "link"
-                              ? "还没有导入的音视频链接"
-                              : mediaCollection() === "imported"
-                                ? "还没有导入的音视频"
-                                : "暂无节目单集"
+                          activeChannel().mode === "bookmarks"
+                            ? t("stream.emptySavedMedia")
+                            : mediaCollection() === "local"
+                              ? t("stream.emptyLocalMediaTitle")
+                              : mediaCollection() === "link"
+                                ? t("stream.emptyUrlMediaTitle")
+                                : mediaCollection() === "imported"
+                                  ? t("stream.emptyImportedMediaTitle")
+                                  : t("stream.emptyMediaTitle")
                         }
                         hint={
-                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMediaHint") :
-                          mediaCollection() === "local"
-                            ? "导入 MP3 / M4A / WAV / MP4 / MOV，支持离线播放与字幕转写"
-                            : mediaCollection() === "link"
-                              ? "粘贴 YouTube、B站、小宇宙、TED、Vimeo、X 等单集链接即可导入"
-                              : mediaCollection() === "imported"
-                                ? "支持粘贴 YouTube、B站、小宇宙等链接，或直接导入本地 MP3 / MP4 文件"
-                                : "去「探索发现」订阅 YouTube 或播客"
+                          activeChannel().mode === "bookmarks"
+                            ? t("stream.emptySavedMediaHint")
+                            : mediaCollection() === "local"
+                              ? t("stream.emptyLocalMediaHint")
+                              : mediaCollection() === "link"
+                                ? t("stream.emptyUrlMediaHint")
+                                : mediaCollection() === "imported"
+                                  ? t("stream.emptyImportedMediaHint")
+                                  : t("stream.emptyMediaHint")
                         }
                       >
-                        <View
-                          onPress={() => {
-                            if (mediaCollection() === "local") {
-                              void importLocalMediaViaPicker("managed");
-                            } else if (mediaCollection() === "link" || mediaCollection() === "imported") {
-                              linkImportErr.set(null);
-                              linkImportOpen.set(true);
-                            } else {
-                              openDiscoverPage();
+                        <If when={activeChannel().mode !== "bookmarks"}>
+                          <If
+                            when={mediaCollection() === "imported"}
+                            else={
+                              <SipButton
+                                label={
+                                  mediaCollection() === "local"
+                                    ? t("stream.actionLocalFile")
+                                    : mediaCollection() === "link"
+                                      ? t("stream.actionPasteLink")
+                                      : t("nav.discover")
+                                }
+                                size="sm"
+                                variant="primary"
+                                onPress={() => {
+                                  if (mediaCollection() === "local") {
+                                    void importLocalMediaViaPicker("managed");
+                                  } else if (mediaCollection() === "link") {
+                                    linkImportErr.set(null);
+                                    linkImportOpen.set(true);
+                                  } else {
+                                    openDiscoverPage();
+                                  }
+                                }}
+                              />
                             }
-                          }}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class="rounded-lg bg-primary hover:opacity-90 active:opacity-75 px-3.5 py-1.5"
-                        >
-                          <Text class="text-[12px] font-medium text-primary-foreground">
-                            {mediaCollection() === "local"
-                              ? "选择本地音视频…"
-                              : mediaCollection() === "link" || mediaCollection() === "imported"
-                                ? "粘贴音视频链接…"
-                                : "探索发现"}
-                          </Text>
-                        </View>
+                          >
+                            <SipButton
+                              label={t("stream.actionPasteLink")}
+                              size="sm"
+                              variant="primary"
+                              icon={Link2}
+                              onPress={() => {
+                                linkImportErr.set(null);
+                                linkImportOpen.set(true);
+                              }}
+                            />
+                            <SipButton
+                              label={t("stream.actionLocalFile")}
+                              size="sm"
+                              variant="secondary"
+                              icon={FileAudio}
+                              onPress={() => void importLocalMediaViaPicker("managed")}
+                            />
+                          </If>
+                        </If>
                       </SipEmptyState>
                     }
                   >
                     <SipEmptyState
                       compact
                       kind="media"
-                      title="没有匹配的节目"
-                      hint="当前筛选或搜索条件下暂无单集"
+                      title={t("stream.emptyFilterMediaTitle")}
+                      hint={t("stream.emptyFilterHint")}
                     >
                       <SipButton
-                        label="重置筛选"
+                        label={t("stream.resetFilters")}
                         size="sm"
                         variant="secondary"
                         onPress={() => {
@@ -2930,12 +2960,13 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       <SipEmptyState
                         compact
                         kind="inbox"
-                        title="还没有剪藏或导入内容"
-                        hint="按快捷键剪藏网页文章，或点击右上角「+ 导入」添加音视频链接、本地文件或 Markdown 文件夹"
+                        title={t("stream.emptyClipsTitle")}
+                        hint={t("stream.emptyClipsHint")}
                       >
-                        <View class="flex-row flex-wrap items-center justify-center gap-2">
+                        <View class="w-full gap-2" style={{ maxWidth: 200 }}>
                           <SipButton
-                            label="粘贴音视频链接…"
+                            testID="clips-empty-paste-link"
+                            label={t("stream.pasteMediaLink")}
                             size="sm"
                             variant="primary"
                             icon={Link2}
@@ -2945,14 +2976,16 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                             }}
                           />
                           <SipButton
-                            label="导入本地音视频…"
+                            testID="clips-empty-local-media"
+                            label={t("stream.actionLocalMedia")}
                             size="sm"
                             variant="secondary"
                             icon={FileAudio}
                             onPress={() => void importLocalMediaViaPicker("managed")}
                           />
                           <SipButton
-                            label="添加文件夹…"
+                            testID="clips-empty-add-folder"
+                            label={t("stream.actionAddFolder")}
                             size="sm"
                             variant="secondary"
                             icon={Folder}
@@ -2965,11 +2998,11 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     <SipEmptyState
                       compact
                       kind="inbox"
-                      title="没有匹配的剪藏或导入"
-                      hint="当前筛选或搜索条件下暂无内容"
+                      title={t("stream.emptyFilterTitle")}
+                      hint={t("stream.emptyFilterHint")}
                     >
                       <SipButton
-                        label="重置筛选"
+                        label={t("stream.resetFilters")}
                         size="sm"
                         variant="secondary"
                         onPress={() => {

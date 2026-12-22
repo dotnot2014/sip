@@ -7,12 +7,13 @@ api/client.ts: 简报可只读本机译文。previewCatalogFont 下载指定开�
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
 utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
+utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: 刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
 utils/articleImages.ts: 准备图片时同步校验原文字色。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
 utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文与首屏译文。切篇时取消调度。预取不改已读状态。
 utils/hudPlacement.ts: 按 NSH 坐标选屏。根据屏幕可用区域定位桌面提示。
-utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD 反馈）。
+utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD + 系统通知点击直达的「查看」反馈）。
 utils/globalShortcuts.ts: 统一系统级全局快捷键注册中心（5 项核心全局动作，默认仅绑定 `⌥⌘O` 静默剪藏以规避冲突、其余留空按需录制；规范化与平台键帽格式化、GPUI macOS Option 键逆映射录制器、冲突检测与互换补丁、录制期间自动挂起 OS 热键）。
 utils/articleContextMenu.ts: 统一文章右键菜单构建器（阅读状态 / 原文与文件 / 工具与偏好 / 底部独立危险删除 4 组最佳实践结构，含原生 SF Symbols 与场景感知推荐噪声过滤）。
 utils/bilingual.ts: 支持 `html` 与 `markdown` 两种源格式切分与 `stripMarkdownToPlain`。translateArticleBatches 每次最多请求 48 段。切文后丢弃迟到结果并停止后续批次。导出 `bilingualToggleTick` 快捷键信号、`isPredominantlyForeignArticle` 全篇语种判定与标签感知的逐行/逐段非中文自然语言切分（严禁切破跨行 HTML 标签或混入 CSS/属性碎片），并提供降级双语 HTML 合成，供 `BilingualArticleBody`、`ArticleReader` 与 `SipShell` 共用。
@@ -34,7 +35,7 @@ utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统�
 utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
-utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
+utils/scrollFollowIntent.ts: 程序滚动保护窗、NSH/DOM 滚轮归一化（`extractWheelDelta`）、顶部锚定留白（`computeAnchorSpacerHeight`）、悬浮回底胶囊迟滞阈值（`shouldShowJumpToBottomPill`）与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
 utils/auxiliaryModelHealth.ts: 后台轻量 AI 任务健康监控与熔断冷却器（区分配置错误立即熔断与运行时滑窗 3 次提醒/5 次 60s 冷却/单次成功清零，并提供 `resolveLightestEffort` 轻量思考档降级）。
 utils/aiErrorAction.ts: 统一分类 AI 登录过期（`relogin`）与配置/密钥/额度异常（`configure`），过滤社交/视频平台登录错误与普通问答正文，输出可直达对应服务商设置的引导动作。
 utils/videoSource.ts: 提取文章正文、节目字幕、书籍选文和当前章。超长文跨段采样。剔除来源链接的查询令牌。
@@ -44,12 +45,12 @@ utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列�
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用自然语言识别出的比例/风格、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 收录 0.4.7 的启动、书架拖入与文本解析、深色原文、CLI 手动更新、Windows 修复、目录扩充、MCP 服务、视频拍法和双语下载、0.4.6 的媒体与转写升级、0.4.5（sip CLI / 40+ MCP / 全局快捷键与 HUD / 文章右键菜单与安全移废纸篓 / 记忆闪现返回 / 设置去除数字角标）、0.4.4 的 YouTube 历史/HN 双核精读/侧栏自定义/本机 Agent 更新/AI 登录过期引导与 0.4.3/0.4.2 更新日志。保留 0.4.1 的扩展版本要求。内置更新日志（`CHANGELOG_ITEMS`）与更新完成后右下角浮窗决策纯函数（首次安装静默基线、`version#build` 双轨判定、OTA Release Notes 缓存优先与内置日志兜底、无说明降级 Toast）。
-store/walk.ts: 随机漫步抽取四类内容。书摘先选书再选句。保留会话历史与双向游标。
+utils/whatsNew.ts: 按版本和构建号决策更新提示。0.5.0 内置四语说明。手动查看只显示本版说明。
+store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
 store/mediaReading.ts: 分开解析文章和音视频的可选标签。区分专注阅读与小画面。
-store/appStore.ts: 读取并保存伴读布局。默认显示随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
+store/appStore.ts: 推荐反馈只更新原列表。续页按快照消耗量前进。openRecommendationDetail 区分详情成功与缓存占位。读取并保存伴读布局。默认显示随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
 store/bookStore.ts: SHELF_NOTES_KEY 供书摘读写和字体移除共用。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。书架与侧栏透传拖放地址。无地址文件与选择器共用字节入口。增加 `trackBookProgressSave` 退出/切书进度落盘串行门禁、WebDAV 状态、手动/防抖自动同步、按需下载与释放缓存。importLocalBookFolder 供书架和设置批量导入本地文件并按书名匹配划线。Dedicated ebook domain store managing local Bookshelf items, 12 reading themes, BookReader state, Picker & Finder drag-and-drop (`importDroppedBooks`) & custom-font importers, `sip://book/` deep-link navigation, Calibre/Kindle modals, and 20 custom AI prompts.
 components/: 原生界面、空状态与动效。文件职责见 [组件地图](components/AGENTS.md)。
 
@@ -58,14 +59,15 @@ store/walkTranslation.ts: 提供查词原文。切换原文、译文或对照。
 
 store/firstTouch.ts: 初见细品零配置体验状态与动作（全新用户离线零网络内置张小珺《商业访谈录》完整精读/导读/章节时间锚点/示范问答，一键直达精读、Lex Fridman 双语字幕与 48 款金句海报工坊，并持久化体验进度与目标伴读 Tab 切换信号）。
 store/xBookmarks.ts: X 书签响应式状态、文件夹/忽略列表、双选删除目标与本机同步心跳监听。
-store/briefingSession.ts: 原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
+store/recommendation.ts: 校验反馈写入结果。按内容种类和编号防重。降权操作另按来源编号防重。
+store/briefingSession.ts: 速览偏好按期次保留。重排后丢弃旧回执。原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
 store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排与跨页续播状态（去机械报数、绑定每段原文 `articleId`、支持离页不中断播报与声文同步定位）。
 store/updater.ts: 全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
 
 utils/tagSuggestions.ts: 为标注提供标签候选和笔记投影。
 utils/aiArtifacts.ts: 解析对话中的图表。生成离线画布页面。
 utils/hnSummaryStream.ts: 提取流式 JSON 中已就绪的讨论摘要。
-utils/aiMemoryPrompt.ts: 为对话上下文生成记忆文本。
+utils/aiMemoryPrompt.ts: 生成伴读提示与记忆模板。表单回读与主题评分共用四语分段和标题继承。
 utils/floatingPlayerPos.ts: 为悬浮播放器计算位置。
 utils/storeSelectors.ts: 按条目标识订阅状态，避免整列字幕刷新。
 utils/mediaContextMenu.ts: 图片与音频直接保存。视频统一打开下载窗口。随单集传入播放时间、字幕模式与上下顺序。
@@ -78,7 +80,9 @@ utils/highlightAnchor.ts: 同版正文按需构建折叠和宽松索引。生成
 utils/ttsController.ts: 用本机路径往返封装音频地址。协调文章、精读和书籍的语音播放。
 utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
-utils/quickPrompts.ts: 按伴读场景读取常用提示词。
+utils/noteMarkdown.ts: 规范显示时的换行和项目符号，保留代码块及存储原文。
+utils/aiChatNotes.ts: 校验勾选消息身份。保存回执绑定原来源与会话。逐条保存保留失败项。AI 伴读微信式多选状态与笔记排版工具（过滤 `<think>`、压缩内置提示词、抓取 `[mm:ss]` 时间戳、单轮/合并/逐条保存格式）。
+utils/quickPrompts.ts: 按伴读场景读取常用提示词，含 `/笔记` 多选对话斜杠操作。
 utils/ttsCatalog.ts: 统一系统音色查询和旧引擎映射。按朗读配置提供模型和声音选项。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

@@ -44,12 +44,12 @@ Windows 通过「设置 → 关于与更新 → 检查更新」读取最新正�
 
 ---
 
-## 三、双语 Release Notes 撰写规范
+## 三、多语言 Release Notes 撰写规范
 
 Release Notes 会直接展示在更新卡片和升级后的右下角「Sip 已更新」浮窗中，面向用户而非开发者：
 
 - 控制在 **3～5 条短句**，使用动词开头、面向用户价值（避免内部函数名、文件名、重构术语）。
-- 默认正文为简体中文，**强烈建议同时传入 `--notes-en`**（英文界面用户会自动只拉取 `notes.en.md` 显示英文日志；可选 `--notes-zh-tw`）。
+- 默认正文为简体中文，**强烈建议同时传入 `--notes-en`**（英文界面用户会自动只拉取 `notes.en.md` 显示英文日志；繁体中文传 `--notes-zh-tw`，日文传 `--notes-ja`）。
 
 示例：
 ```sh
@@ -106,6 +106,7 @@ SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test tests/Updat
 
 ### 2. 提前准备全平台安装包
 
+发布完整应用前核对 `src/utils/whatsNew.ts` 的本版条目。离线说明使用相同版本和文案。
 在与远端 main 完全一致的干净提交上运行。示例版本号按实际情况替换。
 `--prepare` 触发两端候选构建、Mac 双架构打包和 Apple 公证。
 它不改源码版本，不推送 Git，不创建标签，也不上传 Release。
@@ -123,6 +124,11 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 - `.nsh/signed-manifest/` 保留上次签名清单和差分包。Node 验证清单，NSH 验证新旧热更新包。仅忽略热更新包的签名时间和签名字节。包内容、版本、说明、归档、旧版基准或公钥不符时重新生成。
 - 无 Node 时仍由 NSH 生成差分和清单。`SIP_REUSE_NOTARIZED=0` 关闭公证和清单复用。
 - Windows 和 Linux 每次核对原任务、重跑次数、有效期及下载摘要。失效时重取原任务产物。
+- 全平台候选从同一 Linux 构建作业取回原 `Sip-linux-{candidate}` 和独立 `Sip-appimage-{candidate}`。
+  两个产物必须属于同一源码、候选版本和构建号。脚本核对压缩包与 AppImage 的启动步骤均已通过。
+- AppImage 按 GitHub 产物编号下载。先复核产物 ZIP 的摘要，再复核 `Sip-<ver>-linux-x86_64.AppImage`
+  类型和 `.sha256`。任一文件缺失或不符时停止。成功后将两件写入 `.nsh/release-out/`。
+  发布前复验两个产物的摘要、任务编号及运行次数。
 
 ### 3. 一键执行发布
 
@@ -135,7 +141,8 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 5. 基于已装订 `Sip.app` 制作、签名、公证并装订双架构 `.dmg`（同时输出稳定直链 `Sip-macos-arm64.dmg` / `Sip-macos-x86_64.dmg`）。
 6. 两份应用归档落盘后，在临时目录生成差分、多语言说明和签名清单。与镜像公证和桌面验包并行。任一失败即丢弃临时清单。全部通过后才移入发布目录。
 7. 全平台发布先核验两端候选包。仅提交推送 `nsh.json`（正式版），再按 **「先安装包/差分包/多语言说明 → 最后 `latest.json` 与 `latest.json.sig`」** 顺序上传至 GitHub Releases。
-8. 并发检查下载链接。清单和签名必须 HTTP 200 且与本机逐字节相同。安装包、说明、补丁和校验文件必须 HTTP 200 且大小相同。验真后再轮换上版归档。
+8. 并发检查下载链接。清单、签名和 AppImage 校验文件必须 HTTP 200 且与本机逐字节相同。
+   安装包、说明、补丁和其他校验文件必须 HTTP 200 且大小相同。验真后再轮换上版归档。
 9. 正式版自动运行 `scripts/sync-release.py` 同步官网与 README。
 
 > 临时本地调试如需跳过耗时数分钟的 Apple 联网公证，可设置 `SIP_SKIP_NOTARIZE=1`（仅配合 `--dry-run` 调试，正式发版严禁跳过）。
@@ -156,7 +163,7 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 ```
 
 1. 本机核对版本提交、两个候选任务和全部文件。创建未公开草稿。
-2. 本机先传带版本号的镜像和其他唯一文件。云端同时读取候选任务和已上传的镜像。
+2. 本机先传带版本号的镜像、AppImage、对应校验文件和其他唯一文件。云端同时读取候选任务和已上传的镜像。
 3. 云端核对任务来源、提交、运行次数和六份摘要。只向指定草稿补齐两个镜像别名、Windows 和 Linux 安装包及对应校验文件。
 4. 本机核对草稿内容、文件名、字节数和 SHA-256。最后上传签名清单，再核对整套文件并公开。
 
@@ -168,7 +175,8 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 ./scripts/release.sh app "$VERSION" --resume-draft "$DRAFT_ID"
 ```
 
-续传只补齐缺失文件。已上传的内容、草稿说明、目标提交或本地文件改变时立即停止。
+续传按原计划补齐缺失文件。原计划没有 AppImage 的旧草稿仍可续传。
+已上传的内容、草稿说明、目标提交或本地文件改变时立即停止。
 若版本已公开，不再续传。先复核线上下载，再单独恢复未完成的同步。
 
 ---
@@ -229,7 +237,8 @@ gh workflow run build-linux.yml --ref main
 使用与远端 main 一致的干净提交。先验证 `gh workflow run` 支持返回任务地址。
 通过现有两条工作流传入 `candidate`，格式为 `版本+构建号`。候选构建不得填写 `release_tag`。
 三端共用版本写入逻辑。Windows 同时运行检查和打包。Linux 还会启动应用并验证两个剪藏接口。
-脚本核对任务仓库、分支、提交、工作流和结果。Windows 首次任务在检查期间可先下载到临时目录。检查通过后复核产物编号。重跑时丢弃临时文件。Linux 通过后立即下载。两端均验证 SHA-256、包内应用标识、版本及可执行文件。
+脚本核对任务仓库、分支、提交、工作流和结果。Windows 首次任务在检查期间可先下载到临时目录。检查通过后复核产物编号。重跑时丢弃临时文件。Linux 通过后立即下载。压缩包均验证 SHA-256、包内应用标识、版本及可执行文件。
+Linux 重跑缺少完整构建作业时，需重新运行完整候选。AppImage 只从本次运行的构建作业接收。
 两端通过后统一发布。版本标签指向验过的源码加版本提交。发布说明末尾的隐藏标记让两条工作流跳过重复构建。
 
 构建记录保存在 `.nsh/desktop-runs/<提交>/<版本+构建号>/`。不要把它与上传目录一起清空。

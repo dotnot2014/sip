@@ -1,15 +1,16 @@
 /**
- * [INPUT]: 简报会话提供写入状态和筛选。depends on nsh primitives (View, Text, Image, If, Each), types (BriefingQuickItem), SIP_ACCENT, Icons
- * [OUTPUT]: BriefingQuickSection 提供自适应卡片与目录。标记全部已读后仍可返回完整列表。
+ * [INPUT]: recommendation 区分提交中和已保存。简报会话提供写入状态和筛选。depends on nsh primitives (View, Text, Image, If, Each), types (BriefingQuickItem), SIP_ACCENT, Icons
+ * [OUTPUT]: 卡片与目录提供多看和少看操作。BriefingQuickSection 提供自适应卡片与目录。标记全部已读后仍可返回完整列表。
  * [POS]: Modular quick-briefings section inside DailyBriefingPanel keeping clean card surface separation and <= 800 lines per file
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, Text, View } from "nsh";
+import { savingPreference, type Preference } from "../store/recommendation";
 import type { BriefingQuickItem } from "../types";
 import { t } from "../utils/i18n";
 import { SipTooltip } from "./SipTooltip";
 import { SIP_ACCENT } from "../utils/tokens";
-import { BookOpen, Check, ChevronDown, ChevronRight, EyeOff, Ico } from "./Icons";
+import { BookOpen, Check, ChevronDown, ChevronRight, EyeOff, Heart, Ico } from "./Icons";
 
 const ROMAN = ["I", "II", "III", "IV", "V"];
 
@@ -28,7 +29,7 @@ interface BriefingQuickSectionProps {
   onToggleUnreadOnly: () => void;
   expandedIds: () => Record<string, boolean>;
   onToggleExpand: (id: string) => void;
-  mutedIds: () => Record<string, boolean>;
+  preference: (id: string) => Preference | undefined;
   writing: (id: string) => boolean;
   busy: () => boolean;
   serifFamily: () => string;
@@ -37,25 +38,34 @@ interface BriefingQuickSectionProps {
   onImageError: (url: string) => void;
   onOpenBrief: (item: BriefingQuickItem) => void;
   onToggleRead: (item: BriefingQuickItem) => void;
-  onMute: (item: BriefingQuickItem) => void;
+  onPrefer: (item: BriefingQuickItem, action: Preference) => void;
   onMarkAllRead: () => void;
 }
 
 export function BriefingQuickSection(props: BriefingQuickSectionProps) {
   function renderBriefActions(item: BriefingQuickItem) {
-    const isMuted = () => Boolean(props.mutedIds()[item.id]);
+    function preferenceButton(action: Preference) {
+      const more = action === "more_like";
+      const selected = () => props.preference(item.id) === action;
+      const disabled = () => selected() || savingPreference({kind:"article", id:item.id});
+      const label = () => t(more ? "stream.moreLikeThis" : "briefing.seeFewer");
+      return (
+        <View testID={`brief-${more ? "more" : "mute"}-${item.id}`} role="button"
+          accessibilityLabel={label()} accessibilityState={{disabled:disabled(), selected:selected()}}
+          onPress={() => { if (!disabled()) props.onPrefer(item, action); }}
+          style={{height:30,width:30,cursor:disabled()?"default":"pointer"}}
+          tooltip={<SipTooltip label={()=>selected()?t("briefing.received"):label()}/>}
+          class="items-center justify-center rounded-lg hover:bg-secondary active:opacity-75">
+          <Ico icon={selected()?Check:more?Heart:EyeOff} size={14}
+            class={selected()?SIP_ACCENT.text:"text-muted-foreground"}/>
+        </View>
+      );
+    }
     const readAction = () => t(item.isRead ? "briefing.unreadAction" : "briefing.readAction");
     return (
       <View class="flex-row flex-wrap items-center gap-1">
-        <View testID={`brief-mute-${item.id}`} role="button"
-          accessibilityLabel={t(isMuted()?"briefing.received":"briefing.seeFewer")}
-          accessibilityState={{ disabled:isMuted() }}
-          onPress={() => { if (!isMuted()) props.onMute(item); }}
-          style={{height:30,width:30,cursor:isMuted()?"default":"pointer"}}
-          tooltip={<SipTooltip label={()=>t(isMuted()?"briefing.received":"briefing.seeFewer")}/>}
-          class="items-center justify-center rounded-lg hover:bg-secondary active:opacity-75">
-          <Ico icon={isMuted()?Check:EyeOff} size={14} class="text-muted-foreground"/>
-        </View>
+        {preferenceButton("more_like")}
+        {preferenceButton("not_interested")}
         <View testID={`brief-read-${item.id}`} role="button"
           accessibilityLabel={readAction()} accessibilityState={{selected:item.isRead,disabled:props.writing(item.id)}}
           onPress={() => props.onToggleRead(item)} style={{cursor:"pointer",height:30}}
@@ -77,7 +87,7 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
 
   function renderDispatchCard(entry: { item: BriefingQuickItem; index: number }) {
     const item = entry.item;
-    const isMuted = () => Boolean(props.mutedIds()[item.id]);
+    const isMuted = () => props.preference(item.id) === "not_interested";
     const briefImg = () => props.visibleImage(item.image);
     return (
       <View
@@ -152,7 +162,7 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
         </View>
 
         <View class="px-5 pb-3 pt-0.5">
-          <View class="flex-row items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <View class="flex-row flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
             <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
               <If when={item.isRead}>
                 <Ico icon={Check} size={12} class="text-emerald-600 dark:text-emerald-400" />
@@ -294,7 +304,7 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
                       {(entry, rowIdx) => {
                         const item = () => entry().item;
                         const isExpanded = () => Boolean(props.expandedIds()[item().id]);
-                        const isMuted = () => Boolean(props.mutedIds()[item().id]);
+                        const isMuted = () => props.preference(item().id) === "not_interested";
                         const briefImg = () => props.visibleImage(item().image);
                         return (
                           <View

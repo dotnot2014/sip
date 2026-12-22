@@ -1,14 +1,15 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 区分尚未搜索与搜索无结果。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [INPUT]: 工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [OUTPUT]: 目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { t } from "../utils/i18n";
 import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
-import { cleanup, Clipboard, computed, effect, openUrl, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -16,15 +17,18 @@ import {
   activeChatProviderId,
   companionPrefs,
   deleteHighlightById,
+  escapeDismissTick,
   highlights,
   notify,
   openKnowledgeHub,
   openPosterForQuote,
   requestChatFocus,
   saveHighlight,
+  saveIndividualChatNotes,
   sipSettings,
   startAiStreamPoll,
   openAiProviderSettings,
+  updateHighlightNoteById,
   vocabBook,
 } from "../store/appStore";
 import { openWordCard } from "./WordCard";
@@ -56,8 +60,10 @@ import {
 import {
   AiAnswerActionBar,
   AiFollowUpChips,
-  AiQuestionNavRail,
+  AiMultiSelectActionBar,
   AiReasoningTrace,
+  AiScrollToBottomPill,
+  AiSelectableMessageRow,
   AiSourceStack,
   AiThinkingPill,
   AiUnifiedComposer,
@@ -72,6 +78,15 @@ import {
   type ImageAspectRatio,
   type VerifiedSourceAnchor,
 } from "./AiChatPrimitives";
+import {
+  AI_NOTE_TAG,
+  cleanAiTurnContent,
+  createChatNoteSelectionState,
+  formatIndividualNotePayloads,
+  formatMergedChatNote,
+  formatSingleTurnPayload,
+  type AiSelectableTurn,
+} from "../utils/aiChatNotes";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
 import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
@@ -79,6 +94,7 @@ import { useChatImageGen } from "../utils/useChatImageGen";
 import type { AiImageArtifactData } from "../utils/imageArtifacts";
 import type { VideoAspectRatio } from "../utils/videoArtifacts";
 import { ImageGenErrorCard, ImageGenProgressBar } from "./AiImageArtifactCard";
+import { MarkdownNoteView } from "./MarkdownNoteView";
 import { openMarkdownImageLightbox } from "../utils/articleImages";
 import {
   Bookmark,
@@ -162,22 +178,15 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const promptManagerOpen = signal(false);
   const morePromptsOpen = signal(false);
   const editPrompts = signal<BookQuickPrompt[]>([]);
-  const savingNoteKey = signal<string | null>(null);
-  const savingNoteTitle = signal("");
-  const savingNoteBody = signal("");
-  const savingNoteQuote = signal("");
-  const savingNoteCfi = signal("");
-  const savingNotePage = signal(1);
-  const savedKeys = signal<Record<string, boolean>>({});
+  const bookNoteSelection = createChatNoteSelectionState(bookNoteScope, buildBookSelectableTurns);
   const confirmDeleteChatId = signal<string | null>(null);
   const aiChatMode = signal<AiComposerMode>("ask");
   const aiDrawingTurnIdx = signal<number | null>(null);
-  const jumpedTurnIdx = signal<number | null>(null);
-  const bookTurnRefs = new Map<number, ViewRef>();
-  const chatScroll = createChatAutoScroll();
-  let jumpHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+  const pendingUserQuestion = signal<{ content: string; sourceQuote?: string } | null>(null);
+  const chatScroll = createChatAutoScroll({
+    isStreaming: () => sending(),
+  });
   cleanup(() => {
-    if (jumpHighlightTimer) clearTimeout(jumpHighlightTimer);
     chatScroll.dispose();
   });
   const localBookImageTurns = signal<Array<{ bookId: string; role: "user" | "assistant"; content: string; model?: string; createdAt?: number }>>([]);
@@ -384,6 +393,13 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   });
   const editingNoteId = signal<string | null>(null);
   const editingNoteVal = signal("");
+  const editingNoteHeight = signal(124);
+  const savingNoteId = signal<string | null>(null);
+  function openNoteEditor(id: string, currentText: string) {
+    editingNoteHeight.set(124);
+    editingNoteVal.set(currentText);
+    editingNoteId.set(id);
+  }
 
   // ── Book Knowledge Cards Sub-state ─────────────────────────────────────────
   const cardsLoading = signal(false);
@@ -456,47 +472,69 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     return list.find((s) => s.id === id) ?? list[0] ?? null;
   });
 
-  // Auto-scroll to latest message when opening AI tab, switching book/session, or attaching a new selection
+  const bookLocalTurns = computed(() =>
+    localBookImageTurns().filter((t) => t.bookId === props.book().id)
+  );
+  const latestPersistedBookUserIdx = computed(() => {
+    const turns = activeSession()?.turns ?? [];
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i]?.role === "user") return i;
+    }
+    return -1;
+  });
+  const latestLocalBookUserIdx = computed(() => {
+    const turns = bookLocalTurns();
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i]?.role === "user") return i;
+    }
+    return -1;
+  });
+
+  // Snap to bottom of existing history when opening AI tab or switching book/session
+  let lastBookIdForReset = "";
   effect(() => {
     const isAi = props.tab() === "ai";
     const bid = props.book().id;
     const sid = activeSession()?.id ?? "";
     if (!isAi || !bid) return;
     void sid;
-    chatScroll.scrollToBottom(false, true);
+    if (lastBookIdForReset && lastBookIdForReset !== bid) {
+      pendingUserQuestion.set(null);
+    }
+    lastBookIdForReset = bid;
+    chatScroll.resetToBottom();
   });
 
   effect(() => {
     const ctx = props.aiContext();
-    if (props.tab() === "ai" && ctx?.kind === "selection") {
-      chatScroll.scrollToBottom(true, true);
+    if (props.tab() === "ai" && ctx?.kind === "selection" && !sending()) {
+      chatScroll.resetToBottom();
     }
   });
 
-  let prevTurnCount = 0;
+  let prevBookScopeKey = "";
+  let wasSending = false;
   let prevLocalTurnCount = 0;
   effect(() => {
     const isAi = props.tab() === "ai";
-    const turnCount = activeSession()?.turns.length ?? 0;
-    const localCount = localBookImageTurns().filter((t) => t.bookId === props.book().id).length;
+    const scopeKey = `${props.book().id}:${activeSession()?.id ?? ""}`;
+    const localList = bookLocalTurns();
+    const localCount = localList.length;
     const isSending = sending();
-    if (!isAi) {
-      prevTurnCount = turnCount;
+    if (!isAi || scopeKey !== prevBookScopeKey) {
+      prevBookScopeKey = scopeKey;
+      wasSending = isSending;
       prevLocalTurnCount = localCount;
       return;
     }
-    if (isSending || turnCount > prevTurnCount || localCount > prevLocalTurnCount) {
-      chatScroll.scrollToBottom(true, true);
+    const startedSending = isSending && !wasSending;
+    const appendedLocalUser =
+      localCount > prevLocalTurnCount && localList[localCount - 1]?.role === "user";
+    if (startedSending || appendedLocalUser) {
+      chatScroll.anchorNewTurn();
     }
-    prevTurnCount = turnCount;
+    wasSending = isSending;
     prevLocalTurnCount = localCount;
-  });
-
-  effect(() => {
-    const text = streamText();
-    if (props.tab() === "ai" && sending() && text.length > 0) {
-      chatScroll.followIfPinned(false);
-    }
   });
 
   const allNotes=signal<HighlightItem[]>([]);
@@ -613,9 +651,13 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       void sipApi.saveBookDraft(reqBookId, "");
     }
     morePromptsOpen.set(false);
+    const ctxSnapshot = props.aiContext();
+    pendingUserQuestion.set({
+      content: q,
+      sourceQuote: ctxSnapshot?.kind === "selection" ? ctxSnapshot.text : undefined,
+    });
     sending.set(true);
     streamText.set("");
-    const ctxSnapshot = props.aiContext();
     liveSources.set(
       buildClientGroundedSources(
         ctxSnapshot?.text ?? "",
@@ -678,6 +720,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       stopPoll();
       if (activeStopPoll === stopPoll) activeStopPoll = null;
       sending.set(false);
+      pendingUserQuestion.set(null);
       streamText.set("");
       liveSources.set([]);
     }
@@ -721,42 +764,205 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
-  function startSaveAiReply(turnIdx: number, answer: string, prevUserQuote?: string | null, cfi?: string | null, page?: number | null) {
-    const firstLine = answer
-      .split("\n")
-      .map((l) => l.replace(/^[#*\->\s]+/, "").trim())
-      .find((l) => l.length >= 4 && !["总结", "摘要", "要点", "回答"].includes(l));
-    savingNoteKey.set(`${activeSessionId()}:${turnIdx}`);
-    savingNoteTitle.set((firstLine || `《${props.book().title}》AI 伴读笔记`).slice(0, 40));
-    savingNoteBody.set(answer);
-    savingNoteQuote.set(prevUserQuote || "");
-    savingNoteCfi.set(cfi || props.currentCfi());
-    savingNotePage.set(page || props.currentPage());
+  function buildBookSelectableTurns(): AiSelectableTurn[] {
+    return (activeSession()?.turns ?? []).map((t, i) => ({
+      index: i,
+      role: t.role,
+      content: t.content,
+      model: t.model ?? null,
+      sourceQuote: t.sourceQuote ?? null,
+      sourceCfi: t.sourceCfi ?? null,
+      sourcePage: t.sourcePage ?? null,
+    }));
   }
 
-  async function commitSaveAiReply() {
-    const key = savingNoteKey();
-    if (!key) return;
-    const b = props.book();
-    const title = savingNoteTitle().trim() || `《${b.title}》AI 伴读笔记`;
-    const cfi = savingNoteCfi();
-    const page = savingNotePage();
-    const deepLink = `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(cfi)}&page=${page}`;
-    await saveHighlight({
-      sourceKind: "book",
-      sourceId: b.id,
-      sourceTitle: b.title,
-      sourceAuthor: b.author || "电子书",
-      sourceUrl: deepLink,
-      quoteOrig: savingNoteQuote() || title,
-      quoteZh: "",
-      note: `${title}\n\n${savingNoteBody()}`,
-      color: "sky",
-      timeLabel: `${props.currentChapter() || `第 ${page} 页`} · AI 伴读`,
-    });
-    savedKeys.update((m) => ({ ...m, [key]: true }));
-    savingNoteKey.set(null);
+  function bookNoteScope() {
+    return JSON.stringify([props.book().id, activeSession()?.id ?? ""]);
   }
+
+
+  function resolveBookDeepLink(turns: readonly AiSelectableTurn[]) {
+    const anchor = turns.find((t) => t.sourceCfi || t.sourcePage);
+    const cfi = anchor?.sourceCfi || props.currentCfi() || "";
+    const page = anchor?.sourcePage || props.currentPage() || 1;
+    const b = props.book();
+    return {
+      cfi,
+      page,
+      deepLink: `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(cfi)}&page=${page}`,
+      chapterLabel: props.currentChapter() || `第 ${page} 页`,
+    };
+  }
+
+  async function saveBookSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = bookNoteScope();
+    const b = props.book();
+    const turns = buildBookSelectableTurns();
+    const cur = turns[idx];
+    if (!cur) return;
+    const prevUser = idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1] : null;
+    const anchorSet = prevUser ? [prevUser, cur] : [cur];
+    const link = resolveBookDeepLink(anchorSet);
+
+    if (cur.role === "user") {
+      const cleaned = cleanAiTurnContent(cur);
+      const created = await saveHighlight(
+        {
+          sourceKind: "book",
+          sourceId: b.id,
+          sourceTitle: b.title,
+          sourceAuthor: b.author || "电子书",
+          sourceUrl: link.deepLink,
+          quoteOrig: cur.sourceQuote?.trim() || cleaned.slice(0, 90),
+          quoteZh: "",
+          note: cleaned,
+          color: "sky",
+          timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
+        },
+        `已存到「${b.title}」的笔记`
+      );
+      if (created) bookNoteSelection.markSaved(scope, [cur]);
+      return;
+    }
+
+    const payload = formatSingleTurnPayload(cur, prevUser, b.title, mode);
+    const created = await saveHighlight(
+      {
+        sourceKind: "book",
+        sourceId: b.id,
+        sourceTitle: b.title,
+        sourceAuthor: b.author || "电子书",
+        sourceUrl: link.deepLink,
+        quoteOrig: payload.quoteOrig,
+        quoteZh: "",
+        note: payload.noteMarkdown,
+        color: "sky",
+        timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
+      },
+      mode === "answer_only" ? `已存回答到「${b.title}」的笔记` : `已存本轮问答到「${b.title}」的笔记`
+    );
+    if (created) bookNoteSelection.markSaved(scope, [cur]);
+  }
+
+  async function saveBookTurnsMerged() {
+    const b = props.book();
+    await bookNoteSelection.save("merge", async (selected) => {
+      const link = resolveBookDeepLink(selected);
+      const merged = formatMergedChatNote(selected, b.title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
+      const created = await saveHighlight(
+        {
+          sourceKind: "book",
+          sourceId: b.id,
+          sourceTitle: b.title,
+          sourceAuthor: b.author || "电子书",
+          sourceUrl: link.deepLink,
+          quoteOrig: merged.quoteOrig,
+          quoteZh: "",
+          note: merged.noteMarkdown,
+          color: "sky",
+          timeLabel: `${link.chapterLabel} · ${merged.countLabel}`,
+        },
+        `已合并 ${selected.length} 条对话到「${b.title}」的笔记`
+      );
+      return created ? selected : [];
+    });
+  }
+
+  async function saveBookTurnsRefined() {
+    const b = props.book();
+    await bookNoteSelection.save("refine", async (selected) => {
+      try {
+        const link = resolveBookDeepLink(selected);
+        const refined = await sipApi.refineChatNote({
+          sourceTitle: b.title,
+          kindLabel: "电子书",
+          messages: selected.map((t) => ({
+            role: t.role,
+            content: t.content,
+            sourceQuote: t.sourceQuote ?? undefined,
+          })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
+        const created = await saveHighlight(
+          {
+            sourceKind: "book",
+            sourceId: b.id,
+            sourceTitle: b.title,
+            sourceAuthor: b.author || "电子书",
+            sourceUrl: link.deepLink,
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG} · AI 提炼`,
+          },
+          `已提炼并存到「${b.title}」的笔记`
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
+      }
+    });
+  }
+
+  async function saveBookTurnsEach() {
+    const b = props.book();
+    await bookNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, b.title).map((p) => {
+        const link = resolveBookDeepLink([p.turn]);
+        return {
+          turn: p.turn,
+          highlight: {
+            sourceKind: "book" as const,
+            sourceId: b.id,
+            sourceTitle: b.title,
+            sourceAuthor: b.author || "电子书",
+            sourceUrl: link.deepLink,
+            quoteOrig: p.quoteOrig,
+            quoteZh: "",
+            note: p.noteMarkdown,
+            color: "sky",
+            timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
+          },
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
+  }
+
+  effect(bookNoteSelection.validate);
+
+  let lastEscBookMs = escapeDismissTick();
+  effect(() => {
+    const t = escapeDismissTick();
+    if (t !== lastEscBookMs) {
+      lastEscBookMs = t;
+      if (bookNoteSelection.active() && !bookNoteSelection.savingMode()) {
+        bookNoteSelection.exit();
+      }
+    }
+  });
+
+  effect(() => {
+    const canBind = props.tab() === "ai" && (activeSession()?.turns?.length ?? 0) > 0;
+    if (!canBind) return;
+    return keymap.bind(
+      {
+        "mod+shift+s": () => {
+          if (bookNoteSelection.active()) return;
+          const len = activeSession()?.turns?.length ?? 0;
+          bookNoteSelection.enter(Array.from({ length: len }, (_, i) => i));
+        },
+      },
+      { when: "always" }
+    );
+  });
 
   async function handleGenerateBookCards(regenerate = false) {
     if (cardsLoading()) return;
@@ -789,19 +995,25 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
+  // PDF 没有大纲时，引擎使用页码作目录。自带章节名原样显示。
+  function tocLabel(item: BookTocItem) {
+    const page = /^pdf-page:(\d+)$/.exec(item.href)?.[1];
+    return page && item.label === `第 ${page} 页` ? t("bookNav.page", { page: Number(page) }) : item.label;
+  }
+
   function renderTocList(items: BookTocItem[], depth = 0) {
     return (
       <Each of={items}>
         {(item) => (
           <View>
             <View
-              onPress={() => props.onJumpTo({ href: item().href, saveReturnPoint: true })}
-              role="button"
-              style={{ paddingLeft: 10 + depth * 14, cursor: "pointer" }}
-              class="py-2 pr-2.5 rounded-lg hover:bg-accent active:opacity-75"
+              onPress={item().href ? () => props.onJumpTo({ href: item().href, saveReturnPoint: true }) : undefined}
+              role={item().href ? "button" : undefined}
+              style={{ paddingLeft: 10 + depth * 14, cursor: item().href ? "pointer" : "default" }}
+              class={`py-2 pr-2.5 rounded-lg ${item().href ? "hover:bg-accent active:opacity-75" : ""}`}
             >
               <Text class="line-clamp-1 text-[12.5px] text-foreground">
-                {item().label}
+                {tocLabel(item())}
               </Text>
             </View>
             <If when={item().subitems.length > 0}>{renderTocList(item().subitems, depth + 1)}</If>
@@ -821,7 +1033,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         {(
           [
             ["ai", "AI 伴读"],
-            ["toc", "目录"],
+            ["toc", t("bookNav.contents")],
             ["notes", "笔记"],
             ["cards", "卡片"],
           ] as const
@@ -908,34 +1120,20 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             </Scroll>
           </View>
 
-          {/* Multi-turn Question Nav Rail */}
-          <AiQuestionNavRail
-            items={() =>
-              (activeSession()?.turns ?? [])
-                .map((t, i) => ({ index: i, role: t.role, label: t.content }))
-                .filter((t) => t.role === "user")
-                .map(({ index, label }) => ({ index, label }))
-            }
-            activeIndex={() => jumpedTurnIdx()}
-            onJump={(turnIdx) => {
-              chatScroll.pauseForJump();
-              jumpedTurnIdx.set(turnIdx);
-              bookTurnRefs.get(turnIdx)?.reveal({ vertical: "start", animated: true });
-              if (jumpHighlightTimer) clearTimeout(jumpHighlightTimer);
-              jumpHighlightTimer = setTimeout(() => jumpedTurnIdx.set(null), 1600);
-            }}
-          />
-
           {/* Chat Feed */}
+          <View class="flex-1 relative overflow-hidden">
           <Scroll
+            ref={chatScroll.scrollRef}
             class="flex-1"
             smoothWheel
-            scrollEventThrottle={48}
+            scrollEventThrottle={32}
             contentStyle={{ padding: 12, gap: 12 }}
+            onLayout={chatScroll.onViewportLayout}
             onScroll={chatScroll.onScroll}
             onScrollDragStart={chatScroll.onScrollDragStart}
+            onWheel={chatScroll.onWheel}
           >
-            <If when={!activeSession() || activeSession()!.turns.length === 0}>
+            <If when={(!activeSession() || activeSession()!.turns.length === 0) && !pendingUserQuestion() && !sending() && bookLocalTurns().length === 0}>
               <AiChatEmptyIntro
                 kind="book"
                 title={() => `《${props.book().title}》AI 伴读`}
@@ -948,17 +1146,32 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             <Each of={activeSession()?.turns ?? []}>
               {(turn, idx) => {
                 const isUser = () => turn().role === "user";
-                const prevUser = () => {
-                  const list = activeSession()?.turns ?? [];
-                  return idx() > 0 && list[idx() - 1]?.role === "user" ? list[idx() - 1] : null;
-                };
-                const saveKey = () => `${activeSession()?.id}:${idx()}`;
-                const isJumped = () => jumpedTurnIdx() === idx();
                 return (
-                  <View
-                    ref={(r) => {
-                      if (r) bookTurnRefs.set(idx(), r);
-                      else bookTurnRefs.delete(idx());
+                  <AiSelectableMessageRow
+                    rowRef={(r) => {
+                      if (!pendingUserQuestion() && latestLocalBookUserIdx() === -1 && idx() === latestPersistedBookUserIdx()) {
+                        chatScroll.anchorRef(r);
+                      }
+                    }}
+                    onLayout={(e) => {
+                      if (!pendingUserQuestion() && latestLocalBookUserIdx() === -1 && idx() === latestPersistedBookUserIdx()) {
+                        chatScroll.onAnchorLayout(e);
+                      }
+                    }}
+                    selecting={() => bookNoteSelection.active()}
+                    selected={() => bookNoteSelection.isSelected(idx())}
+                    onToggle={(shift) =>
+                      bookNoteSelection.toggle(
+                        idx(),
+                        shift,
+                        (activeSession()?.turns ?? []).map((_, i) => i)
+                      )
+                    }
+                    onContextSaveSingle={() => void saveBookSingleTurn(idx(), "pair")}
+                    onContextMultiSelect={() => bookNoteSelection.enter([idx()])}
+                    onContextCopy={() => {
+                      void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                      notify("已复制内容");
                     }}
                     class={
                       isUser()
@@ -989,7 +1202,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                     >
                       <AiUserMessageBubble
                         content={() => turn().content}
-                        jumped={isJumped}
                         sourceQuote={() => turn().sourceQuote}
                         canJumpSource={() => Boolean(turn().sourceCfi || turn().sourcePage)}
                         onJumpSource={() =>
@@ -1047,46 +1259,58 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           }
                         }}
                       />
-                      <AiAnswerActionBar
-                        modelLabel={() =>
-                          `${turn().interrupted ? "已中断 · " : ""}${turn().model || "AI"}`
-                        }
-                        content={() => splitThinkingAndBody(turn().content).body || turn().content}
-                        drawing={() => aiDrawingTurnIdx() === idx()}
-                        imageRatio={() => bookImageGen.ratio()}
-                        onDrawDiagram={(overrideRatio) =>
-                          void runBookImageGen(
-                            buildDiagramPromptFromAnswer(turn().content, props.book().title),
-                            overrideRatio
-                              ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                              : "将上面的回答画成知识图解",
-                            idx(),
-                            overrideRatio
-                          )
-                        }
-                        videoGenerating={() => bookVideoGen.busy()}
-                        suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
-                        onGenerateVideo={() => bookVideoGen.popoverOpen.set(true)}
-                        onSaveNote={() =>
-                          startSaveAiReply(
-                            idx(),
-                            turn().content,
-                            prevUser()?.sourceQuote,
-                            prevUser()?.sourceCfi,
-                            prevUser()?.sourcePage
-                          )
-                        }
-                      />
+                      <If when={!bookNoteSelection.active()}>
+                        <AiAnswerActionBar
+                          modelLabel={() =>
+                            `${turn().interrupted ? "已中断 · " : ""}${turn().model || "AI"}`
+                          }
+                          content={() => splitThinkingAndBody(turn().content).body || turn().content}
+                          drawing={() => aiDrawingTurnIdx() === idx()}
+                          imageRatio={() => bookImageGen.ratio()}
+                          onDrawDiagram={(overrideRatio) =>
+                            void runBookImageGen(
+                              buildDiagramPromptFromAnswer(turn().content, props.book().title),
+                              overrideRatio
+                                ? `按 ${overrideRatio} 将上面的回答画成知识图解`
+                                : "将上面的回答画成知识图解",
+                              idx(),
+                              overrideRatio
+                            )
+                          }
+                          videoGenerating={() => bookVideoGen.busy()}
+                          suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
+                          onGenerateVideo={() => bookVideoGen.popoverOpen.set(true)}
+                          saved={() => bookNoteSelection.wasSaved({ ...turn(), index: idx() })}
+                          onSaveNote={() => void saveBookSingleTurn(idx(), "pair")}
+                          onSaveAnswerOnly={() => void saveBookSingleTurn(idx(), "answer_only")}
+                          onEnterMultiSelect={() => bookNoteSelection.enter([idx()])}
+                          onSaveAllChat={() =>
+                            bookNoteSelection.enter(
+                              (activeSession()?.turns ?? []).map((_, i) => i)
+                            )
+                          }
+                        />
+                      </If>
                     </If>
-                  </View>
+                  </AiSelectableMessageRow>
                 );
               }}
             </Each>
 
             {/* Local Book Generated Image Turns */}
-            <Each of={localBookImageTurns().filter((t) => t.bookId === props.book().id)}>
-              {(imgTurn) => (
+            <Each of={bookLocalTurns()}>
+              {(imgTurn, localIdx) => (
                 <View
+                  ref={(r) => {
+                    if (!pendingUserQuestion() && localIdx() === latestLocalBookUserIdx()) {
+                      chatScroll.anchorRef(r);
+                    }
+                  }}
+                  onLayout={(e) => {
+                    if (!pendingUserQuestion() && localIdx() === latestLocalBookUserIdx()) {
+                      chatScroll.onAnchorLayout(e);
+                    }
+                  }}
                   class={
                     imgTurn().role === "user"
                       ? "self-stretch"
@@ -1128,6 +1352,27 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 </View>
               )}
             </Each>
+
+            <If when={pendingUserQuestion()}>
+              {(pq) => (
+                <View
+                  ref={chatScroll.anchorRef}
+                  onLayout={chatScroll.onAnchorLayout}
+                  class="self-stretch"
+                >
+                  <AiUserMessageBubble
+                    content={() => pq()?.content ?? ""}
+                    sourceQuote={() => pq()?.sourceQuote}
+                    fontSize={() => companionPrefs().chatFontSize}
+                    lineHeight={() =>
+                      Math.round(
+                        companionPrefs().chatFontSize * companionPrefs().chatLineHeight
+                      )
+                    }
+                  />
+                </View>
+              )}
+            </If>
 
             <If when={sending()}>
               <If
@@ -1177,14 +1422,26 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               </If>
             </If>
 
-            <If when={!sending() && (activeSession()?.turns?.length ?? 0) > 0}>
+            <If when={!bookNoteSelection.active() && !sending() && (activeSession()?.turns?.length ?? 0) > 0}>
               <AiFollowUpChips
                 suggestions={() => ["用现实案例类比解释", "本章有哪些反直觉观点？", "/画图 把这一章核心概念画成结构图解"]}
                 onPick={(p) => void sendQuestion(p)}
               />
             </If>
-            <View ref={chatScroll.bottomRef} style={{ height: 1 }} />
+            <View
+              ref={chatScroll.bottomRef}
+              onLayout={chatScroll.onBottomLayout}
+              style={{ height: 1 }}
+            />
+            <View style={{ height: chatScroll.spacerHeight() }} />
           </Scroll>
+          <AiScrollToBottomPill
+            testID="book-chat-jump-bottom"
+            visible={chatScroll.showJumpPill}
+            streaming={() => sending()}
+            onPress={() => chatScroll.jumpToBottom(true)}
+          />
+          </View>
 
           {/* Attached Source Context Card */}
           <If when={props.aiContext()}>
@@ -1363,27 +1620,50 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             }}
           />
 
-          {/* Unified ChatGPT / Qiaomu-agent Style Composer */}
-          <AiUnifiedComposer
-            scope="book"
-            value={() => draft()}
-            onChange={(v) => onDraftChange(v)}
-            onSubmit={() => void sendQuestion()}
-            placeholder={() => "围绕本书提问，或让 AI 画图解…"}
-            busy={() => sending()}
-            mode={() => aiChatMode()}
-            onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") bookVideoGen.popoverOpen.set(false); }}
-            ratio={() => bookImageGen.ratio()}
-            onRatioChange={(r) => bookImageGen.setRatio(r)}
-            imageStyle={() => bookImageGen.style()}
-            onImageStyleChange={(s) => bookImageGen.setStyle(s)}
-            onToggleVideoConfig={() => bookVideoGen.popoverOpen.update((v) => !v)}
-            videoConfigOpen={() => bookVideoGen.popoverOpen()}
-            quickPrompts={() =>
-              bookQuickPrompts().map((qp) => ({ id: qp.id, title: qp.name, prompt: qp.prompt }))
+          {/* Unified Composer or In-Place WeChat-Style Multi-Select Bar */}
+          <If
+            when={bookNoteSelection.active()}
+            else={
+              <AiUnifiedComposer
+                scope="book"
+                value={() => draft()}
+                onChange={(v) => onDraftChange(v)}
+                onSubmit={() => void sendQuestion()}
+                placeholder={() => "围绕本书提问，或让 AI 画图解…"}
+                busy={() => sending()}
+                mode={() => aiChatMode()}
+                onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") bookVideoGen.popoverOpen.set(false); }}
+                ratio={() => bookImageGen.ratio()}
+                onRatioChange={(r) => bookImageGen.setRatio(r)}
+                imageStyle={() => bookImageGen.style()}
+                onImageStyleChange={(s) => bookImageGen.setStyle(s)}
+                onToggleVideoConfig={() => bookVideoGen.popoverOpen.update((v) => !v)}
+                videoConfigOpen={() => bookVideoGen.popoverOpen()}
+                quickPrompts={() =>
+                  bookQuickPrompts().map((qp) => ({ id: qp.id, title: qp.name, prompt: qp.prompt }))
+                }
+                hasTurns={() => (activeSession()?.turns?.length ?? 0) > 0}
+                onEnterMultiSelect={() =>
+                  bookNoteSelection.enter((activeSession()?.turns ?? []).map((_, i) => i))
+                }
+                onPickPrompt={(p) => void sendQuestion(p)}
+              />
             }
-            onPickPrompt={(p) => void sendQuestion(p)}
-          />
+          >
+            <AiMultiSelectActionBar
+              selectedCount={() => bookNoteSelection.counts(buildBookSelectableTurns()).total}
+              userCount={() => bookNoteSelection.counts(buildBookSelectableTurns()).user}
+              assistantCount={() => bookNoteSelection.counts(buildBookSelectableTurns()).assistant}
+              totalCount={() => buildBookSelectableTurns().length}
+              savingMode={() => bookNoteSelection.savingMode()}
+              onSelectAll={() => bookNoteSelection.selectAll(buildBookSelectableTurns())}
+              onSelectAnswersOnly={() => bookNoteSelection.selectAnswersOnly(buildBookSelectableTurns())}
+              onMergeSave={() => void saveBookTurnsMerged()}
+              onAiRefineSave={() => void saveBookTurnsRefined()}
+              onSaveEach={() => void saveBookTurnsEach()}
+              onClose={() => bookNoteSelection.exit()}
+            />
+          </If>
         </View>
       </If>
 
@@ -1393,9 +1673,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           <View class="p-2.5 border-b border-border flex-row gap-1 bg-white/70 dark:bg-[#161514]">
             {(
               [
-                ["toc", "目录"],
-                ["bookmarks", `书签 (${props.bookmarks().length})`],
-                ["search", "全书搜索"],
+                ["toc", t("bookNav.contents")],
+                ["bookmarks", t("bookNav.bookmarks", { count: props.bookmarks().length })],
+                ["search", t("bookNav.search")],
               ] as const
             ).map(([k, lbl]) => (
               <View
@@ -1424,7 +1704,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           <If when={navSubTab() === "toc"}>
             <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 8, gap: 2 }}>
               <If when={props.toc().length === 0}>
-                <Text class="p-4 text-[12px] text-muted-foreground">本书暂无目录结构</Text>
+                <Text class="p-4 text-[12px] text-muted-foreground">{t("bookNav.empty")}</Text>
               </If>
               {renderTocList(props.toc())}
             </Scroll>
@@ -1445,7 +1725,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             </View>
             <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 10, gap: 8 }}>
               <If when={props.bookmarks().length === 0}>
-                <Text class="p-3 text-[12px] text-muted-foreground">暂无位置书签，可随时记录重要章节位置。</Text>
+                <Text class="p-3 text-[12px] text-muted-foreground">暂无书签，点击上方添加当前页</Text>
               </If>
               <Each of={props.bookmarks()}>
                 {(bm) => (
@@ -1583,9 +1863,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 12, gap: 8 }}>
               <If when={bookVocabWords().length === 0}>
                 <View class="rounded-xl border border-border bg-card p-4 gap-1.5">
-                  <Text class="text-[12.5px] font-semibold text-foreground">还没有收藏本书生词</Text>
+                  <Text class="text-[12.5px] font-semibold text-foreground">暂无本书生词</Text>
                   <Text class="text-[12px] text-muted-foreground">
-                    在书页中双击任意英文单词（或划词按 D/S），即可原地查词并一键收藏到本书生词表，书页正文也会自动以细虚线标注。
+                    双击英文单词或划词查词即可收藏
                   </Text>
                 </View>
               </If>
@@ -1673,12 +1953,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             <If when={bookHighlights().length === 0}>
               <View class="rounded-xl border border-border bg-card p-4 gap-2">
                 <Text class="text-[12.5px] font-semibold text-foreground">
-                  {colorFilter() !== "all" ? "该颜色下暂无划线" : "还没有本书划线或笔记"}
+                  {colorFilter() !== "all" ? "该颜色暂无划线" : "暂无本书笔记"}
                 </Text>
                 <Text class="text-[12px] text-muted-foreground">
                   {colorFilter() !== "all"
-                    ? "切换到全部颜色查看本书其他划线。"
-                    : "在左侧书页划选任意文字，即可五色高亮、写批注、翻译收录或保存 AI 回答。"}
+                    ? "切换到全部颜色查看"
+                    : "划选书页文字即可高亮、批注或翻译"}
                 </Text>
                 <If when={colorFilter() !== "all"}>
                   <SipButton
@@ -1724,6 +2004,19 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           <Text class="text-[11px] font-medium text-sip-accent">↩ 原文</Text>
                         </View>
                         </If>
+                        <If when={hl().sourceKind === "book" && editingNoteId() !== hl().id}>
+                          <View
+                            testID={`book-note-edit-${hl().id}`}
+                            accessibilityLabel="编辑批注"
+                            onPress={() => openNoteEditor(hl().id, cleanNote())}
+                            role="button"
+                            activeStyle={sipIconPressStyle(false)}
+                            style={{ cursor: "pointer", ...sipButtonTransition() }}
+                            class="p-1 rounded hover:bg-accent"
+                          >
+                            <Ico icon={PenLine} size={11.5} class="text-muted-foreground" />
+                          </View>
+                        </If>
                         <View
                           onPress={() =>
                             openPosterForQuote({
@@ -1762,43 +2055,81 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                     </View>
 
                     <If when={editingNoteId() === hl().id}>
-                      <View class="gap-1.5">
+                      <View class="rounded-lg border border-sip-dot/30 bg-background px-3 py-2 gap-2">
                         <Input
+                          testID={`book-note-editor-${hl().id}`}
+                          multiline
+                          autoFocus
                           value={editingNoteVal()}
-                          onChange={(e) => { const v = e.value; editingNoteVal.set(v) }}
-                          class="h-8 rounded-lg border border-border px-2.5 text-[12px]"
+                          placeholder="写下批注，支持多行 Markdown…"
+                          onChange={(e) => {
+                            const v = e.value;
+                            editingNoteVal.set(v);
+                          }}
+                          onContentSizeChange={(e) => {
+                            editingNoteHeight.set(Math.max(124, Math.min(320, Math.ceil(e.size.height) + 18)));
+                          }}
+                          style={{
+                            height: editingNoteHeight(),
+                            fontSize: 13,
+                            lineHeight: 21,
+                            fontFamily: resolveFontFamily(companionPrefs().chatFont),
+                          }}
+                          class="w-full text-foreground"
                         />
-                        <View class="flex-row justify-end gap-1.5">
-                          <SipButton label="取消" variant="secondary" onPress={() => editingNoteId.set(null)} />
-                          <SipButton
-                            label="保存批注"
-                            variant="primary"
-                            onPress={async () => {
-                              const nextNote = editingNoteVal().trim();
-                              await sipApi.updateHighlightNote(hl().id, nextNote);
-                              highlights.update((list) =>
-                                list.map((x) => (x.id === hl().id ? { ...x, note: nextNote } : x))
-                              );
-                              editingNoteId.set(null);
-                            }}
-                          />
+                        <View class="flex-row items-center justify-between gap-2 pt-1.5 border-t border-border/60">
+                          <Text class="text-[11px] text-muted-foreground">
+                            支持多行 Markdown · 回车换行
+                          </Text>
+                          <View class="flex-row items-center gap-1.5">
+                            <SipButton
+                              testID={`book-note-cancel-${hl().id}`}
+                              label="取消"
+                              size="xs"
+                              variant="secondary"
+                              disabled={() => savingNoteId() === hl().id}
+                              onPress={() => editingNoteId.set(null)}
+                            />
+                            <SipButton
+                              testID={`book-note-save-${hl().id}`}
+                              label="保存批注"
+                              loadingLabel="保存中…"
+                              size="xs"
+                              variant="primary"
+                              loading={() => savingNoteId() === hl().id}
+                              onPress={async () => {
+                                savingNoteId.set(hl().id);
+                                try {
+                                  const ok = await updateHighlightNoteById(hl().id, editingNoteVal());
+                                  if (ok) editingNoteId.set(null);
+                                } finally {
+                                  savingNoteId.set(null);
+                                }
+                              }}
+                            />
+                          </View>
                         </View>
                       </View>
                     </If>
 
                     <If when={hl().sourceKind==="weread" && !!cleanNote()}>
-                      <Text class="text-[12px] text-[#78726A]">{cleanNote()}</Text>
+                      <View class="px-1 py-0.5">
+                        <MarkdownNoteView
+                          markdown={cleanNote}
+                          selectable
+                          fontSize={() => 13}
+                          lineHeight={() => 22}
+                          fontFamily={() => resolveFontFamily(companionPrefs().chatFont)}
+                        />
+                      </View>
                     </If>
                     <If when={hl().sourceKind==="book" && editingNoteId() !== hl().id}>
                       <View
-                        onPress={() => {
-                          editingNoteId.set(hl().id);
-                          editingNoteVal.set(cleanNote());
-                        }}
+                        onPress={() => openNoteEditor(hl().id, cleanNote())}
                         role="button"
                         activeStyle={sipPressStyle(false, 0.985)}
                         style={{ cursor: "pointer", ...sipColorTransition(120) }}
-                        class="rounded-md px-1 py-0.5 hover:bg-accent/70"
+                        class="rounded-md px-1.5 py-1 hover:bg-accent/60"
                       >
                         <If
                           when={Boolean(cleanNote())}
@@ -1808,17 +2139,11 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             </Text>
                           }
                         >
-                          <TextView
-                            markdown={cleanNote()}
-                            styles={{
-                              ...chatMarkdownStyles(),
-                              root: {
-                                ...chatMarkdownStyles().root,
-                                fontSize: 12.5,
-                                lineHeight: 20,
-                              },
-                            }}
-                            class="text-muted-foreground"
+                          <MarkdownNoteView
+                            markdown={cleanNote}
+                            fontSize={() => 13}
+                            lineHeight={() => 22}
+                            fontFamily={() => resolveFontFamily(companionPrefs().chatFont)}
                           />
                         </If>
                       </View>
@@ -2036,27 +2361,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               );
             }}
           </If>
-        </View>
-      </If>
-
-      {/* Custom Modal: Save AI Reply As Note */}
-      <If when={Boolean(savingNoteKey())}>
-        <View class="absolute inset-0 bg-black/35 items-center justify-center p-4">
-          <View class="w-full rounded-2xl border border-border bg-card p-4 gap-3 shadow-xl">
-            <Text class="text-[14px] font-semibold text-foreground">
-              保存 AI 回答到本书笔记
-            </Text>
-            <Input
-              value={savingNoteTitle()}
-              onChange={(e) => { const v = e.value; savingNoteTitle.set(v) }}
-              placeholder="笔记标题"
-              class="h-8 rounded-lg border border-border bg-muted px-2.5 text-[12.5px] text-foreground"
-            />
-            <View class="flex-row justify-end gap-2">
-              <SipButton label="取消" variant="secondary" onPress={() => savingNoteKey.set(null)} />
-              <SipButton label="保存" variant="primary" onPress={() => void commitSaveAiReply()} />
-            </View>
-          </View>
         </View>
       </If>
 

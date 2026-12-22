@@ -205,8 +205,12 @@ class CandidateTests(unittest.TestCase):
             archive(folder, key)
             return desktop.verify(folder, key, "1.2.4")
 
+        def linux(source, candidate, task, dest):
+            return receive("linux", task[0], candidate, dest)
+
         index = iter(str(i) for i in range(4))
         with patch.object(desktop, "preflight"), patch.object(desktop, "check_run", side_effect=rows), \
+                patch.object(desktop, "checked_linux_candidate", side_effect=linux), \
                 patch.object(desktop, "windows_artifact", side_effect=[87, asset_id]), \
                 patch("time.sleep", side_effect=lambda _: self.assertFalse(output.exists())), \
                 patch.object(desktop, "collect", side_effect=receive) as download:
@@ -279,8 +283,16 @@ class CandidateTests(unittest.TestCase):
             if broken and key == "linux":
                 raise ValueError("Linux failed")
             return desktop.verify(dest/key, key, "1.2.4")
+        def linux(source, candidate, task, dest):
+            paths = receive("linux", task[0], candidate, dest)
+            extra = tuple(dest/name for name in desktop.appimage_names("1.2.4"))
+            for path in extra:
+                path.write_text(path.name)
+            return (*paths, *extra)
+
         output = self.root/".nsh/release-out"
         with patch.object(desktop, "wait_for_builds", return_value=[("win", ("51", 1)), ("linux", ("52", 1))]), \
+                patch.object(desktop, "checked_linux_candidate", side_effect=linux), \
                 patch.object(desktop, "preflight"), patch.object(desktop, "collect", side_effect=receive):
             broken = True
             with self.assertRaises(ValueError):
@@ -288,7 +300,8 @@ class CandidateTests(unittest.TestCase):
             self.assertFalse(output.exists())
             broken = False
             desktop.run("collect", SOURCE, CANDIDATE)
-            self.assertEqual(len(list(output.iterdir())), 4)
+            self.assertEqual(len(list(output.iterdir())), 6)
+            self.assertTrue(all((output / name).is_file() for name in desktop.appimage_names("1.2.4")))
 
     def test_preparation_preserves_source_configuration(self):
         self.config.write_text(json.dumps(BASE))

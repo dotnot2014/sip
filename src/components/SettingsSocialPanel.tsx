@@ -1,10 +1,10 @@
 /**
  * [INPUT]: depends on nsh primitives (signal, Text, View), sipApi, appStore (notify, settingsSubTab, sipSettings, updateSipTypography), xBookmarks store (refreshXStatus), socialMeta (SHOW_XHS_UI_ENTRY), PlatformIcon, SipButton, SocialXTab, SocialPlatformTab, SocialMorePlatformsTab, SocialLoginDialog, JikeFollowsDialog, and Icons
- * [OUTPUT]: exports SettingsSocialPanel social platform center ([X] [微博] [即刻] [知乎] [公众号] [Reddit] [YouTube] [B 站] [更多平台], with feature-flagged [小红书]) uniting login, inline per-platform subscriptions, X Bookmarks, and collapsed advanced options
+ * [OUTPUT]: 公众号设置使用本机冷却状态同步检测按钮。exports SettingsSocialPanel social platform center ([X] [微博] [即刻] [知乎] [公众号] [Reddit] [YouTube] [B 站] [更多平台], with feature-flagged [小红书]) uniting login, inline per-platform subscriptions, X Bookmarks, and collapsed advanced options
  * [POS]: Mounted as Settings › 社交平台 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import {
   notify,
@@ -74,6 +74,9 @@ export function SettingsSocialPanel() {
   const saving = signal(false);
   const loggingOut = signal<"" | LoginPlatformId>("");
   const resettingCircuit = signal(false);
+  const wechatCooldownUntil = signal<number | null>(null);
+  const wechatClock = signal(Date.now());
+  let wechatStatusVersion = 0;
   const testingPlatform = signal<"" | TestPlatformId>("");
   const testResults = signal<Record<string, { ok: boolean; text: string }>>({});
 
@@ -81,6 +84,9 @@ export function SettingsSocialPanel() {
     try {
       const data = await sipApi.getSocialConfig();
       cfg.set(data);
+      if (wechatCooldownUntil() === null && data.wechatCircuitRemainingSecs !== undefined) {
+        setWechatCooldown(data.wechatCircuitRemainingSecs);
+      }
     } catch {
       // keep defaults
     }
@@ -111,6 +117,46 @@ export function SettingsSocialPanel() {
     }
     return "x";
   };
+
+  const wechatRemaining = () => {
+    const until = wechatCooldownUntil();
+    if (until === null) return cfg()?.wechatCircuitRemainingSecs ?? 0;
+    return Math.max(0, Math.ceil((until - wechatClock()) / 1000));
+  };
+
+  function setWechatCooldown(remainingSecs: number) {
+    const now = Date.now();
+    wechatClock.set(now);
+    wechatCooldownUntil.set(now + remainingSecs * 1000);
+  }
+
+  effect(() => {
+    if (activeTab() !== "wechat") return;
+    let stopped = false;
+    let reading = false;
+    const poll = async () => {
+      if (reading) return;
+      reading = true;
+      const version = wechatStatusVersion;
+      try {
+        const status = await sipApi.getWechatCircuitStatus();
+        if (!stopped && version === wechatStatusVersion) setWechatCooldown(status.remainingSecs);
+      } catch {
+        // 本机状态暂不可读时，按上次确认的截止时间继续走秒。
+      } finally {
+        reading = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(() => {
+      wechatClock.set(Date.now());
+      void poll();
+    }, 1000);
+    cleanup(() => {
+      stopped = true;
+      clearInterval(timer);
+    });
+  });
 
   function isPlatformConnected(id: SocialTabId): boolean {
     const c = cfg();
@@ -167,6 +213,11 @@ export function SettingsSocialPanel() {
     try {
       const res = await sipApi.logoutSocialCookie(platform);
       cfg.set(res.config);
+      testResults.update((m) => {
+        const next = { ...m };
+        delete next[platform];
+        return next;
+      });
       const labelMap: Record<LoginPlatformId, string> = {
         x: "已退出 X 登录态",
         weibo: "已退出微博登录态",
@@ -199,10 +250,16 @@ export function SettingsSocialPanel() {
   }
 
   async function runTest(platform: TestPlatformId) {
-    if (testingPlatform()) return;
+    if (testingPlatform() || (platform === "wechat" && wechatRemaining() > 0)) return;
     testingPlatform.set(platform);
     try {
       const res = await sipApi.testSocialConnection(platform);
+      if (platform === "wechat" && res.circuitOpen) {
+        wechatStatusVersion += 1;
+        setWechatCooldown(res.circuitRemainingSecs ?? 1);
+        testResults.update(({ wechat: _, ...other }) => other);
+        return;
+      }
       testResults.update((m) => ({
         ...m,
         [platform]: {
@@ -215,15 +272,15 @@ export function SettingsSocialPanel() {
     } catch (e) {
       testResults.update((m) => ({
         ...m,
-        [platform]: { ok: false, text: `✗ ${String(e)}` },
+        [platform]: { ok: false, text: platform === "wechat" ? "无法检测微信公众平台登录态" : `✗ ${String(e)}` },
       }));
     } finally {
       testingPlatform.set("");
       if (platform === "x") {
         void loadConfig();
-  if (youtubeSignedIn() === null) void refreshYouTubeAuthStatus();
-  if (bilibiliAuth() === null) void refreshBilibiliAuthStatus();
-  if (tedAuth() === null) void refreshTedAuthStatus();
+        if (youtubeSignedIn() === null) void refreshYouTubeAuthStatus();
+        if (bilibiliAuth() === null) void refreshBilibiliAuthStatus();
+        if (tedAuth() === null) void refreshTedAuthStatus();
       }
     }
   }
@@ -372,12 +429,11 @@ export function SettingsSocialPanel() {
           cfg={() => cfg()}
           saving={() => saving()}
           loggingOut={() => loggingOut()}
-          resettingCircuit={() => resettingCircuit()}
+          cooldownRemaining={wechatRemaining}
           testingPlatform={() => testingPlatform()}
           testResults={() => testResults()}
           onOpenLogin={() => loginPlatform.set("wechat")}
           onLogout={() => handleLogout("wechat")}
-          onResetCircuit={handleResetCircuit}
           onRunTest={() => runTest("wechat")}
           onRunDajialaTest={() => runTest("wechat_dajiala")}
           onSavePatch={savePatch}
@@ -406,6 +462,13 @@ export function SettingsSocialPanel() {
         onSuccess={(nextCfg) => {
           const p = loginPlatform();
           cfg.set(nextCfg);
+          if (p) {
+            testResults.update((m) => {
+              const next = { ...m };
+              delete next[p];
+              return next;
+            });
+          }
           if (p === "x") {
             void refreshXStatus(false);
           }

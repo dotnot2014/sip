@@ -872,7 +872,7 @@ export function MediaCardDeckPanel(props: {
                         compact
                         kind="cards"
                         title="知识卡片"
-                        hint={notGenerated() ? "提炼整篇核心观点，生成可分享的图文卡片" : "正在检查缓存…"}
+                        hint={notGenerated() ? "提炼核心观点，生成可分享图文卡片" : "正在检查缓存…"}
                       >
                         <SipButton
                           label={
@@ -888,7 +888,7 @@ export function MediaCardDeckPanel(props: {
                           onPress={() => void loadDeck(targetId(), false, false, false)}
                         />
                         <SipButton
-                          label="自动生成设置"
+                          label="自动生成"
                           size="sm"
                           variant="ghost"
                           onPress={() => openSettingsPage("ai")}

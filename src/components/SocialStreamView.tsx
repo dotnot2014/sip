@@ -83,7 +83,7 @@ import {
 } from "./Icons";
 import { SipListSkeleton, SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipButton } from "./SipButton";
-import { SipPixelFriend } from "./SipPixelFriend";
+import { SipEmptyState } from "./SipEmptyState";
 import { SipTooltip } from "./SipTooltip";
 import { SocialVideoPlayer } from "./SocialVideoPlayer";
 import { AdaptiveMediaGrid } from "./AdaptiveMediaGrid";
@@ -655,51 +655,55 @@ export function SocialStreamView() {
           <View class="w-full items-center">
             <View class="w-full" style={{ maxWidth: 640 }}>
               <If when={!streamLoading()} else={<SipListSkeleton rows={5} />}>
-                <View class="py-16 items-center gap-3">
-                  <SipPixelFriend kind="read" />
-                  <Text class="text-[17px] font-semibold text-foreground">
-                    {socialFeeds().length === 0 ? "还没有订阅任何社交动态源" : "当前筛选下暂无动态"}
-                  </Text>
-                  <Text class="text-[12.5px] text-muted-foreground text-center max-w-[380px]">
-                    支持搜索订阅 X、微博、即刻、知乎、Bluesky、Reddit 等平台博主，或直接粘贴主页与单篇链接。
-                  </Text>
-                  <View class="flex-row items-center gap-2.5 pt-2">
-                    <If
-                      when={
-                        socialFeeds().length > 0 &&
-                        (Boolean(localQuery().trim()) ||
-                          platformFilter() !== "all" ||
-                          streamFilter() !== "all" ||
-                          Boolean(sipSettings().socialOriginalOnly))
-                      }
-                    >
-                      <SipButton
-                        label="重置筛选"
-                        variant="primary"
-                        onPress={() => {
-                          localQuery.set("");
-                          platformFilter.set("all");
-                          streamFilter.set("all");
-                          if (sipSettings().socialOriginalOnly) {
-                            void updateSipTypography({ socialOriginalOnly: false });
-                          }
-                        }}
-                      />
-                    </If>
+                <SipEmptyState
+                  kind="read"
+                  title={socialFeeds().length === 0 ? "还没有订阅动态" : "当前筛选暂无动态"}
+                  hint={
+                    socialFeeds().length === 0
+                      ? "支持 X、微博、即刻、知乎、Bluesky 等平台"
+                      : "换个关键词或重置筛选"
+                  }
+                >
+                  <If
+                    when={
+                      socialFeeds().length > 0 &&
+                      (Boolean(localQuery().trim()) ||
+                        platformFilter() !== "all" ||
+                        streamFilter() !== "all" ||
+                        Boolean(sipSettings().socialOriginalOnly))
+                    }
+                  >
                     <SipButton
-                      label="搜索并订阅博主"
-                      icon={Plus}
-                      variant={socialFeeds().length === 0 ? "primary" : "secondary"}
-                      onPress={() => openDiscoverPage("social")}
+                      label="重置筛选"
+                      size="sm"
+                      variant="primary"
+                      onPress={() => {
+                        localQuery.set("");
+                        platformFilter.set("all");
+                        streamFilter.set("all");
+                        if (sipSettings().socialOriginalOnly) {
+                          void updateSipTypography({ socialOriginalOnly: false });
+                        }
+                      }}
                     />
+                  </If>
+                  <SipButton
+                    label="发现博主"
+                    icon={Plus}
+                    size="sm"
+                    variant={socialFeeds().length === 0 ? "primary" : "secondary"}
+                    onPress={() => openDiscoverPage("social")}
+                  />
+                  <If when={socialFeeds().length === 0}>
                     <SipButton
-                      label="配置平台账号与 API"
+                      label="平台配置"
                       icon={Settings}
+                      size="sm"
                       variant="secondary"
                       onPress={() => openSettingsPage("social")}
                     />
-                  </View>
-                </View>
+                  </If>
+                </SipEmptyState>
               </If>
             </View>
           </View>

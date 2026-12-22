@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 书页滚动范围由 book-engine.css 和系统滚动条确定。depends on foliate-js, pdfjs-dist/legacy, marked, qiaomu-reader PDF CMaps/WASM & text-book logic
- * [OUTPUT]: 文本章节按受限 HTML 加载。换页前清除旧页水平和垂直偏移。videoChapterReady 只向视频任务返回当前章，独立于普通问答的长度预算。self-contained offline book canvas engine communicating with Sip NSH host via window.nsh.postMessage
- * [POS]: Embedded WKWebView rendering core supporting EPUB, PDF, MOBI, AZW3, FB2, CBZ, Markdown, TXT, and HTML
+ * [INPUT]: PDF.js TextLayer 读取缓存的文本、字体与页坐标。qiaomu-reader 提供 CMaps 和 WASM。Foliate、Marked 与文本解析器加载其他书籍。book-engine.css 和系统滚动条决定可视范围。
+ * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
+ * [POS]: WKWebView 与 WebView2 的离线阅读画布。支持 EPUB、PDF、MOBI、AZW3、FB2、CBZ、Markdown、TXT 和 HTML。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import "foliate-js/view.js";
@@ -10,7 +10,7 @@ import { searchMatcher } from "foliate-js/search.js";
 import { textWalker } from "foliate-js/text-walker.js";
 import { Marked } from "marked";
 import { render as renderPeleMermaid } from "../../src/vendor/pele.js";
-import { getDocument, Util } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import { PDF_CMAP_OPTIONS } from "../../../qiaomu-reader/src/pdf-cmaps.js";
 import { buildPdfObjectColors } from "./pdf-theme.js";
@@ -1446,19 +1446,16 @@ class SipBookController {
             textLayer.style.height = `${baseVp.height}px`;
             textLayer.style.transformOrigin = "0 0";
             textLayer.style.transform = `scale(${displayW / Math.max(1, baseVp.width)})`;
-            const frag = document.createDocumentFragment();
-            for (const item of textContent.items) {
-              if (!item.str) continue;
-              const tx = Util.transform(baseVp.transform, item.transform);
-              const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]));
-              const span = document.createElement("span");
-              span.textContent = item.str;
-              span.style.left = `${tx[4]}px`;
-              span.style.top = `${tx[5] - fontHeight}px`;
-              span.style.fontSize = `${fontHeight}px`;
-              frag.appendChild(span);
-            }
-            textLayer.appendChild(frag);
+            // 外层只缩放。PDF.js 在未旋转的页坐标中计算字宽、基线和换行。
+            const container = document.createElement("div");
+            const layer = new TextLayer({ textContentSource: textContent, container, viewport: baseVp });
+            // 显式尺寸保留小数页宽，兼容不支持 CSS round() 的 WebView。
+            container.style.width = `${baseVp.rawDims.pageWidth * baseVp.userUnit}px`;
+            container.style.height = `${baseVp.rawDims.pageHeight * baseVp.userUnit}px`;
+            container.style.setProperty("--total-scale-factor", String(baseVp.userUnit));
+            await layer.render();
+            if (epoch !== this.pdfRenderEpoch || !shell.isConnected) return;
+            textLayer.appendChild(container);
             shell.appendChild(textLayer);
             this.bindPdfTextEvents(textLayer, pageNum);
             this.paintPdfHighlightsForPage(shell, pageNum, textLayer);
@@ -1769,11 +1766,12 @@ class SipBookController {
   }
 
   bindPdfTextEvents(textLayer, pageNum) {
-    textLayer.addEventListener("dblclick", () => {
-      this.lastDblClickAt = Date.now();
-    });
-    textLayer.addEventListener("mouseup", () => {
-      setTimeout(() => {
+    // 合并双击的两次 mouseup。下一次拖选不继承查词状态。
+    let pendingSelection;
+    textLayer.addEventListener("mouseup", (event) => {
+      clearTimeout(pendingSelection);
+      pendingSelection = setTimeout(() => {
+        if (!textLayer.isConnected) return;
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed || !sel.rangeCount) {
           if (this.activeSelection) {
@@ -1794,7 +1792,7 @@ class SipBookController {
         const cfi = `pdf-page:${pageNum}`;
         this.activeSelection = { text, sentence, cfi, page: pageNum };
         const isDblClick =
-          Date.now() - this.lastDblClickAt < 340 &&
+          event.detail === 2 &&
           text.length <= 36 &&
           /[a-zA-Z]/.test(text) &&
           text.split(/\s+/).length <= 3;

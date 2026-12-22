@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on runningPackage and shellInfo from "nsh/updater", SIP_RELEASES_URL from "./updater"
+ * [INPUT]: i18n 按当前语言提供 0.5.0 本地说明。依赖 runningPackage and shellInfo from "nsh/updater", SIP_RELEASES_URL from "./updater"
  * [OUTPUT]: exports CHANGELOG_ITEMS, ChangelogEntry, RuntimeVersionInfo, PendingUpdateCache, UpdateNoticePayload, normalizeVersion, buildReleaseKey, parseReleaseNotes, findBundledChangelog, resolveCurrentRuntimeVersion, evaluatePostUpdateNotice, and buildCurrentVersionNotice
  * [POS]: Single source of truth for bundled release highlights and post-update What's New decision logic shared by appStore, UpdateWhatsNewCard, and SettingsAboutPanel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { runningPackage, shellInfo } from "nsh/updater";
+import { t } from "./i18n";
 import { SIP_RELEASES_URL } from "./updater";
 
 export interface ChangelogEntry {
@@ -14,6 +15,20 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ITEMS: readonly ChangelogEntry[] = [
+  {
+    ver: "v0.5.0",
+    date: "2026-12-22",
+    // -- 切换语言后再打开关于页时，按当前语言读取说明。 --
+    get notes() {
+      return [
+        t("release050.brief"),
+        t("release050.imports"),
+        t("release050.books"),
+        t("release050.notes"),
+        t("release050.linux"),
+      ];
+    },
+  },
   {
     ver: "v0.4.9",
     date: "2026-12-21",
@@ -417,7 +432,8 @@ export function evaluatePostUpdateNotice(input: {
   }
 
   // Fallback to bundled changelog notes (works 100% offline & for DMG installs).
-  if (bundled && bundled.notes.length > 0) {
+  const highlights = bundled?.notes.slice(0, 5);
+  if (highlights?.length) {
     return {
       action: "show-card",
       nextSeenKey,
@@ -426,9 +442,9 @@ export function evaluatePostUpdateNotice(input: {
         version: current.version,
         build: current.build,
         releaseKey: current.releaseKey,
-        date: bundled.date,
+        date: bundled?.date,
         kind: current.kind,
-        notes: [...bundled.notes.slice(0, 5)],
+        notes: highlights,
         releaseUrl: buildTagReleaseUrl(current.version),
         source: "bundled",
       },
@@ -446,14 +462,14 @@ export function evaluatePostUpdateNotice(input: {
 export function buildCurrentVersionNotice(
   current: RuntimeVersionInfo = resolveCurrentRuntimeVersion(),
 ): UpdateNoticePayload {
-  const bundled = findBundledChangelog(current.version) ?? CHANGELOG_ITEMS[0];
+  const bundled = findBundledChangelog(current.version);
   return {
     version: current.version,
     build: current.build,
     releaseKey: current.releaseKey,
     date: bundled?.date,
     kind: current.kind,
-    notes: bundled ? [...bundled.notes.slice(0, 5)] : [],
+    notes: bundled ? bundled.notes.slice(0, 5) : [t("whatsNew.unavailable")],
     releaseUrl: buildTagReleaseUrl(current.version),
     source: "manual",
   };

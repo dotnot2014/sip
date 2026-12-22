@@ -35,30 +35,36 @@ export function SipEmptyState(props: {
     <View
       class={
         props.compact
-          ? "px-5 py-12 items-center justify-center gap-2.5"
-          : "px-6 py-16 items-center justify-center gap-3"
+          ? "w-full min-w-0 px-5 py-12 items-center justify-center gap-2.5"
+          : "w-full min-w-0 px-6 py-16 items-center justify-center gap-3"
       }
     >
       <SipPixelFriend kind={props.kind} compact={props.compact} eyes={props.eyes} />
-      <View class="items-center gap-1">
+      <View
+        class="w-full items-center gap-1"
+        style={{ maxWidth: props.compact ? 260 : 380 }}
+      >
         <Text
           class={
             props.compact
-              ? "text-[13.5px] font-medium text-foreground text-center"
-              : "text-[15px] font-medium text-foreground text-center"
+              ? "w-full text-[13.5px] font-medium text-foreground text-center"
+              : "w-full text-[15px] font-medium text-foreground text-center"
           }
         >
           {props.title}
         </Text>
         <If when={Boolean(props.hint)}>
-          <Text class="text-[12px] leading-[18px] text-muted-foreground text-center">
+          <Text class="w-full text-[12px] leading-[18px] text-muted-foreground text-center">
             {props.hint}
           </Text>
         </If>
       </View>
 
       <If when={hasActions()}>
-        <View class="flex-row flex-wrap items-center justify-center gap-2 pt-1">
+        <View
+          class="w-full flex-row flex-wrap items-center justify-center gap-2 pt-1"
+          style={props.compact ? undefined : { maxWidth: 420 }}
+        >
           <If when={Boolean(props.primaryAction)}>
             <SipButton
               label={props.primaryAction!.label}

@@ -153,33 +153,32 @@ export function WeReadShelfPanel(props: { query: () => string; settings: () => v
           else={
             <SipEmptyState
               kind="weread"
-              title={weReadBooks().length === 0 ? "还没有同步微信读书书架" : "当前筛选条件下暂无微信读书书籍"}
+              title={weReadBooks().length === 0 ? "还没有同步微信读书" : "没有匹配书籍"}
               hint={
                 weReadBooks().length === 0
-                  ? "从微信读书同步书架、进度、划线与想法到 Sip"
-                  : "可切换到「全部」或清空搜索关键词"
+                  ? "同步书架、阅读进度与划线笔记"
+                  : "换个关键词或查看全部"
               }
             >
-              <View class="flex-row items-center gap-2">
-                <If when={weReadBooks().length === 0}>
-                  <SipButton
-                    label="从微信读书同步"
-                    icon={RefreshCw}
-                    loading={() => syncing()}
-                    variant="primary"
-                    size="sm"
-                    onPress={() => void syncShelf()}
-                  />
-                </If>
-                <If when={weReadBooks().length > 0 && (effectiveSubFilter() !== "all" || !!props.query().trim())}>
-                  <SipButton
-                    testID="shelf-cloud-reset" label={props.query().trim() ? t("bookshelf.reset") : "查看全部书架"}
-                    variant="secondary"
-                    size="sm"
-                    onPress={() => { updateQuery(shelves.weread, ""); clearPosition(shelves.weread); subFilter.set("all"); }}
-                  />
-                </If>
-              </View>
+              <If when={weReadBooks().length === 0}>
+                <SipButton
+                  label="立即同步"
+                  icon={RefreshCw}
+                  loading={() => syncing()}
+                  variant="primary"
+                  size="sm"
+                  onPress={() => void syncShelf()}
+                />
+              </If>
+              <If when={weReadBooks().length > 0 && (effectiveSubFilter() !== "all" || !!props.query().trim())}>
+                <SipButton
+                  testID="shelf-cloud-reset"
+                  label={props.query().trim() ? t("bookshelf.reset") : "查看全部"}
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => { updateQuery(shelves.weread, ""); clearPosition(shelves.weread); subFilter.set("all"); }}
+                />
+              </If>
             </SipEmptyState>
           }
         >

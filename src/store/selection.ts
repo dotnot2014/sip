@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Storage 保存工具位置。文章、书籍与节目提供选文和定位信息。
- * [OUTPUT]: 工具偏好、选文快照、金句和生词来源。
+ * [OUTPUT]: 工具偏好、电子书浮卡偏好、选文快照、金句和生词来源。
  * [POS]: 选文控件共享同一份不可变出处。异步翻译完成后不再读取当前页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -43,6 +43,38 @@ export const prefs=Object.fromEntries(tools.map(id=>[id,preference(id)])) as Rec
 export const lookupTool=prefs.lookup,translateTool=prefs.translate;
 export const configuringTools=signal(false);
 export function resetTools(){for(const id of tools)prefs[id].set(defaultPlace(id));}
+
+export type BookPopoverMode = "lookup" | "translate";
+export type BookPopoverEngine = "auto" | "ai";
+type BookPopoverPreference = { mode: BookPopoverMode; engine: BookPopoverEngine };
+
+const bookPopoverKey = "reading.bookSelectionPopover";
+const defaultBookPopover: BookPopoverPreference = { mode: "lookup", engine: "auto" };
+const savedBookPopover = signal<BookPopoverPreference>(defaultBookPopover);
+const bookPopoverLoaded = signal(false);
+let bookPopoverWrite = Promise.resolve();
+
+void Storage.getItem(bookPopoverKey).then(raw => {
+  const stored = JSON.parse(raw ?? "null");
+  savedBookPopover.set({
+    mode: stored?.mode === "translate" ? "translate" : "lookup",
+    engine: stored?.engine === "ai" ? "ai" : "auto",
+  });
+}).catch(() => {}).finally(() => bookPopoverLoaded.set(true));
+
+export const bookPopoverPreference = {
+  get: () => savedBookPopover(),
+  ready: () => bookPopoverLoaded(),
+  set(patch: Partial<BookPopoverPreference>) {
+    const { mode, engine } = savedBookPopover();
+    const next = { mode: patch.mode ?? mode, engine: patch.engine ?? engine };
+    if (next.mode === mode && next.engine === engine) return;
+    savedBookPopover.set(next);
+    bookPopoverWrite = bookPopoverWrite
+      .then(async () => { await Storage.setItem(bookPopoverKey, JSON.stringify(next)); })
+      .catch(() => notify(t("bookSelection.preferenceError"), "error"));
+  },
+};
 
 export type Quote=Parameters<typeof sipApi.addHighlight>[0];
 export type Passage={

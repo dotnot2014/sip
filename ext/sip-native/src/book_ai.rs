@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on state::SipState, book_db, rss_db::HighlightItem, subcast_core::{agents, llm, ops, settings}, reqwest, serde_json
- * [OUTPUT]: exports Book AI Companion streaming Q&A, local note-title extractor, 查词与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
+ * [INPUT]: knowledge 提供本地词典。depends on state::SipState, book_db, rss_db::HighlightItem, subcast_core::{agents, llm, ops, settings}, reqwest, serde_json
+ * [OUTPUT]: exports Book AI Companion streaming Q&A, local note-title extractor, 离线查词（offlineOnly）与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
  * [POS]: Intelligent reading, lookup, annotation export, and Anki synchronization engine for Sip Ebooks
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -529,6 +529,19 @@ pub async fn lookup_or_translate(state: &SipState, payload: &Value) -> Result<Va
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("请先选中需要翻译或查词的文字"))?;
+    if payload.get("offlineOnly").and_then(Value::as_bool) == Some(true) {
+        let entry = crate::knowledge::lookup_local_dict(state, text);
+        return Ok(json!({
+            "mode": "lookup",
+            "engine": "offline",
+            "engineLabel": "离线词典",
+            "target": "zh-CN",
+            "term": text,
+            "lemma": entry.as_ref().map(|word| word.lemma.as_str()).unwrap_or(text),
+            "phonetic": entry.as_ref().map(|word| word.ipa.as_str()).unwrap_or(""),
+            "meaning": entry.as_ref().map(|word| word.meaning.as_str()).unwrap_or(""),
+        }));
+    }
     let sentence = payload.get("sentence").and_then(Value::as_str).unwrap_or("");
     let passage = payload.get("passage").and_then(Value::as_str).unwrap_or("").trim();
     let effective_context = if !passage.is_empty() && passage != text {
@@ -686,6 +699,35 @@ pub async fn lookup_or_translate(state: &SipState, payload: &Value) -> Result<Va
             "translation": translated,
             "sentence": sentence,
         }))
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+
+    #[test]
+    fn book_selection_offline_lookup_never_falls_back_to_translation() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_state::make_test_state(dir.path());
+        let lookup = |text| {
+            state
+                .rt
+                .block_on(lookup_or_translate(
+                    &state,
+                    &json!({ "text": text, "offlineOnly": true, "engine": "ai", "target": "ja" }),
+                ))
+                .unwrap()
+        };
+
+        let known = lookup("Serendipity");
+        assert_eq!(known["engine"], "offline");
+        assert_eq!(known["lemma"], "serendipity");
+        assert!(!known["meaning"].as_str().unwrap().is_empty());
+
+        let missing = lookup("qzxmadeupdictionaryword");
+        assert_eq!(missing["engine"], "offline");
+        assert_eq!(missing["meaning"], "");
     }
 }
 

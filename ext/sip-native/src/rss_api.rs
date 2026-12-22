@@ -1,5 +1,5 @@
 /**
- * [INPUT]: wechat_mp 统一公众号链接。rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅和刷新共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [INPUT]: wechat_mp 统一公众号链接。rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅、刷新和简报共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: RSS 和 Atom 保留独立条目编号。精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
  * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -933,7 +933,7 @@ fn discover_feed_url_from_html(base_url: &str, html: &str) -> Option<String> {
 }
 
 pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<String> {
-    let mut resp = state
+    let resp = state
         .http()
         .get(url)
         .header(
@@ -944,6 +944,10 @@ pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<Strin
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(reqwest::Error::without_url)?;
+    read_feed_response(resp).await
+}
+
+pub(crate) async fn read_feed_response(mut resp: reqwest::Response) -> Result<String> {
     let mut feed = FeedBuffer::new();
     while let Some(chunk) = resp.chunk().await.map_err(reqwest::Error::without_url)? {
         if let Some(page) = feed.append(&chunk)? {

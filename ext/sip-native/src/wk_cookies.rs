@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Windows 通过 windows_reader 读取动态页面。depends on src/macos_cookies.m C ABI on macOS, src/windows_cookies.rs (WebView2) on Windows, and serde/serde_json
- * [OUTPUT]: 回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
+ * [OUTPUT]: 独立登录窗的操作由会话编号绑定。无原生登录窗时返回空地址。回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, is_reddit_login_or_auth_url, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
  * [POS]: Native cross-platform WebView cookie bridge in ext/sip-native (WKWebView on macOS, WebView2 on Windows) powering one-click in-app X/Weibo/Jike/Zhihu/Xiaohongshu/Wechat/Reddit/YouTube/Bilibili/TED login without DevTools or Keychain prompts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -49,6 +49,7 @@ mod ffi {
         fn sip_close_native_login_window();
         fn sip_native_login_window_is_open() -> c_int;
         fn sip_native_login_last_error() -> *mut c_char;
+        fn sip_native_login_current_url() -> *mut c_char;
         fn sip_trash_file_at_path(path_cstr: *const c_char) -> c_int;
         fn sip_free_cstr(ptr: *mut c_char);
     }
@@ -149,7 +150,20 @@ mod ffi {
     }
 
     pub fn native_login_current_url() -> Option<String> {
-        None
+        unsafe {
+            let ptr = sip_native_login_current_url();
+            if ptr.is_null() {
+                return None;
+            }
+            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            sip_free_cstr(ptr);
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
     }
 
     pub fn trash_file_at_path(path: &std::path::Path) -> bool {
@@ -286,12 +300,50 @@ pub fn extract_wechat_token_from_url(url: &str) -> Option<String> {
     None
 }
 
-pub fn open_native_login_window(url: &str, title: &str) -> bool {
-    ffi::open_native_login_window(url, title)
+#[derive(Default)]
+struct NativeLoginSession {
+    last_id: u64,
+    current: Option<u64>,
 }
 
-pub fn close_native_login_window() {
-    ffi::close_native_login_window();
+impl NativeLoginSession {
+    fn open(&mut self) -> u64 {
+        self.last_id += 1;
+        self.current = Some(self.last_id);
+        self.last_id
+    }
+
+    fn close(&mut self, expected: Option<u64>) -> bool {
+        if expected.is_some() && self.current != expected {
+            return false;
+        }
+        self.current = None;
+        true
+    }
+}
+
+static NATIVE_LOGIN: parking_lot::Mutex<NativeLoginSession> =
+    parking_lot::const_mutex(NativeLoginSession { last_id: 0, current: None });
+
+pub fn open_native_login_window(url: &str, title: &str) -> Option<u64> {
+    let mut session = NATIVE_LOGIN.lock();
+    session.close(None);
+    ffi::open_native_login_window(url, title).then(|| session.open())
+}
+
+pub fn close_native_login_window(expected: Option<u64>) {
+    let mut session = NATIVE_LOGIN.lock();
+    if session.close(expected) {
+        ffi::close_native_login_window();
+    }
+}
+
+pub(crate) fn with_native_login_session<T>(expected: u64, action: impl FnOnce() -> T) -> Option<T> {
+    let session = NATIVE_LOGIN.lock();
+    if session.current != Some(expected) || !ffi::is_native_login_window_open() {
+        return None;
+    }
+    Some(action())
 }
 
 pub fn is_native_login_window_open() -> bool {
@@ -347,15 +399,21 @@ fn domain_matches(domain: &str, target: &str) -> bool {
     d == target || d.ends_with(&format!(".{target}"))
 }
 
+fn cookie_is_active(c: &WkCookieItem, now: i64) -> bool {
+    c.expires == 0 || c.expires > now
+}
+
 fn pick_cookie<'a>(
     cookies: &'a [WkCookieItem],
     name: &str,
     preferred_domains: &[&str],
 ) -> Option<&'a str> {
+    let now = now_unix_secs();
     for target in preferred_domains {
         if let Some(found) = cookies.iter().find(|c| {
             c.name.eq_ignore_ascii_case(name)
                 && !c.value.trim().is_empty()
+                && cookie_is_active(c, now)
                 && domain_matches(&c.domain, target)
         }) {
             return Some(found.value.trim());
@@ -500,8 +558,9 @@ pub fn extract_platform_cookie(platform: &str, cookies: &[WkCookieItem]) -> Opti
         }
         "reddit" => {
             let reddit_domains = ["reddit.com", "www.reddit.com", "old.reddit.com"];
+            let now = now_unix_secs();
             let has_session = pick_cookie(cookies, "reddit_session", &reddit_domains)
-                .is_some_and(|v| v.len() >= 12);
+                .is_some_and(reddit_session_is_authenticated);
             let has_authed_token_v2 = pick_cookie(cookies, "token_v2", &reddit_domains)
                 .is_some_and(reddit_token_v2_is_authenticated);
             if !has_session && !has_authed_token_v2 {
@@ -525,7 +584,7 @@ pub fn extract_platform_cookie(platform: &str, cookies: &[WkCookieItem]) -> Opti
                 }
             }
             for c in cookies {
-                if !domain_matches(&c.domain, "reddit.com") {
+                if !domain_matches(&c.domain, "reddit.com") || !cookie_is_active(c, now) {
                     continue;
                 }
                 let name = c.name.trim();
@@ -548,9 +607,34 @@ pub fn extract_platform_cookie(platform: &str, cookies: &[WkCookieItem]) -> Opti
     }
 }
 
+/// Validates that a `reddit_session` cookie matches the authenticated `<uid>,<ts>,<sig>` format
+/// (with optional URL-encoded commas `%2C`).
+fn reddit_session_is_authenticated(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = trimmed.replace("%2C", ",").replace("%2c", ",");
+    let mut parts = normalized.split(',');
+    let Some(uid) = parts.next().map(str::trim) else {
+        return false;
+    };
+    let Some(ts) = parts.next().map(str::trim) else {
+        return false;
+    };
+    let Some(sig) = parts.next().map(str::trim) else {
+        return false;
+    };
+    if uid.is_empty() || !uid.bytes().all(|b| b.is_ascii_digit()) || uid.bytes().all(|b| b == b'0')
+    {
+        return false;
+    }
+    !ts.is_empty() && sig.len() >= 8
+}
+
 /// Decodes a JWT `token_v2` payload and verifies it belongs to a signed-in Reddit account
-/// (`sub`, `lid`, or `aid` starting with `"t2_"`), rejecting anonymous guest tokens (`sub: "lo_..."`).
-fn reddit_token_v2_is_authenticated(token: &str) -> bool {
+/// (`sub`, `lid`, or `aid` starting with `"t2_"`), rejecting anonymous guest, logged-out, or expired tokens.
+pub(crate) fn reddit_token_v2_is_authenticated(token: &str) -> bool {
     let mut segs = token.trim().split('.');
     let _header = segs.next();
     let Some(payload_b64) = segs.next() else {
@@ -565,12 +649,64 @@ fn reddit_token_v2_is_authenticated(token: &str) -> bool {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&decoded) else {
         return false;
     };
+    if json.get("logged_in").and_then(|v| v.as_bool()) == Some(false) {
+        return false;
+    }
+    if json.get("sub").and_then(|v| v.as_str()).is_some_and(|s| {
+        let low = s.to_ascii_lowercase();
+        low == "lo" || low.starts_with("lo_")
+    }) {
+        return false;
+    }
+    if json
+        .get("exp")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|exp| exp > 0 && exp <= now_unix_secs())
+    {
+        return false;
+    }
     let is_t2 = |key: &str| {
         json.get(key)
             .and_then(|v| v.as_str())
             .is_some_and(|s| s.starts_with("t2_") && s.len() > 3)
     };
     is_t2("sub") || is_t2("lid") || is_t2("aid")
+}
+
+/// Returns `true` when the login window is still on a Reddit login/challenge page or a third-party
+/// OAuth / verification host (Google, Apple, Cloudflare, etc.) and auto-capture must wait.
+pub fn is_reddit_login_or_auth_url(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    let Ok(url) = reqwest::Url::parse(trimmed) else {
+        return true;
+    };
+    let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else {
+        return true;
+    };
+    if host != "reddit.com" && !host.ends_with(".reddit.com") {
+        return true;
+    }
+    if host == "accounts.reddit.com" {
+        return true;
+    }
+    let path = url.path().to_ascii_lowercase();
+    [
+        "/login",
+        "/register",
+        "/account/login",
+        "/account/register",
+        "/account/sso",
+        "/challenge",
+        "/verification",
+        "/auth",
+        "/sso",
+        "/svc/shreddit/account",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
 }
 
 fn decode_base64url_to_string(input: &str) -> Option<String> {
@@ -857,6 +993,17 @@ mod tests {
     }
 
     #[test]
+    fn stale_native_login_close_cannot_cancel_new_session() {
+        let mut session = NativeLoginSession::default();
+        let cancelled = session.open();
+        let active = session.open();
+        assert!(!session.close(Some(cancelled)));
+        assert_eq!(session.current, Some(active));
+        assert!(session.close(Some(active)));
+        assert_eq!(session.current, None);
+    }
+
+    #[test]
     fn extracts_x_httponly_auth_token_and_prefers_x_com_ct0() {
         let cookies = vec![
             mk("ct0", "old_twitter_ct0", ".twitter.com", false),
@@ -1000,6 +1147,78 @@ mod tests {
         let header_sess = extract_platform_cookie("reddit", &authed_by_session).unwrap();
         assert!(header_sess.contains("reddit_session=12345678"));
         assert!(header_sess.contains("csv=2"));
+
+        // URL-encoded valid reddit_session cookie
+        let encoded_session = vec![mk(
+            "reddit_session",
+            "12345678%2C2026-12-18T00%3A00%3A00%2Cabcdef0123456789",
+            ".reddit.com",
+            true,
+        )];
+        assert!(extract_platform_cookie("reddit", &encoded_session).is_some());
+
+        // Reject malformed / placeholder reddit_session values
+        for bad_sess in [
+            "placeholder_session_value",
+            "0,2026-12-18,abcdef012345",
+            "0000,2026-12-18,abcdef012345",
+            "deleted,2026-12-18,abcdef012345",
+            "12345678,2026-12-18,short",
+        ] {
+            let cookies = vec![mk("reddit_session", bad_sess, ".reddit.com", true)];
+            assert_eq!(extract_platform_cookie("reddit", &cookies), None, "should reject {bad_sess}");
+        }
+
+        // Reject expired reddit_session cookie
+        let expired_sess = vec![WkCookieItem {
+            name: "reddit_session".into(),
+            value: "12345678,2026-12-18T00:00:00,abcdef0123456789".into(),
+            domain: ".reddit.com".into(),
+            path: "/".into(),
+            expires: 1_700_000_000,
+            http_only: true,
+            secure: true,
+        }];
+        assert_eq!(extract_platform_cookie("reddit", &expired_sess), None);
+
+        // Reject expired token_v2 payload: {"sub":"t2_abc99","exp":1700000000}
+        let expired_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0Ml9hYmM5OSIsImV4cCI6MTcwMDAwMDAwMH0.sig";
+        assert_eq!(
+            extract_platform_cookie("reddit", &[mk("token_v2", expired_jwt, ".reddit.com", true)]),
+            None
+        );
+
+        // Reject logged-out token_v2 even if stale lid exists: {"sub":"lo_123","lid":"t2_stale"}
+        let stale_lo_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJsb18xMjMiLCJsaWQiOiJ0Ml9zdGFsZSJ9.sig";
+        assert_eq!(
+            extract_platform_cookie("reddit", &[mk("token_v2", stale_lo_jwt, ".reddit.com", true)]),
+            None
+        );
+    }
+
+    #[test]
+    fn detects_reddit_login_and_auth_urls() {
+        for url in [
+            "",
+            "about:blank",
+            "https://www.reddit.com/login/",
+            "https://www.reddit.com/account/login",
+            "https://accounts.reddit.com/login",
+            "https://www.reddit.com/svc/shreddit/account/login",
+            "https://accounts.google.com/o/oauth2/auth",
+            "https://appleid.apple.com/auth/authorize",
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform",
+        ] {
+            assert!(is_reddit_login_or_auth_url(url), "expected auth URL: {url}");
+        }
+        for url in [
+            "https://www.reddit.com/",
+            "https://www.reddit.com/?feed=home",
+            "https://www.reddit.com/r/LocalLLaMA/",
+            "https://old.reddit.com/",
+        ] {
+            assert!(!is_reddit_login_or_auth_url(url), "expected non-auth URL: {url}");
+        }
     }
 
     #[test]

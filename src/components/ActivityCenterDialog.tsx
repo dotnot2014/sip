@@ -687,8 +687,8 @@ export function ActivityCenterDialog() {
                 <SipEmptyState
                   kind="inbox"
                   compact
-                  title="还没有生成产出"
-                  hint="在 AI 对话中生成的讲解视频与图解会保存在这里。"
+                  title="暂无生成产出"
+                  hint="AI 生成的讲解视频与图解会保存在这里"
                 />
               </View>
             }
@@ -710,8 +710,8 @@ export function ActivityCenterDialog() {
                 <SipEmptyState
                   kind="inbox"
                   compact
-                  title="当前没有后台任务"
-                  hint="转写、翻译、云同步与剪藏进度会显示在这里。"
+                  title="暂无后台任务"
+                  hint="转写、翻译、同步与剪藏进度会显示在这里"
                 />
               </View>
             }

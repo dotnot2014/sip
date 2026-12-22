@@ -1,11 +1,15 @@
 # locales/
 > L2 | Parent: ../AGENTS.md
 
+release050 提供 0.5.0 离线说明。whatsNew 提供卡片操作。
+manualSignIn 提供手动登录的格式和防误存提示。
 reader 提供文章侧栏标签和保留内容的说明。
 media 提供换位、独立伴读标签、专注播放条与画面开关文案。
+bookNav 提供目录、全书搜索、翻页和跳回文案。
+bookSelection 提供离线查词、语境翻译和操作结果文案。
 fonts 提供字体管理、目录预览、移除范围和失败提示。
 
-nav 提供收藏分类。stream 提供音视频收藏空状态。media 提供单集收藏和取消文案。reader 提供失败提示。stats 显示收藏总数。
+nav 提供收藏分类。stream 提供剪藏短标题和三种导入动作。stream 提供音视频收藏空状态。media 提供单集收藏和取消文案。reader 提供失败提示。stats 显示收藏总数。
 nav 提供后退、前进、搜索与命令、剪藏与导入文案。
 discover 提供 TED 推荐、字幕与重试文案。
 command 覆盖操作分组、来源标签、链接动作、仅本地、恢复联网与偏好保存失败。统一阅读布局操作、搜索分类、键盘提示、空结果和分来源重试文案。

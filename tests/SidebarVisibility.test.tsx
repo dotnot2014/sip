@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sidebarVisibility.ts 纯可见性与回退路由函数，以及 SidebarOrder.tsx 隔离侧栏窗口。
- * [OUTPUT]: 验证侧栏模块默认/自动/独立 HN 规则、回退路由与「原地编辑侧栏」勾选隐藏/空组收起/恢复默认流程。
+ * [OUTPUT]: 用简中界面核对剪藏入口与筛选标签。验证侧栏模块默认/自动/独立 HN 规则、回退路由与「原地编辑侧栏」勾选隐藏/空组收起/恢复默认流程。
  * [POS]: 侧栏全量插拔与原地编辑模式的回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -245,7 +245,7 @@ test("clipsHub 纯函数准确识别网页剪藏目录、剪藏文件夹命名�
 });
 
 test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组、空分区收起及恢复默认", async () => {
-  using app = await open("./SidebarOrder.tsx", { platform: "macos" });
+  using app = await open("./SidebarOrder.tsx", { platform: "macos", locale: "zh-CN" });
   await app.setViewport(1180, 820);
 
   await app.waitFor("id:sidebar-all-subs");

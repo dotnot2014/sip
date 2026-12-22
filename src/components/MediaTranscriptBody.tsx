@@ -508,8 +508,8 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                 else={
                   <>
                     <SipPixelFriend kind="transcript" compact />
-                    <Text class="text-[14px] font-medium text-[#1F1B17] dark:text-[#F5F2EB]">
-                      {props.autoFetchingSub() ? "正在自动查找官方与共享字幕…" : "这期节目还没有字幕"}
+                    <Text class="text-[14px] font-medium text-foreground text-center">
+                      {props.autoFetchingSub() ? "正在查找字幕…" : "暂无字幕"}
                     </Text>
                     <If
                       when={Boolean(failedTranscribeError())}
@@ -567,11 +567,11 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                   return (
                     <View testID="upcoming-live-card" class="items-center gap-3 max-w-[340px]">
                       <SipPixelFriend kind="transcript" compact />
-                      <Text class="text-[14px] font-semibold text-[#1F1B17] dark:text-[#F5F2EB]">
+                      <Text class="text-[14px] font-semibold text-foreground text-center">
                         {notStarted ? "直播或首映尚未开始" : "直播或首映尚未结束"}
                       </Text>
                       <Text class="text-[12px] text-muted-foreground text-center leading-relaxed">
-                        目前还没有可转写的音视频内容，等播完后再点「重新检查」即可获取字幕或生成转写。
+                        播完后点击「重新检查」即可获取字幕
                       </Text>
                       <View class="rounded-lg border border-border bg-muted/60 px-3 py-1.5">
                         <Text class="text-[11px] text-muted-foreground text-center">{msg()}</Text>

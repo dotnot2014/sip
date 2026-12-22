@@ -42,7 +42,7 @@ import { SipListSkeleton, SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipSegmentedControl } from "./SipChrome";
 import { SipCountingNumber } from "./SipMotion";
-import { SipPixelFriend } from "./SipPixelFriend";
+import { SipEmptyState } from "./SipEmptyState";
 import { SipTooltip } from "./SipTooltip";
 
 const RANGES: { id: StatsRange; label: () => string }[] = [
@@ -497,26 +497,25 @@ export function StatsView(props: { embedded?: boolean } = {}) {
               <If
                 when={st().hasAnyData}
                 else={
-                  <View class="rounded-xl border border-border/75 bg-card py-16 px-8 items-center gap-3">
-                    <SipPixelFriend kind="read" />
-                    <Text class="text-[18px] font-semibold text-foreground">
-                      你的学习档案正待开启
-                    </Text>
-                    <Text class="text-[12.5px] text-muted-foreground text-center max-w-[420px]">
-                      在 Sip 里听播客、读文章、看电子书、刷精选动态、收金句或背生词，每一分钟都会悄悄沉淀在这里。
-                    </Text>
-                    <View class="flex-row gap-2.5 pt-2">
+                  <View class="rounded-xl border border-border/75 bg-card">
+                    <SipEmptyState
+                      kind="read"
+                      title="学习档案待开启"
+                      hint="阅读、听播客、划线与背词都会沉淀在这里"
+                    >
                       <SipButton
-                        label="去探索好内容"
+                        label="探索发现"
+                        size="sm"
                         variant="primary"
                         onPress={() => openDiscoverPage()}
                       />
                       <SipButton
-                        label="去听一集播客"
+                        label="听一集播客"
+                        size="sm"
                         variant="secondary"
                         onPress={() => void selectChannel({ mode: "media", label: "全部音视频" })}
                       />
-                    </View>
+                    </SipEmptyState>
                   </View>
                 }
               >

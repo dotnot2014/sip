@@ -1,5 +1,5 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 已启动验证的 Linux x64 压缩包和校验文件。
+# [OUTPUT]: 已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Linux Release
@@ -26,6 +26,7 @@ env:
   # rust-cache 会设置此值。命中原生程序时也须使用同一编译环境。
   CARGO_INCREMENTAL: "0"
   SIP_CANDIDATE: ${{ inputs.candidate }}
+  SIP_BUILD_APPIMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && '1' || '0' }}
 jobs:
   desktop-tests:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
@@ -114,6 +115,9 @@ jobs:
           curl -fsSL https://nsh.dev/install.sh -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Prepare verified AppImage tools
+        if: env.SIP_BUILD_APPIMAGE == '1'
+        run: bash scripts/prepare-linux-appimage.sh
       - name: Package Linux x64
         env:
           CARGO_PROFILE_RUNNER_LTO: 'off'
@@ -127,7 +131,11 @@ jobs:
           jq '.exclude = ((.exclude // []) + ["**/target/**", "**/node_modules/**"] | unique)' tsconfig.json > tsconfig.tmp
           mv tsconfig.tmp tsconfig.json
           nsh check
-          nsh package --target linux -v
+          package_args=(--target linux -v)
+          if [[ "$SIP_BUILD_APPIMAGE" == 1 ]]; then
+            package_args+=(--format appimage)
+          fi
+          nsh package "${package_args[@]}"
           mkdir dist
           cp .nsh/out/Sip-*-linux-*.tar.gz "dist/Sip-${TAG#v}-linux-x86_64.tar.gz"
           cd dist && sha256sum "Sip-${TAG#v}-linux-x86_64.tar.gz" > "Sip-${TAG#v}-linux-x86_64.tar.gz.sha256"
@@ -170,6 +178,24 @@ jobs:
         with:
           name: ${{ inputs.candidate && format('Sip-linux-{0}', inputs.candidate) || 'linux-x64' }}
           path: dist/*
+      - name: Verify AppImage without FUSE
+        if: env.SIP_BUILD_APPIMAGE == '1'
+        run: |
+          version="$(jq -er .version nsh.json)"
+          name="Sip-$version-linux-x86_64.AppImage"
+          mkdir appimage-dist
+          cp .nsh/out/Sip-x86_64.AppImage "appimage-dist/$name"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
+            python3 -B scripts/verify-linux-appimage.py "appimage-dist/$name" \
+              "dist/Sip-$version-linux-x86_64.tar.gz" "$version"
+          cd appimage-dist
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        if: env.SIP_BUILD_APPIMAGE == '1'
+        with:
+          name: ${{ inputs.candidate && format('Sip-appimage-{0}', inputs.candidate) || 'appimage-x64' }}
+          path: appimage-dist/*
+          if-no-files-found: error
   publish:
     needs: build
     if: github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == '')

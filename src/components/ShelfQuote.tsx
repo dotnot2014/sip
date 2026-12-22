@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 本地划线或社区热门句、书籍出处、书摘排版与 NSH 剪贴板。
- * [OUTPUT]: ShelfQuote 提供原文复制、带出处复制、海报和收入金句库。
+ * [INPUT]: 本地划线或社区热门句、书籍出处、书摘排版、MarkdownNoteView 与 NSH 剪贴板。
+ * [OUTPUT]: ShelfQuote 提供原文复制、带出处复制、海报、多行 Markdown 想法渲染和收入金句库。
  * [POS]: 书摘栏和漫步页共用。保留原句与想法的边界，海报交给 PosterModal。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,6 +13,7 @@ import type { ReadingPrefs } from "./ReadingType";
 import { shelfId, type ShelfBook } from "./ShelfGrid";
 import { Copy, ImageIcon, Plus } from "./Icons";
 import { SipButton } from "./SipButton";
+import { MarkdownNoteView } from "./MarkdownNoteView";
 
 export function ShelfQuote(p: {
   book: ShelfBook;
@@ -154,9 +155,14 @@ export function ShelfQuote(p: {
       </If>
       <If when={data().note}>
         <View class="rounded-lg bg-muted/55 border border-border/60 px-3 py-2">
-          <Text style={textStyle()} class="text-muted-foreground">
-            {data().note}
-          </Text>
+          <MarkdownNoteView
+            markdown={() => data().note}
+            selectable
+            fontSize={() => Math.max(13, p.prefs.fontSize - 1)}
+            lineHeight={() => Math.round(Math.max(13, p.prefs.fontSize - 1) * p.prefs.lineHeight)}
+            fontFamily={() => resolveFontFamily(p.prefs.fontFamily)}
+            letterSpacing={() => p.prefs.articleLetterSpacing}
+          />
         </View>
       </If>
       <View class="flex-row items-center justify-end flex-wrap">

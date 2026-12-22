@@ -2,8 +2,8 @@
   "name": "Sip",
   "id": "ai.qiaomu.sip",
   "icon": "assets/app-icon.png",
-  "version": "0.4.9",
-  "build": 30,
+  "version": "0.5.0",
+  "build": 31,
   "window": {
     "title": "Sip · 细品",
     "defaultSize": {

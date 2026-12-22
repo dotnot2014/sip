@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh primitives (cleanup, effect, openUrl, signal, Text, View, WebView, WebViewRef), nsh/base (Input), SipDialog, SipButton, SipSpinner, sipApi, appStore (notify), socialMeta (MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError), Icons
- * [OUTPUT]: exports SocialLoginDialog cross-platform login modal (macOS popup-capable WKWebView OAuth for X/Reddit + Windows popup-capable WebView2 login window with automatic Sip proxy injection & HttpOnly cookie capture for X/Weibo/Zhihu/Xiaohongshu/WeChat/Reddit + guided browser credential paste fallback)
+ * [INPUT]: manualSignIn 提供手动输入约束。i18n 提供提示。依赖 nsh primitives (cleanup, effect, openUrl, signal, Text, View, WebView, WebViewRef), nsh/base (Input), SipDialog, SipButton, SipSpinner, sipApi, appStore (notify), socialMeta (MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError), Icons
+ * [OUTPUT]: 本地拒绝导出文件。隐藏两栏输入和保存异常中的凭证。弹窗关闭或切换后丢弃上次登录回执。清理完成才能打开原生窗。exports SocialLoginDialog cross-platform login modal (macOS popup-capable WKWebView OAuth for X/Reddit + Windows popup-capable WebView2 login window with automatic Sip proxy injection & HttpOnly cookie capture for X/Weibo/Zhihu/Xiaohongshu/WeChat/Reddit + guided browser credential paste fallback)
  * [POS]: Shared one-click social login modal invoked by SettingsSocialPanel, PreviewDrawer, and SipShell
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -20,8 +20,8 @@ import { ExternalLink, RefreshCw } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SipSpinner } from "./SipArt";
 import { SipDialog } from "./SipDialog";
-
-type LoginPlatform = "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit";
+import { t } from "../utils/i18n";
+import { BROWSER_URL, MANUAL_SPEC, manualEntryError, type LoginPlatform } from "../utils/manualSignIn";
 
 const LOGIN_URL: Record<LoginPlatform, string> = {
   x: "https://x.com/i/flow/login",
@@ -32,73 +32,6 @@ const LOGIN_URL: Record<LoginPlatform, string> = {
   xiaohongshu: "https://www.xiaohongshu.com/explore",
   wechat: "https://mp.weixin.qq.com/",
   reddit: "https://www.reddit.com/login/",
-};
-
-const BROWSER_URL: Record<LoginPlatform, string> = {
-  x: "https://x.com/i/flow/login",
-  weibo: "https://weibo.com/",
-  jike: "https://web.okjike.com",
-  zhihu: "https://www.zhihu.com/signin",
-  xiaohongshu: "https://www.xiaohongshu.com/explore",
-  wechat: "https://mp.weixin.qq.com/",
-  reddit: "https://www.reddit.com/login/",
-};
-
-interface ManualSpec {
-  label: string;
-  guide: string;
-  placeholder: string;
-  extraPlaceholder?: string;
-  extraRequired?: boolean;
-  successMsg: string;
-}
-
-const MANUAL_SPEC: Record<LoginPlatform, ManualSpec> = {
-  x: {
-    label: "X",
-    guide: "在浏览器登录 X（支持 Google / Apple 与浏览器代理），按 F12 → Application → Cookies → x.com 复制 auth_token（建议同时填入 ct0），或直接粘贴整段 Cookie。",
-    placeholder: "auth_token 或完整 Cookie（含 auth_token=...）",
-    extraPlaceholder: "ct0（可选）",
-    successMsg: "已保存 X 登录凭证，实时时间线与书签已就绪",
-  },
-  weibo: {
-    label: "微博",
-    guide: "在浏览器登录 weibo.com 后，按 F12 → Network 任意请求的 Request Headers 复制完整 Cookie（需包含 SUB=...）。",
-    placeholder: "粘贴微博 Cookie（含 SUB=...）",
-    successMsg: "已保存微博登录凭证，实时直连已就绪",
-  },
-  jike: {
-    label: "即刻",
-    guide: "在浏览器登录 web.okjike.com 后，按 F12 → Application → Local Storage 复制 JK_ACCESS_TOKEN。",
-    placeholder: "粘贴即刻 x-jike-access-token 或完整凭证",
-    successMsg: "已保存即刻登录凭证，动态直连已就绪",
-  },
-  zhihu: {
-    label: "知乎",
-    guide: "在浏览器登录 zhihu.com 后，按 F12 → Application → Cookies 复制 z_c0 或整段 Cookie。",
-    placeholder: "粘贴知乎 Cookie（含 z_c0=...）",
-    successMsg: "已保存知乎登录凭证，答主与专栏直连已就绪",
-  },
-  xiaohongshu: {
-    label: "小红书",
-    guide: "在浏览器登录 xiaohongshu.com 后，按 F12 → Application → Cookies 复制包含 web_session=... 的完整 Cookie。",
-    placeholder: "粘贴小红书 Cookie（含 web_session=...）",
-    successMsg: "已保存小红书登录凭证，笔记直连已就绪",
-  },
-  wechat: {
-    label: "微信公众平台",
-    guide: "在浏览器扫码登录 mp.weixin.qq.com 后，从地址栏复制 token= 后的数字，并从 F12 → Network 复制完整 Cookie。",
-    placeholder: "粘贴微信公众平台 Cookie",
-    extraPlaceholder: "地址栏 token（必填）",
-    extraRequired: true,
-    successMsg: "已保存微信公众平台凭证，全网公众号直连已就绪",
-  },
-  reddit: {
-    label: "Reddit",
-    guide: "在浏览器登录 reddit.com（支持 Google / Apple 与浏览器代理），按 F12 → Application → Cookies 复制包含 reddit_session 或 token_v2 的 Cookie。",
-    placeholder: "粘贴 Reddit Cookie（含 reddit_session=...）",
-    successMsg: "已保存 Reddit 登录凭证，社区与用户动态直连已就绪",
-  },
 };
 
 function buildManualPatch(
@@ -162,6 +95,9 @@ function nativeWindowTitle(p: LoginPlatform): string {
   }
 }
 
+// 独立登录窗在应用内共用。先完成上次关闭或清理，再开始下一次打开。
+let nativeLoginQueue = Promise.resolve();
+
 export function SocialLoginDialog(props: {
   platform: () => LoginPlatform | null;
   reason?: () => string | null;
@@ -185,42 +121,79 @@ export function SocialLoginDialog(props: {
   const loadError = signal<string | null>(null);
   let webViewRef: WebViewRef | null = null;
   let capturedOnce = false;
+  let attempt = 0;
+  let nativeSession: number | undefined;
+  let nativeOpened = false;
 
-  async function launchNativeLogin(p: LoginPlatform) {
+  const isCurrent = (p: LoginPlatform, expected: number) =>
+    attempt === expected && props.platform() === p;
+
+  function retireWindow() {
+    attempt += 1;
+    checking.set(false);
+    manualSaving.set(false);
+    webviewReady.set(false);
+    nativeWindowActive.set(false);
+    if (nativeOpened) {
+      const session = nativeSession;
+      nativeOpened = false;
+      nativeSession = undefined;
+      nativeLoginQueue = nativeLoginQueue.then(async () => {
+        await sipApi.closeNativeSocialLogin(session);
+      }).catch(() => {});
+    }
+  }
+
+  function launchWindowMode(p: LoginPlatform, clear: boolean) {
+    retireWindow();
+    const expected = attempt;
     loadError.set(null);
     nativeWindowClosed.set(false);
-    try {
-      const res = await sipApi.openNativeSocialLogin(LOGIN_URL[p], nativeWindowTitle(p));
-      if (res.ok) {
-        nativeWindowActive.set(true);
-        statusText.set("已在独立窗口打开登录页，完成登录后将自动捕获并关闭");
-        return true;
+    nativeLoginQueue = nativeLoginQueue.then(async () => {
+      if (!isCurrent(p, expected) || manualMode()) return;
+      if (clear) {
+        const cleaned = await sipApi.clearSocialWebview(p);
+        if (!isCurrent(p, expected) || manualMode()) return;
+        if (!cleaned.ok) {
+          loadError.set("未能清理上次登录状态，请重新打开登录窗口后重试。");
+          return;
+        }
       }
-    } catch {
-      // Fall back below if native login window is unavailable.
-    }
-    nativeWindowActive.set(false);
-    if (isWindows && p !== "jike") {
-      manualMode.set(true);
-      manualError.set("未检测到可用的 Edge WebView2 运行时，已切换为浏览器凭证模式。");
-    }
-    return false;
+      if (usesPopupNativeWindow(p, isMac, isWindows)) {
+        const res = await sipApi.openNativeSocialLogin(LOGIN_URL[p], nativeWindowTitle(p)).catch(() => null);
+        if (!isCurrent(p, expected) || manualMode()) {
+          if (res?.ok) await sipApi.closeNativeSocialLogin(res.nativeSession);
+          return;
+        }
+        if (res?.ok) {
+          nativeOpened = true;
+          nativeSession = res.nativeSession;
+          nativeWindowActive.set(true);
+          statusText.set("已在独立窗口打开登录页，完成登录后将自动捕获并关闭");
+        } else if (isWindows || p === "reddit") {
+          manualMode.set(true);
+          manualError.set(isWindows
+            ? "未检测到可用的 Edge WebView2 运行时，已切换为浏览器凭证模式。"
+            : "独立登录窗口不可用，已切换为浏览器凭证模式。");
+          return;
+        }
+      }
+      webviewReady.set(true);
+    }).catch(() => {
+      if (isCurrent(p, expected)) {
+        loadError.set("无法打开登录窗口，请重试。");
+      }
+    });
   }
 
   function closeDialogAndNative() {
-    if (nativeWindowActive()) {
-      nativeWindowActive.set(false);
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-    }
+    retireWindow();
     props.onClose();
   }
 
   function switchToManualMode() {
-    if (nativeWindowActive()) {
-      nativeWindowActive.set(false);
-      nativeWindowClosed.set(false);
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-    }
+    retireWindow();
+    nativeWindowClosed.set(false);
     loadError.set(null);
     manualError.set(null);
     manualMode.set(true);
@@ -229,20 +202,13 @@ export function SocialLoginDialog(props: {
   function switchToWindowMode(p: LoginPlatform) {
     manualMode.set(false);
     manualError.set(null);
-    loadError.set(null);
-    nativeWindowClosed.set(false);
-    if (usesPopupNativeWindow(p, isMac, isWindows)) {
-      void launchNativeLogin(p).finally(() => {
-        if (props.platform() === p) webviewReady.set(true);
-      });
-    } else {
-      webviewReady.set(true);
-    }
+    launchWindowMode(p, true);
   }
 
   async function saveManualCredential() {
     const p = props.platform();
     if (!p || manualSaving()) return;
+    const expected = attempt;
     const spec = MANUAL_SPEC[p];
     const cookieVal = manualCookie().trim();
     const extraVal = manualExtra().trim();
@@ -250,8 +216,9 @@ export function SocialLoginDialog(props: {
       manualError.set("请先粘贴登录凭证");
       return;
     }
-    if (spec.extraRequired && !extraVal) {
-      manualError.set("请同时填写地址栏中的 token 数字");
+    const reason = manualEntryError(p, cookieVal, extraVal);
+    if (reason) {
+      manualError.set(reason);
       return;
     }
     manualSaving.set(true);
@@ -259,26 +226,29 @@ export function SocialLoginDialog(props: {
     try {
       const patch = buildManualPatch(p, cookieVal, extraVal);
       const config = await sipApi.saveSocialConfig(patch);
+      if (!isCurrent(p, expected)) return;
       capturedOnce = true;
       manualCookie.set("");
       manualExtra.set("");
       props.onSuccess(config);
-      props.onClose();
+      closeDialogAndNative();
       notify(spec.successMsg);
       return;
-    } catch (e) {
-      manualError.set(String(e));
+    } catch {
+      if (isCurrent(p, expected)) manualError.set(t("manualSignIn.saveFailed"));
     } finally {
-      manualSaving.set(false);
+      if (isCurrent(p, expected)) manualSaving.set(false);
     }
   }
 
   async function tryCapture(manual: boolean) {
     const p = props.platform();
     if (!p || manualMode() || !webviewReady() || capturedOnce || checking()) return;
-    if (!manual && nativeWindowClosed()) return;
+    if (nativeWindowClosed()) return;
+    const expected = attempt;
+    const session = nativeSession;
     checking.set(true);
-    if (manual) {
+    if (manual && isCurrent(p, expected)) {
       statusText.set("正在读取登录凭证…");
     }
     try {
@@ -308,10 +278,12 @@ export function SocialLoginDialog(props: {
               const parts = [`x-jike-access-token=${accessToken}`];
               if (refreshToken) parts.push(`x-jike-refresh-token=${refreshToken}`);
               if (deviceId) parts.push(`x-jike-device-id=${deviceId}`);
+              if (!isCurrent(p, expected)) return;
               const config = await sipApi.saveSocialConfig({ jikeCookie: parts.join("; ") });
+              if (!isCurrent(p, expected)) return;
               capturedOnce = true;
               props.onSuccess(config);
-              props.onClose();
+              closeDialogAndNative();
               notify("已登录即刻，动态直连已就绪");
               return;
             }
@@ -343,13 +315,13 @@ export function SocialLoginDialog(props: {
           const loggedIn =
             Boolean(v && typeof v === "object" && !Array.isArray(v) && (v as Record<string, unknown>).loggedIn);
           if (!loggedIn) {
-            if (manual) {
+            if (manual && isCurrent(p, expected)) {
               statusText.set("当前仍为小红书访客态，请先使用小红书 App 扫码完成登录");
             }
             return;
           }
         } catch {
-          if (manual) {
+          if (manual && isCurrent(p, expected)) {
             statusText.set("正在等待小红书页面加载完成，请稍后重试");
           }
           return;
@@ -413,28 +385,26 @@ export function SocialLoginDialog(props: {
               : "";
           const m = href.match(/[?&]token=(\d{5,20})/);
           if (!m) {
-            if (manual) {
+            if (manual && isCurrent(p, expected)) {
               statusText.set("尚未进入微信公众平台后台，请先用微信扫码确认登录");
             }
             return;
           }
           extraToken = m[1];
         } catch {
-          if (manual) {
+          if (manual && isCurrent(p, expected)) {
             statusText.set("正在等待微信公众平台跳转完成，请稍后重试");
           }
           return;
         }
       }
-      const res = await sipApi.captureSocialCookie(p, extraToken);
+      if (!isCurrent(p, expected)) return;
+      const res = await sipApi.captureSocialCookie(p, extraToken, manual, session);
+      if (!isCurrent(p, expected)) return;
       if (res.captured) {
         capturedOnce = true;
-        if (nativeWindowActive()) {
-          nativeWindowActive.set(false);
-          void sipApi.closeNativeSocialLogin().catch(() => {});
-        }
         props.onSuccess(res.config);
-        props.onClose();
+        closeDialogAndNative();
         notify(
           p === "x"
             ? "已登录 X 小号，实时时间线已就绪"
@@ -462,15 +432,19 @@ export function SocialLoginDialog(props: {
           return;
         }
       }
-      if (manual) {
-        statusText.set("尚未检测到登录状态，请先在上方完成登录后重试");
+      if (manual && isCurrent(p, expected)) {
+        statusText.set(
+          p === "reddit"
+            ? "尚未检测到 Reddit 登录完成，请先在登录窗口完成登录并进入 Reddit 首页后再点此读取"
+            : "尚未检测到登录状态，请先在上方完成登录后重试"
+        );
       }
     } catch (e) {
-      if (manual) {
+      if (manual && isCurrent(p, expected)) {
         statusText.set(`读取失败：${String(e)}`);
       }
     } finally {
-      checking.set(false);
+      if (isCurrent(p, expected)) checking.set(false);
     }
   }
 
@@ -492,34 +466,14 @@ export function SocialLoginDialog(props: {
         ? "登录完成后自动读取并关闭。"
         : "等待登录完成，成功后将自动读取并关闭"
     );
-    if (!p) {
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-      return;
-    }
-    if (openManual) {
-      return;
-    }
-    void sipApi
-      .clearSocialWebview(p)
-      .catch(() => {})
-      .finally(async () => {
-        if (props.platform() !== p || manualMode()) return;
-        if (usesPopupNativeWindow(p, isMac, isWindows)) {
-          await launchNativeLogin(p);
-        }
-        if (props.platform() === p) {
-          webviewReady.set(true);
-        }
-      });
+    if (!p) return;
+    if (!openManual) launchWindowMode(p, true);
     const timer = setInterval(() => {
       void tryCapture(false);
     }, 1800);
     cleanup(() => {
       clearInterval(timer);
-      if (nativeWindowActive()) {
-        nativeWindowActive.set(false);
-        void sipApi.closeNativeSocialLogin().catch(() => {});
-      }
+      retireWindow();
     });
   });
 
@@ -587,8 +541,8 @@ export function SocialLoginDialog(props: {
                     onPress={() => {
                       loadError.set(null);
                       nativeWindowClosed.set(false);
-                      if (nativeWindowActive()) {
-                        void launchNativeLogin(plat());
+                      if (nativeWindowActive() || !webviewReady()) {
+                        launchWindowMode(plat(), !webviewReady());
                       } else {
                         webViewRef?.reload();
                       }
@@ -708,7 +662,7 @@ export function SocialLoginDialog(props: {
                               size="sm"
                               variant="secondary"
                               label="重新唤起登录窗口"
-                              onPress={() => void launchNativeLogin(plat())}
+                              onPress={() => launchWindowMode(plat(), false)}
                             />
                             <SipButton
                               testID="social-login-native-manual-btn"
@@ -771,7 +725,7 @@ export function SocialLoginDialog(props: {
                 </Text>
                 <Text class="text-[12px] leading-[18px] text-muted-foreground">
                   {!isMac && !isWindows
-                    ? "当前平台暂无法直接从内嵌窗口读取受保护的登录 Cookie。使用系统浏览器登录可完整支持 Google / Apple 授权与浏览器代理扩展，粘贴一次即可长期使用。"
+                    ? "当前平台需在浏览器中登录。凭证仅保存在本机，过期后需重新登录。"
                     : "若独立登录窗受网络/代理限制或未安装 WebView2 运行时，可以直接复用你已在浏览器中登录的凭证。所有凭证仅保存在本机。"}
                 </Text>
               </View>
@@ -816,7 +770,7 @@ export function SocialLoginDialog(props: {
                     <Input
                       testID="social-login-manual-extra"
                       class="w-36 h-9 px-3 rounded-lg border border-border bg-background text-[12px] text-foreground"
-                      masked={plat() === "x"}
+                      masked
                       value={manualExtra()}
                       placeholder={MANUAL_SPEC[plat()].extraPlaceholder}
                       onChange={(e) => {

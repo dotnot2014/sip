@@ -749,8 +749,8 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                   else={
                     <SipEmptyState
                       kind="vocab"
-                      title={vocabLoading() ? "正在加载…" : "生词本为空"}
-                      hint="在文章中选中英文或点击字幕，查词后即可收藏。"
+                      title={vocabLoading() ? "正在加载…" : t("vocab.emptyTitle")}
+                      hint={t("vocab.emptyHint")}
                     />
                   }
                 >
@@ -923,34 +923,32 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                   eyes={blink.eyes}
                   title={vocabLoading() ? "正在加载…"
                     : !vocabBook() ? "暂时无法读取生词本"
-                    : stats().total === 0 ? "生词本还是空的"
-                    : stats().todayReviewed > 0 ? "今天的闪卡复习完了" : "今天没有到期的闪卡"}
+                    : stats().total === 0 ? t("vocab.emptyTitle")
+                    : stats().todayReviewed > 0 ? t("vocab.doneTodayTitle") : t("vocab.noDueTodayTitle")}
                   hint={vocabLoading() || !vocabBook() ? undefined
-                    : stats().total > 0 ? `已收藏 ${stats().total} 个生词，查词可以继续添加`
-                    : "在文章中选中英文，或点击字幕，查词后即可收藏。"}
+                    : stats().total > 0 ? `已收藏 ${stats().total} 词，查词可继续添加`
+                    : t("vocab.emptyHint")}
                 >
                   <If when={stats().total > 0}>
                     <SipButton
-                      label="去拼写练习"
+                      label="拼写练习"
                       size="sm"
                       variant="primary"
                       onPress={() => mode.set("spell")}
                     />
                     <SipButton
-                      label="查看全部生词"
+                      label="全部生词"
                       size="sm"
                       variant="secondary"
                       onPress={() => mode.set("all")}
                     />
                   </If>
-                  <View
+                  <SipButton
+                    label="刷新"
+                    size="sm"
+                    variant="ghost"
                     onPress={() => void loadVocabBook()}
-                    role="button"
-                    style={{ cursor: "pointer" }}
-                    class="rounded-lg border border-border/75 hover:bg-muted/60 active:opacity-75 px-3.5 py-1.5"
-                  >
-                    <Text class="text-[12px] text-muted-foreground">刷新队列</Text>
-                  </View>
+                  />
                 </SipEmptyState>
               }
             >

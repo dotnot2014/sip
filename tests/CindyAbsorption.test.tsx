@@ -7,11 +7,15 @@
 import { expect, test } from "nsh/test";
 import { repairStreamingMarkdown } from "../src/utils/streamingMarkdown";
 import {
+  computeAnchorSpacerHeight,
   createProgrammaticScrollGuard,
+  extractWheelDelta,
   isVerticalWheelIntent,
   shouldRepinAtBottom,
   shouldRepinOnWheel,
+  shouldShowJumpToBottomPill,
   shouldUnpinOnWheel,
+  TOP_ANCHOR_PADDING_PX,
 } from "../src/utils/scrollFollowIntent";
 import {
   AUX_COOLDOWN_MS,
@@ -19,7 +23,7 @@ import {
   isDeterministicConfigError,
   resolveLightestEffort,
 } from "../src/utils/auxiliaryModelHealth";
-import { classifyRhythmStep } from "../src/components/AiChatPrimitives";
+import { classifyRhythmStep, createChatAutoScroll } from "../src/components/AiChatPrimitives";
 import { classifyLoadingPhase } from "../src/components/SipButton";
 import {
   SHADOW_ACOUSTIC_RELEASE_MS,
@@ -214,4 +218,119 @@ test("shouldCommitShadowUtterance 区分清晰发声 900ms 快速释放与弱声
       silentMs: 2000,
     }),
   ).toBe(false);
+});
+
+test("scrollFollowIntent 支持 NSH delta 归一化、顶部锚定留白与悬浮回底胶囊迟滞", () => {
+  expect(extractWheelDelta({ delta: { x: 2, y: -18 } })).toEqual({ deltaX: 2, deltaY: -18 });
+  expect(extractWheelDelta({ deltaX: 4, deltaY: 12 })).toEqual({ deltaX: 4, deltaY: 12 });
+  expect(extractWheelDelta(null)).toEqual({ deltaX: 0, deltaY: 0 });
+
+  // Empty chat first turn stays at top with zero fake spacer
+  expect(
+    computeAnchorSpacerHeight({
+      anchorActive: true,
+      anchorY: 14,
+      contentEndY: 80,
+      viewportHeight: 600,
+    }),
+  ).toBe(0);
+
+  // Inactive anchor emits zero spacer
+  expect(
+    computeAnchorSpacerHeight({
+      anchorActive: false,
+      anchorY: 900,
+      contentEndY: 980,
+      viewportHeight: 600,
+    }),
+  ).toBe(0);
+
+  // Multi-turn short reply fills remaining viewport height below the anchored question
+  expect(
+    computeAnchorSpacerHeight({
+      anchorActive: true,
+      anchorY: 900,
+      contentEndY: 1020,
+      viewportHeight: 600,
+      topPadding: 12,
+    }),
+  ).toBe(468);
+
+  // Long reply overflowing viewport collapses spacer to 0
+  expect(
+    computeAnchorSpacerHeight({
+      anchorActive: true,
+      anchorY: 900,
+      contentEndY: 1700,
+      viewportHeight: 600,
+      topPadding: 12,
+    }),
+  ).toBe(0);
+
+  // Hysteresis for jump-to-bottom pill
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 40, isStreaming: true, currentlyVisible: false })).toBe(false);
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 60, isStreaming: true, currentlyVisible: false })).toBe(true);
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 30, isStreaming: true, currentlyVisible: true })).toBe(true);
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 18, isStreaming: true, currentlyVisible: true })).toBe(false);
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 100, isStreaming: false, currentlyVisible: false })).toBe(false);
+  expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 180, isStreaming: false, currentlyVisible: false })).toBe(true);
+});
+
+test("createChatAutoScroll 方案 A：提问顶置、屏外静默生成、按需跟底与零延迟滚轮脱钩", async () => {
+  let streaming = true;
+  const calls: Array<{ y?: number; animated?: boolean }> = [];
+  const fakeScroll = {
+    scrollTo(opts: { y?: number; animated?: boolean }) {
+      calls.push({ y: opts.y, animated: opts.animated });
+    },
+  } as any;
+  const makeBounds = (y: number, h: number) => ({
+    bounds: { origin: { x: 0, y }, size: { width: 380, height: h } },
+  });
+
+  const ctrl = createChatAutoScroll({ isStreaming: () => streaming });
+  ctrl.scrollRef(fakeScroll);
+  ctrl.onViewportLayout(makeBounds(0, 600));
+  ctrl.onBottomLayout(makeBounds(1000, 1));
+
+  // New question submitted -> pre-seeds spacer and waits for new turn layout
+  ctrl.anchorNewTurn();
+  expect(ctrl.spacerHeight()).toBeGreaterThan(0);
+
+  ctrl.onAnchorLayout(makeBounds(900, 48));
+  ctrl.onBottomLayout(makeBounds(1020, 1));
+  expect(ctrl.spacerHeight()).toBe(600 - TOP_ANCHOR_PADDING_PX - 120);
+
+  await new Promise((r) => setTimeout(r, 30));
+  expect(calls.at(-1)?.y).toBe(900 - TOP_ANCHOR_PADDING_PX);
+
+  // Content grows past viewport during streaming -> viewport MUST stay stationary & pill appears
+  const countBeforeOverflow = calls.length;
+  ctrl.onBottomLayout(makeBounds(1700, 1));
+  expect(ctrl.spacerHeight()).toBe(0);
+  expect(calls.length).toBe(countBeforeOverflow);
+  expect(ctrl.showJumpPill()).toBe(true);
+
+  // User opts in via pill -> scrolls to real bottom and enables polite height-driven follow
+  ctrl.jumpToBottom(true);
+  expect(ctrl.showJumpPill()).toBe(false);
+  expect(calls.at(-1)?.y).toBe(1100);
+
+  ctrl.onBottomLayout(makeBounds(1900, 1));
+  expect(calls.at(-1)?.y).toBe(1300);
+
+  // Immediately (within 1ms, no 100/120ms deadlock) wheeling UP unpins immediately
+  ctrl.onWheel({
+    position: { x: 100, y: 200 },
+    pagePosition: { x: 100, y: 200 },
+    delta: { x: 0, y: -8 },
+    deltaMode: "points",
+    modifiers: {},
+  } as any);
+  const countAfterUnpin = calls.length;
+  ctrl.onBottomLayout(makeBounds(2200, 1));
+  expect(calls.length).toBe(countAfterUnpin);
+
+  streaming = false;
+  ctrl.dispose();
 });

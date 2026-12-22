@@ -1,6 +1,6 @@
 """
 [INPUT]: GitHub CLI、已登录的 Sip 仓库及只读 API 路径。
-[OUTPUT]: 仓库地址、只读命令的有限重试、下载文件的大小和清单内容验真。
+[OUTPUT]: 核对 AppImage 大小及校验文件内容。仓库地址、只读命令的有限重试、下载文件的大小和清单内容验真。
 [POS]: 桌面构建与官网同步共用。构建、提交、上传不能进入重试循环。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -14,6 +14,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "joeseesun/sip"
 DESKTOP_ARCHIVES = {"win": "windows-x86_64.zip", "linux": "linux-x86_64.tar.gz"}
+
+
+def appimage_names(version):
+    image = f"Sip-{version}-linux-x86_64.AppImage"
+    return image, image + ".sha256"
 
 
 def require(condition, message):
@@ -45,7 +50,7 @@ def github(path):
         command, cwd=ROOT, stderr=subprocess.PIPE, timeout=30)))
 
 
-def verify_live(mode, channel, repo, desktop, folder=None):
+def verify_live(mode, channel, repo, desktop, folder=None, require_appimage=False):
     """线上验真与发布命令分离。网络波动只重试当前文件的读取。"""
     from concurrent.futures import ThreadPoolExecutor
     import urllib.error
@@ -78,10 +83,20 @@ def verify_live(mode, channel, repo, desktop, folder=None):
             for ext in ("", ".sha256"):
                 checks[release + f"Sip-{manifest['version']}-{suffix}{ext}"] = None
 
+    appimage, checksum = appimage_names(manifest["version"])
+    if mode == "app" and channel == "0" and desktop:
+        # 续传旧草稿时没有 AppImage。新发版明确要求两件都在。
+        names = (appimage, checksum)
+        if require_appimage or any((out / name).exists() for name in names):
+            for name in names:
+                require((out / name).is_file() and not (out / name).is_symlink(),
+                        f"本机缺少 {name}")
+                checks[release + name] = None
+
     def verify(url):
         name = url.rsplit("/", 1)[-1]
         path = out / name
-        small = name in ("latest.json", "latest.json.sig")
+        small = name in ("latest.json", "latest.json.sig", checksum)
         expected = checks[url]
         if path.is_file():
             size = path.stat().st_size
@@ -111,4 +126,6 @@ def verify_live(mode, channel, repo, desktop, folder=None):
 
 
 if __name__ == "__main__":
-    verify_live(*sys.argv[1:])
+    args = sys.argv[1:]
+    require_appimage = args[-1:] == ["--require-appimage"]
+    verify_live(*(args[:-1] if require_appimage else args), require_appimage=require_appimage)

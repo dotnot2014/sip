@@ -1,10 +1,11 @@
 /**
- * [INPUT]: sipApi 提供简报、换篇与进度写入。ForYouView 决定本次会话寿命。
- * [OUTPUT]: 精编失败时独立补译。换篇后补译新文章。createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
+ * [INPUT]: recommendation 写入速览偏好。sipApi 提供简报、换篇与进度写入。ForYouView 决定本次会话寿命。
+ * [OUTPUT]: 反馈状态保留到换期或重新编排。精编失败时独立补译。换篇后补译新文章。createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
  * [POS]: 简报面板和原位阅读器共用。切换期次后，旧请求不能覆盖新一期。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, signal } from "nsh";
+import { savePreference, type Preference } from "./recommendation";
 import { sipApi } from "../api/client";
 import type { ForYouReadingTarget } from "./navigation";
 import type { BriefingDeepItem, BriefingQuickItem, DailyBriefingPayload } from "../types";
@@ -23,6 +24,7 @@ export function createBriefingSession() {
   const error = signal("");
   const replacing = signal<string | null>(null);
   const pending = signal(new Set<string>());
+  const preferences = signal(new Map<string, Preference>());
   const briefMode = signal<"scan" | "detail">("detail");
   const unreadOnly = signal(false);
   const readingOrder = signal<ForYouReadingTarget[]>([]);
@@ -60,6 +62,21 @@ export function createBriefingSession() {
     }
     return groups;
   });
+
+  async function prefer(item: BriefingQuickItem, action: Preference) {
+    if (!issue()?.briefs.some(b => b.id === item.id) || preferences().get(item.id) === action) return;
+    keepIssue();
+    const request = seq;
+    // sources 是展示名。速览未携带来源编号，交给后端按文章查找。
+    const result = await savePreference({
+      id:item.id, kind:"article", title:item.headline, summary:item.summary,
+    }, action);
+    if (closed || request !== seq) return;
+    if (result === "failed") notify(t("briefing.savedMuteError"), "error");
+    if (result !== "saved") return;
+    preferences.update(previous => new Map(previous).set(item.id, action));
+    notify(action === "more_like" ? "已记住你的偏好，将推荐更多类似内容" : "已记录偏好，以后会减少这类推荐");
+  }
 
   function order(target: ForYouReadingTarget) : ForYouReadingTarget[] {
     const cur = issue();
@@ -172,6 +189,7 @@ export function createBriefingSession() {
       if (result.date !== issue()?.date || force) {
         offset = 0;
         dismissed = [];
+        preferences.set(new Map());
         expandedIds.set({});
         unreadOnly.set(false);
       }
@@ -272,7 +290,7 @@ export function createBriefingSession() {
     }
   }
   return {
-    groups, order, readingOrder, issue, loading, upgrading, translating, translateMissing, error, replacing, isArchive, load, keepIssue, mark, writing, replace,
+    preferences, prefer, groups, order, readingOrder, issue, loading, upgrading, translating, translateMissing, error, replacing, isArchive, load, keepIssue, mark, writing, replace,
     rememberPosition, position:()=>offset, briefMode, unreadOnly, expandedIds,
   };
 }

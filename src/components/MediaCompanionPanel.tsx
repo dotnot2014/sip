@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
- * [OUTPUT]: 按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。保留草稿、选文、朗读与导出。
+ * [OUTPUT]: 保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
  * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,7 +13,7 @@ import {sentenceFor} from "./WordCard";
 import { sipButtonTransition, sipColorTransition, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { cleanup, Clipboard, computed, effect, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { citeTimes,hasCue,playbackTime,showCiteStamps } from "../store/study";
 import { sipApi } from "../api/client";
 import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
@@ -21,6 +21,8 @@ import { pdfSavedMessage, pdfErrorMessage, buildChatPdfHtml, buildEpisodePdfHtml
 import { Input, TextView } from "nsh/base";
 import {
   activeEpisodeDetail,
+  activeChatModel,
+  activeChatProviderId,
   activeTasks,
   askActiveEpisode,
   cancelEpisodeChatPrep,
@@ -46,6 +48,8 @@ import {
   openSettingsPage,
   requestChatFocus,
   resetTypographyScope,
+  saveHighlight,
+  saveIndividualChatNotes,
   sipSettings,
   translatedTitles,
   unifiedSettings,
@@ -76,17 +80,30 @@ import { AiArtifactMessage } from "./AiArtifactCard";
 import {
   AiAnswerActionBar,
   AiFollowUpChips,
-  AiQuestionNavRail,
+  AiMultiSelectActionBar,
+  AiScrollToBottomPill,
+  AiSelectableMessageRow,
   AiSourceStack,
   AiThinkingPill,
   AiUnifiedComposer,
   buildDiagramPromptFromAnswer,
+  createChatAutoScroll,
   extractAnswerSources,
   detectImageIntent,
   parseImageCommand,
   type AiComposerMode,
   type ImageAspectRatio,
 } from "./AiChatPrimitives";
+import {
+  AI_NOTE_TAG,
+  cleanAiTurnContent,
+  createChatNoteSelectionState,
+  extractFirstTimestampSec,
+  formatIndividualNotePayloads,
+  formatMergedChatNote,
+  formatSingleTurnPayload,
+  type AiSelectableTurn,
+} from "../utils/aiChatNotes";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { AsrQuickPickerPill } from "./AsrQuickPickerPill";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
@@ -239,17 +256,179 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     });
   }
   const aiDrawingTurnIdx = signal<number | null>(null);
-  const jumpedChatIdx = signal<number | null>(null);
-  const mediaTurnRefs = new Map<number, ViewRef>();
-  let mediaJumpTimer: ReturnType<typeof setTimeout> | null = null;
-  cleanup(() => {
-    if (mediaJumpTimer) clearTimeout(mediaJumpTimer);
-  });
+  const mediaNoteSelection = createChatNoteSelectionState(mediaNoteScope, buildMediaSelectableTurns);
   const localImageTurns = signal<Array<{ episodeId: string; role: "user" | "assistant"; content: string; model?: string; createdAt?: number }>>([]);
   const combinedMediaChat = computed(() => {
     const epId = props.detail().episode.id;
     const extra = localImageTurns().filter((t) => t.episodeId === epId);
     return [...props.detail().chat, ...extra];
+  });
+
+  function buildMediaSelectableTurns(): AiSelectableTurn[] {
+    if (resetNextChat()) return [];
+    return combinedMediaChat().map((t, i) => ({
+      index: i,
+      role: t.role,
+      content: t.content,
+      model: t.model ?? null,
+    }));
+  }
+
+  function mediaNoteScope() {
+    return props.detail().episode.id;
+  }
+
+
+  function mediaSourceMeta() {
+    const d = props.detail();
+    return {
+      sourceKind: "media" as const,
+      sourceId: d.episode.id,
+      sourceTitle: d.episode.title,
+      sourceAuthor: d.show?.title || d.episode.showTitle || "播客/视频",
+      sourceUrl: d.episode.link || "",
+    };
+  }
+
+  async function saveMediaSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = mediaNoteScope();
+    const turns = buildMediaSelectableTurns();
+    const cur = turns[idx];
+    if (!cur) return;
+    const meta = mediaSourceMeta();
+    if (cur.role === "user") {
+      const cleaned = cleanAiTurnContent(cur);
+      const created = await saveHighlight(
+        {
+          ...meta,
+          quoteOrig: cleaned.slice(0, 90),
+          quoteZh: "",
+          note: cleaned,
+          color: "sky",
+          timeLabel: AI_NOTE_TAG,
+        },
+        "已存为笔记"
+      );
+      if (created) mediaNoteSelection.markSaved(scope, [cur]);
+      return;
+    }
+    const prevUser = idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1] : null;
+    const payload = formatSingleTurnPayload(cur, prevUser, meta.sourceTitle, mode);
+    const created = await saveHighlight(
+      {
+        ...meta,
+        quoteOrig: payload.quoteOrig,
+        quoteZh: "",
+        note: payload.noteMarkdown,
+        color: "sky",
+        timestampSec: payload.timestamp?.seconds,
+        timeLabel: payload.timestamp ? `${payload.timestamp.label} · ${AI_NOTE_TAG}` : AI_NOTE_TAG,
+      },
+      mode === "answer_only" ? "已存回答为笔记" : "已存本轮问答为笔记"
+    );
+    if (created) mediaNoteSelection.markSaved(scope, [cur]);
+  }
+
+  async function saveMediaTurnsMerged() {
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("merge", async (selected) => {
+      const merged = formatMergedChatNote(selected, meta.sourceTitle);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
+      const created = await saveHighlight(
+        {
+          ...meta,
+          quoteOrig: merged.quoteOrig,
+          quoteZh: "",
+          note: merged.noteMarkdown,
+          color: "sky",
+          timestampSec: merged.timestamp?.seconds,
+          timeLabel: merged.timestamp ? `${merged.timestamp.label} · ${merged.countLabel}` : merged.countLabel,
+        },
+        `已合并 ${selected.length} 条对话存为笔记`
+      );
+      return created ? selected : [];
+    });
+  }
+
+  async function saveMediaTurnsRefined() {
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("refine", async (selected) => {
+      try {
+        const refined = await sipApi.refineChatNote({
+          sourceTitle: meta.sourceTitle,
+          kindLabel: "音视频",
+          messages: selected.map((t) => ({ role: t.role, content: t.content })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
+        const ts = extractFirstTimestampSec(refined.markdown);
+        const created = await saveHighlight(
+          {
+            ...meta,
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timestampSec: ts?.seconds,
+            timeLabel: ts ? `${ts.label} · ${AI_NOTE_TAG} · AI 提炼` : `${AI_NOTE_TAG} · AI 提炼`,
+          },
+          "已提炼并存为笔记"
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
+      }
+    });
+  }
+
+  async function saveMediaTurnsEach() {
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, meta.sourceTitle).map((p) => {
+        return {
+          turn: p.turn,
+          highlight: {
+            ...meta,
+            quoteOrig: p.quoteOrig,
+            quoteZh: "",
+            note: p.noteMarkdown,
+            color: "sky",
+            timestampSec: p.timestamp?.seconds,
+            timeLabel: p.timestamp ? `${p.timestamp.label} · ${AI_NOTE_TAG}` : AI_NOTE_TAG,
+          },
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
+  }
+
+  let lastEscMediaMs = escapeDismissTick();
+  effect(() => {
+    const t = escapeDismissTick();
+    if (t !== lastEscMediaMs) {
+      lastEscMediaMs = t;
+      if (mediaNoteSelection.active() && !mediaNoteSelection.savingMode()) {
+        mediaNoteSelection.exit();
+      }
+    }
+  });
+
+  effect(() => {
+    const canBind = shownTab() === "chat" && !resetNextChat() && combinedMediaChat().length > 0;
+    if (!canBind) return;
+    return keymap.bind(
+      {
+        "mod+shift+s": () => {
+          if (mediaNoteSelection.active()) return;
+          mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i));
+        },
+      },
+      { when: "always" }
+    );
   });
 
   async function runMediaImageGen(
@@ -367,6 +546,46 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     pdfPanelClosed = true;
     if (pdfTimer !== undefined) clearTimeout(pdfTimer);
   });
+  const mediaChatScroll = createChatAutoScroll({
+    isStreaming: () => Boolean(liveChatStream() || liveChatPrep()),
+  });
+  cleanup(() => {
+    mediaChatScroll.dispose();
+  });
+  const latestMediaUserIdx = computed(() => {
+    const list = combinedMediaChat();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i]?.role === "user") return i;
+    }
+    return -1;
+  });
+
+  effect(() => {
+    const isChat = shownTab() === "chat";
+    const epId = props.detail().episode.id;
+    if (!isChat || !epId) return;
+    mediaChatScroll.resetToBottom();
+  });
+
+  let prevMediaEpForChat = "";
+  let prevMediaTurnCount = 0;
+  effect(() => {
+    const isChat = shownTab() === "chat";
+    const epId = props.detail().episode.id;
+    const list = combinedMediaChat();
+    const count = list.length;
+    if (!isChat) {
+      prevMediaEpForChat = epId;
+      prevMediaTurnCount = count;
+      return;
+    }
+    if (epId === prevMediaEpForChat && count > prevMediaTurnCount && list[count - 1]?.role === "user") {
+      mediaChatScroll.anchorNewTurn();
+    }
+    prevMediaEpForChat = epId;
+    prevMediaTurnCount = count;
+  });
+
   const positions: ReadingPositions = {};
   const reading=signal<{id:string;lines:string[]}|null>(null);
 
@@ -436,10 +655,13 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     return `尚无逐字稿 · 生成时将自动用 ${rec.shortLabel} 转写`;
   });
 
+  const noteEpisodeId = computed(() => props.detail().episode.id);
   effect(() => {
-    void props.detail().episode.id;
+    noteEpisodeId();
     resetNextChat.set(false);
+    mediaNoteSelection.exit();
   });
+  effect(mediaNoteSelection.validate);
 
   function AiStageProgressCard(pProps: {
     kind: "deep" | "guide";
@@ -1150,27 +1372,27 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
                 <SipPixelFriend kind="deep" />
-                <Text class="text-[15px] font-semibold text-foreground">
-                  整期深度精读长文
+                <Text class="text-[15px] font-semibold text-foreground text-center">
+                  整期深度精读
                 </Text>
                 <If
                   when={hasAiReady()}
                   else={
-                    <View class="items-center gap-3 pt-1">
-                      <Text class="text-[12px] text-muted-foreground text-center max-w-[280px] leading-[18px]">
-                        双语字幕与 Edge 朗读已开箱可用。连接任意大模型或本机 AI Agent 后即可生成整期深度精读。
+                    <View class="w-full items-center gap-3 pt-1">
+                      <Text class="w-full text-[12px] text-muted-foreground text-center max-w-[280px] leading-[18px]">
+                        配置 AI 模型或本机 Agent 后即可生成
                       </Text>
-                      <View class="flex-row items-center gap-2">
+                      <View class="w-full flex-row flex-wrap items-center justify-center gap-2">
                         <SipButton
-                          label="去配置 AI 模型"
+                          label="配置 AI"
                           icon={BookOpen}
-                          size="md"
+                          size="sm"
                           variant="primary"
                           onPress={() => openSettingsPage("ai")}
                         />
                         <SipButton
-                          label="先看精读示范"
-                          size="md"
+                          label="查看示范"
+                          size="sm"
                           variant="secondary"
                           onPress={() =>
                             void import("../store/firstTouch").then((m) =>
@@ -1371,27 +1593,27 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
                 <SipPixelFriend kind="guide" />
-                <Text class="text-[15px] font-semibold text-foreground">
-                  提炼核心观点与时间线
+                <Text class="text-[15px] font-semibold text-foreground text-center">
+                  核心观点与时间线
                 </Text>
                 <If
                   when={hasAiReady()}
                   else={
-                    <View class="items-center gap-3 pt-1">
-                      <Text class="text-[12px] text-muted-foreground text-center max-w-[280px] leading-[18px]">
-                        尚未连接 AI 模型或本机 Agent，配置后即可一键提炼导读与时间线。
+                    <View class="w-full items-center gap-3 pt-1">
+                      <Text class="w-full text-[12px] text-muted-foreground text-center max-w-[280px] leading-[18px]">
+                        配置 AI 模型或本机 Agent 后即可生成
                       </Text>
-                      <View class="flex-row items-center gap-2">
+                      <View class="w-full flex-row flex-wrap items-center justify-center gap-2">
                         <SipButton
-                          label="去配置 AI 模型"
+                          label="配置 AI"
                           icon={Feather}
-                          size="md"
+                          size="sm"
                           variant="primary"
                           onPress={() => openSettingsPage("ai")}
                         />
                         <SipButton
-                          label="先看精读示范"
-                          size="md"
+                          label="查看示范"
+                          size="sm"
                           variant="secondary"
                           onPress={() =>
                             void import("../store/firstTouch").then((m) =>
@@ -1524,24 +1746,19 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       {/* Tab 4: AI Q&A (SubCast-style clean intro + real-time streaming answers) */}
       <If when={shownTab() === "chat"}>
         <View class="flex-1 flex-col overflow-hidden">
-          <AiQuestionNavRail
-            items={() =>
-              resetNextChat()
-                ? []
-                : combinedMediaChat()
-                    .map((t, i) => ({ index: i, role: t.role, label: t.content }))
-                    .filter((t) => t.role === "user")
-                    .map(({ index, label }) => ({ index, label }))
-            }
-            activeIndex={() => jumpedChatIdx()}
-            onJump={(turnIdx) => {
-              jumpedChatIdx.set(turnIdx);
-              mediaTurnRefs.get(turnIdx)?.reveal({ vertical: "start", animated: true });
-              if (mediaJumpTimer) clearTimeout(mediaJumpTimer);
-              mediaJumpTimer = setTimeout(() => jumpedChatIdx.set(null), 1600);
-            }}
-          />
-          <MediaReadingScroll id="chat" positions={positions} episode={props.detail().episode.id}>
+          <View class="flex-1 relative overflow-hidden">
+          <Scroll
+            testID="media-scroll-chat"
+            ref={mediaChatScroll.scrollRef}
+            class="flex-1"
+            smoothWheel
+            scrollEventThrottle={32}
+            contentClass="px-4 py-4 gap-3"
+            onLayout={mediaChatScroll.onViewportLayout}
+            onScroll={mediaChatScroll.onScroll}
+            onScrollDragStart={mediaChatScroll.onScrollDragStart}
+            onWheel={mediaChatScroll.onWheel}
+          >
             <If
               when={
                 (!resetNextChat() && props.detail().chat.length > 0) ||
@@ -1590,10 +1807,27 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             >
               <Each of={combinedMediaChat()}>
                 {(turn, idx) => (
-                  <View
-                    ref={(r) => {
-                      if (r) mediaTurnRefs.set(idx(), r);
-                      else mediaTurnRefs.delete(idx());
+                  <AiSelectableMessageRow
+                    rowRef={(r) => {
+                      if (idx() === latestMediaUserIdx()) mediaChatScroll.anchorRef(r);
+                    }}
+                    onLayout={(e) => {
+                      if (idx() === latestMediaUserIdx()) mediaChatScroll.onAnchorLayout(e);
+                    }}
+                    selecting={() => mediaNoteSelection.active()}
+                    selected={() => mediaNoteSelection.isSelected(idx())}
+                    onToggle={(shift) =>
+                      mediaNoteSelection.toggle(
+                        idx(),
+                        shift,
+                        combinedMediaChat().map((_, i) => i)
+                      )
+                    }
+                    onContextSaveSingle={() => void saveMediaSingleTurn(idx(), "pair")}
+                    onContextMultiSelect={() => mediaNoteSelection.enter([idx()])}
+                    onContextCopy={() => {
+                      void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                      notify("已复制内容");
                     }}
                     class={
                       turn().role === "user"
@@ -1623,7 +1857,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                     >
                       <AiUserMessageBubble
                         content={() => turn().content}
-                        jumped={() => jumpedChatIdx() === idx()}
                         fontSize={() => companionPrefs().chatFontSize}
                         lineHeight={() =>
                           Math.round(
@@ -1655,30 +1888,39 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         }
                         onOpenSource={(href) => jumpToCue({ url: href })}
                       />
-                      <AiAnswerActionBar
-                        modelLabel={() => turn().model || "AI"}
-                        content={() => turn().content}
-                        drawing={() => aiDrawingTurnIdx() === idx()}
-                        imageRatio={() => mediaImageGen.ratio()}
-                        onDrawDiagram={(overrideRatio) =>
-                          void runMediaImageGen(
-                            buildDiagramPromptFromAnswer(
-                              turn().content,
-                              props.detail().episode.title
-                            ),
-                            overrideRatio
-                              ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                              : "将上面的回答画成知识图解",
-                            idx(),
-                            overrideRatio
-                          )
-                        }
-                        videoGenerating={() => mediaVideoGen.busy()}
-                        suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
-                        onGenerateVideo={() => mediaVideoGen.popoverOpen.set(true)}
-                      />
+                      <If when={!mediaNoteSelection.active()}>
+                        <AiAnswerActionBar
+                          modelLabel={() => turn().model || "AI"}
+                          content={() => turn().content}
+                          drawing={() => aiDrawingTurnIdx() === idx()}
+                          imageRatio={() => mediaImageGen.ratio()}
+                          onDrawDiagram={(overrideRatio) =>
+                            void runMediaImageGen(
+                              buildDiagramPromptFromAnswer(
+                                turn().content,
+                                props.detail().episode.title
+                              ),
+                              overrideRatio
+                                ? `按 ${overrideRatio} 将上面的回答画成知识图解`
+                                : "将上面的回答画成知识图解",
+                              idx(),
+                              overrideRatio
+                            )
+                          }
+                          videoGenerating={() => mediaVideoGen.busy()}
+                          suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
+                          onGenerateVideo={() => mediaVideoGen.popoverOpen.set(true)}
+                          saved={() => mediaNoteSelection.wasSaved({ ...turn(), index: idx() })}
+                          onSaveNote={() => void saveMediaSingleTurn(idx(), "pair")}
+                          onSaveAnswerOnly={() => void saveMediaSingleTurn(idx(), "answer_only")}
+                          onEnterMultiSelect={() => mediaNoteSelection.enter([idx()])}
+                          onSaveAllChat={() =>
+                            mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i))
+                          }
+                        />
+                      </If>
                     </If>
-                  </View>
+                  </AiSelectableMessageRow>
                 )}
               </Each>
             </If>
@@ -1789,13 +2031,26 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               />
             </If>
 
-            <If when={!resetNextChat() && !liveChatStream() && !liveChatPrep() && combinedMediaChat().length > 0}>
+            <If when={!mediaNoteSelection.active() && !resetNextChat() && !liveChatStream() && !liveChatPrep() && combinedMediaChat().length > 0}>
               <AiFollowUpChips
                 suggestions={() => ["提炼 3 条可执行建议", "这段观点有哪些局限？", "核心论点背后的依据是什么？"]}
                 onPick={(p) => submitMediaQuestion(p)}
               />
             </If>
-          </MediaReadingScroll>
+            <View
+              ref={mediaChatScroll.bottomRef}
+              onLayout={mediaChatScroll.onBottomLayout}
+              style={{ height: 1 }}
+            />
+            <View style={{ height: mediaChatScroll.spacerHeight() }} />
+          </Scroll>
+          <AiScrollToBottomPill
+            testID="media-chat-jump-bottom"
+            visible={mediaChatScroll.showJumpPill}
+            streaming={() => Boolean(liveChatStream() || liveChatPrep())}
+            onPress={() => mediaChatScroll.jumpToBottom(true)}
+          />
+          </View>
 
           <VideoGenSetupDialog
             open={() => mediaVideoGen.popoverOpen()}
@@ -1823,44 +2078,67 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             }}
           />
 
-          {/* Unified ChatGPT / Qiaomu-agent Style Composer */}
-          <AiUnifiedComposer
-            scope="media"
-            value={() => questionInput()}
-            onChange={(v) => questionInput.set(v)}
-            onSubmit={() => submitMediaQuestion()}
-            placeholder={() => "就这期节目提问，或让 AI 画图解…"}
-            busy={() => Boolean(liveChatStream() || liveChatPrep())}
-            mode={() => aiChatMode()}
-            onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") mediaVideoGen.popoverOpen.set(false); }}
-            ratio={() => mediaImageGen.ratio()}
-            onRatioChange={(r) => mediaImageGen.setRatio(r)}
-            imageStyle={() => mediaImageGen.style()}
-            onImageStyleChange={(s) => mediaImageGen.setStyle(s)}
-            onToggleVideoConfig={() => mediaVideoGen.popoverOpen.update((v) => !v)}
-            videoConfigOpen={() => mediaVideoGen.popoverOpen()}
-            quickPrompts={() => MEDIA_PROMPTS}
-            onPickPrompt={(p) => submitMediaQuestion(p)}
-            hasTurns={() => !resetNextChat() && combinedMediaChat().length > 0}
-            exportingPdf={() => exportingPdf("chat")}
-            onExportPdf={() => {
-              const d = props.detail();
-              const html = buildChatPdfHtml(
-                d.episode.title,
-                d.show?.title || d.episode.showTitle || "",
-                d.chat,
-                d.episode.link
-              );
-              void runExportPdf("chat", html);
-            }}
-            onClear={() => {
-              resetNextChat.set(true);
-              localImageTurns.update((list) =>
-                list.filter((t) => t.episodeId !== props.detail().episode.id)
-              );
-              notify("下一条消息将开启新对话");
-            }}
-          />
+          {/* Unified Composer or In-Place WeChat-Style Multi-Select Bar */}
+          <If
+            when={mediaNoteSelection.active()}
+            else={
+              <AiUnifiedComposer
+                scope="media"
+                value={() => questionInput()}
+                onChange={(v) => questionInput.set(v)}
+                onSubmit={() => submitMediaQuestion()}
+                placeholder={() => "就这期节目提问，或让 AI 画图解…"}
+                busy={() => Boolean(liveChatStream() || liveChatPrep())}
+                mode={() => aiChatMode()}
+                onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") mediaVideoGen.popoverOpen.set(false); }}
+                ratio={() => mediaImageGen.ratio()}
+                onRatioChange={(r) => mediaImageGen.setRatio(r)}
+                imageStyle={() => mediaImageGen.style()}
+                onImageStyleChange={(s) => mediaImageGen.setStyle(s)}
+                onToggleVideoConfig={() => mediaVideoGen.popoverOpen.update((v) => !v)}
+                videoConfigOpen={() => mediaVideoGen.popoverOpen()}
+                quickPrompts={() => MEDIA_PROMPTS}
+                onPickPrompt={(p) => submitMediaQuestion(p)}
+                hasTurns={() => !resetNextChat() && combinedMediaChat().length > 0}
+                onEnterMultiSelect={() =>
+                  mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i))
+                }
+                exportingPdf={() => exportingPdf("chat")}
+                onExportPdf={() => {
+                  const d = props.detail();
+                  const html = buildChatPdfHtml(
+                    d.episode.title,
+                    d.show?.title || d.episode.showTitle || "",
+                    d.chat,
+                    d.episode.link
+                  );
+                  void runExportPdf("chat", html);
+                }}
+                onClear={() => {
+                  mediaNoteSelection.exit();
+                  resetNextChat.set(true);
+                  localImageTurns.update((list) =>
+                    list.filter((t) => t.episodeId !== props.detail().episode.id)
+                  );
+                  notify("下一条消息将开启新对话");
+                }}
+              />
+            }
+          >
+            <AiMultiSelectActionBar
+              selectedCount={() => mediaNoteSelection.counts(buildMediaSelectableTurns()).total}
+              userCount={() => mediaNoteSelection.counts(buildMediaSelectableTurns()).user}
+              assistantCount={() => mediaNoteSelection.counts(buildMediaSelectableTurns()).assistant}
+              totalCount={() => buildMediaSelectableTurns().length}
+              savingMode={() => mediaNoteSelection.savingMode()}
+              onSelectAll={() => mediaNoteSelection.selectAll(buildMediaSelectableTurns())}
+              onSelectAnswersOnly={() => mediaNoteSelection.selectAnswersOnly(buildMediaSelectableTurns())}
+              onMergeSave={() => void saveMediaTurnsMerged()}
+              onAiRefineSave={() => void saveMediaTurnsRefined()}
+              onSaveEach={() => void saveMediaTurnsEach()}
+              onClose={() => mediaNoteSelection.exit()}
+            />
+          </If>
         </View>
       </If>
     </View>

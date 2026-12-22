@@ -1,6 +1,6 @@
 /**
  * [INPUT]: selection 提供工具位置和出处。WordCard 查词。appStore 保存金句并提供 unifiedSettings 双语翻译引擎配置。SipDialog 提供统一弹窗壳。
- * [OUTPUT]: SelectionBar、SelectionTranslation 和 SelectionSettings。
+ * [OUTPUT]: SelectionBar（含多行 Markdown 想法输入）、SelectionTranslation 和 SelectionSettings。
  * [POS]: 各阅读器只提供选文与专用动作。工具栏与更多菜单共用一份操作表。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -179,12 +179,12 @@ export function selectionAction(id:Tool,a:Actions){
 export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:boolean;noteOpen?:()=>boolean;hold?:(v:boolean)=>void}){
   let alive=true;
   cleanup(()=>{alive=false;});
-  const panel=signal<Panel>(p.noteOpen?.()?"note":null),draft=signal(""),busy=signal(false);
-  effect(()=>{if(p.noteOpen?.())panel.set("note");});
+  const panel=signal<Panel>(p.noteOpen?.()?"note":null),draft=signal(""),draftHeight=signal(72),busy=signal(false);
+  effect(()=>{if(p.noteOpen?.()){draftHeight.set(72);panel.set("note");}});
   const visible=(id:Tool)=>id==="ask"?!!p.ask:id==="read"?!!p.read:id==="lookup"?p.canLookup:id==="analyze"?isAnalyzableEnglishSentence(p.passage().quote.quoteOrig):true;
   const group=(place:Place)=>tools.filter(id=>visible(id)&&prefs[id].place()===place);
   const primary=computed(()=>group("bar")),extra=computed(()=>group("more"));
-  function show(v:Panel){panel.set(v);p.hold?.(v!==null);}
+  function show(v:Panel){if(v!=="note")draftHeight.set(72);panel.set(v);p.hold?.(v!==null);}
   async function save(kind:"color"|"quote"|"note",color="amber"){
     if(busy())return;
     const a=p.passage(),done=p.close,after=p.afterNote;
@@ -251,10 +251,22 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
           </View>
         </If>
         <If when={panel()==="note"}>
-          <View class="flex-row gap-1 items-center p-1" style={{width:292,maxWidth:"100%"}}>
-            <Input testID={p.prefix+"-draft"} class={"flex-1 px-2 py-1 text-[13px] "+ink} value={draft()} autoFocus placeholder="写下想法…"
-              onChange={e=>draft.set(e.value)} onSubmit={()=>{if(draft().trim())void save("note");}}/>
-            <SipButton label="保存" size="xs" testID={p.prefix+"-save"} loading={busy} disabled={()=>!draft().trim()} onPress={()=>save("note")}/>
+          <View class="gap-2 p-1.5" style={{width:328,maxWidth:"100%"}}>
+            <Input
+              testID={p.prefix+"-draft"}
+              multiline
+              autoFocus
+              value={draft()}
+              placeholder="写下想法，支持多行 Markdown…"
+              onChange={e=>draft.set(e.value)}
+              onContentSizeChange={e=>draftHeight.set(Math.max(72,Math.min(180,Math.ceil(e.size.height)+14)))}
+              style={{height:draftHeight(),lineHeight:20}}
+              class={"w-full rounded-lg border border-border/75 bg-background px-2.5 py-2 text-[12.5px] "+ink}
+            />
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-[10.5px] text-muted-foreground">支持 Markdown · 回车换行</Text>
+              <SipButton label="保存" size="xs" variant="primary" testID={p.prefix+"-save"} loading={busy} disabled={()=>!draft().trim()} onPress={()=>save("note")}/>
+            </View>
           </View>
         </If>
       </View>

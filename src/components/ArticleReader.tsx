@@ -1,6 +1,6 @@
 /**
- * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,6 +22,7 @@ import {
   Easing,
   effect,
   Image,
+  keymap,
   openUrl,
   Overlay,
   Scroll,
@@ -35,6 +36,7 @@ import {
 import { colorScheme } from "nsh";
 import { Menu } from "nsh/desktop";
 import { SelectionBar,selectionAction } from "./SelectionTools";
+import { MarkdownNoteView } from "./MarkdownNoteView";
 import { FirstTouchQuickBar } from "./FirstTouchShowcase";
 import { TtsTransportBar } from "./TtsTransportBar";
 import {
@@ -70,6 +72,8 @@ import { xDeleteDialogTarget } from "../store/xBookmarks";
 import { openBookReader } from "../store/bookStore";
 import {
   activeArticle,
+  activeChatModel,
+  activeChatProviderId,
   allLabels,
   applyHydratedArticle,
   clipExternalLinkToFolder,
@@ -114,8 +118,11 @@ import {
   resetTypographyScope,
   requestDeleteArticle,
   returnFromPreview,
+  articleDocNoteForEdit,
+  saveArticleDocNote,
   saveArticleMeta,
   saveHighlight,
+  saveIndividualChatNotes,
   updateHighlightNoteById,
   sidebarVisible,
   sipSettings,
@@ -216,7 +223,9 @@ import { AiArtifactMessage } from "./AiArtifactCard";
 import {
   AiAnswerActionBar,
   AiFollowUpChips,
-  AiQuestionNavRail,
+  AiMultiSelectActionBar,
+  AiScrollToBottomPill,
+  AiSelectableMessageRow,
   AiSourceStack,
   AiThinkingPill,
   AiUnifiedComposer,
@@ -228,6 +237,16 @@ import {
   type AiComposerMode,
   type ImageAspectRatio,
 } from "./AiChatPrimitives";
+import {
+  AI_NOTE_TAG,
+  cleanAiTurnContent,
+  createChatNoteSelectionState,
+  formatIndividualNotePayloads,
+  formatMergedChatNote,
+  formatSingleTurnPayload,
+  isAiCompanionNoteHighlight,
+  type AiSelectableTurn,
+} from "../utils/aiChatNotes";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
 import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
@@ -288,7 +307,7 @@ import {
 import { MediaCardDeckPanel } from "./MediaCardDeckPanel";
 import { SocialVideoPlayer } from "./SocialVideoPlayer";
 import { AdaptiveMediaGrid } from "./AdaptiveMediaGrid";
-import { SipPixelFriend } from "./SipPixelFriend";
+import { SipEmptyState } from "./SipEmptyState";
 import { SipArticleSkeleton, SipLiveEq, SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
@@ -419,6 +438,7 @@ export function ArticleReader(props: {
   const selectionAnchor = signal<Bounds | null>(null);
   const selectionNoteOpen = signal(false);
   const savingSelection = signal(false);
+  const articleNoteSelection = createChatNoteSelectionState(articleNoteScope, buildArticleSelectableTurns);
   const docNoteDraft = signal("");
   const docNoteEditing = signal(false);
   const docNoteSavedAt = signal<number>(0);
@@ -429,10 +449,12 @@ export function ArticleReader(props: {
   const tagQuery = signal("");
   const editingHighlightId = signal<string | null>(null);
   const editingHighlightDraft = signal("");
+  const editingHighlightHeight = signal(84);
   const savingHighlightNoteId = signal<string | null>(null);
   let docNoteAutoTimer: ReturnType<typeof setTimeout> | null = null;
   let docNoteDirtyArticleId: string | null = null;
   let docNoteDirtyText = "";
+  let docNoteScopeEpoch = 0;
 
   function clearDocNoteTimer() {
     if (docNoteAutoTimer) {
@@ -451,7 +473,7 @@ export function ArticleReader(props: {
       const targetId = docNoteDirtyArticleId;
       const payload = docNoteDirtyText.trim();
       if (!targetId) return;
-      void saveArticleMeta(targetId, { docNote: payload }).then((res) => {
+      void saveArticleDocNote(targetId, payload).then((res) => {
         if (res && docNoteDirtyArticleId === targetId && docNoteDirtyText.trim() === payload) {
           docNoteDirtyArticleId = null;
           docNoteAutoState.set("saved");
@@ -479,7 +501,7 @@ export function ArticleReader(props: {
       const targetId = docNoteDirtyArticleId;
       const payload = docNoteDirtyText.trim();
       docNoteDirtyArticleId = null;
-      void saveArticleMeta(targetId, { docNote: payload });
+      void saveArticleDocNote(targetId, payload);
     }
   });
   const mediaBridgeBusy = signal(false);
@@ -698,7 +720,7 @@ export function ArticleReader(props: {
       const flushId = docNoteDirtyArticleId;
       const flushText = docNoteDirtyText.trim();
       docNoteDirtyArticleId = null;
-      void saveArticleMeta(flushId, { docNote: flushText });
+      void saveArticleDocNote(flushId, flushText);
     }
     lastResetArticleId = nextId;
     articleBox = null;
@@ -717,10 +739,13 @@ export function ArticleReader(props: {
     selectionAnchor.set(null);
     selectionNoteOpen.set(false);
     savingSelection.set(false);
-    docNoteDraft.set(art?.docNote ?? "");
+    docNoteScopeEpoch += 1;
+    docNoteDraft.set(art ? articleDocNoteForEdit(art) : "");
     docNoteEditing.set(false);
+    savingDocNote.set(false);
     docNoteSavedAt.set(0);
     docNoteAutoState.set("idle");
+    articleNoteSelection.exit();
     tagPickerOpen.set(false);
     tagQuery.set("");
     editingHighlightId.set(null);
@@ -1327,7 +1352,7 @@ export function ArticleReader(props: {
   const highlightRenderState = computed(() => {
     const prepared = preparedArticleDoc();
     if (!prepared) return null;
-    const items = articleHighlights();
+    const items = articleHighlights().filter((h) => !isAiCompanionNoteHighlight(h));
     if (!items.length) return { doc:prepared.doc, orphanedIds:new Set<string>() };
     return applyHighlightsWithReport(prepared.doc, items, colorScheme());
   });
@@ -1358,48 +1383,265 @@ export function ArticleReader(props: {
   }
 
   const aiChatMode = signal<AiComposerMode>("ask");
-  const jumpedArticleTurnIdx = signal<number | null>(null);
-  const articleTurnRefs = new Map<number, ViewRef>();
-  const articleChatScroll = createChatAutoScroll();
-  let articleJumpTimer: ReturnType<typeof setTimeout> | null = null;
+  const articleChatScroll = createChatAutoScroll({
+    isStreaming: () => isThisArticleChatBusy(),
+  });
   cleanup(() => {
-    if (articleJumpTimer) clearTimeout(articleJumpTimer);
     articleChatScroll.dispose();
+  });
+  const latestArticleUserIdx = computed(() => {
+    const list = articleChat();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i]?.role === "user") return i;
+    }
+    return -1;
+  });
+
+  function buildArticleSelectableTurns(): AiSelectableTurn[] {
+    return articleChat().map((t, i) => ({
+      index: i,
+      role: t.role,
+      content: t.content,
+      model: t.model ?? null,
+    }));
+  }
+
+  function articleSourceKind(art: { origin?: string | null }): "obsidian" | "article" {
+    return art.origin === "obsidian" ? "obsidian" : "article";
+  }
+
+  function articleNoteScope() {
+    return activeArticle()?.id ?? "";
+  }
+
+
+  async function saveArticleSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = articleNoteScope();
+    const art = activeArticle();
+    if (!art) return;
+    const turns = buildArticleSelectableTurns();
+    const cur = turns[idx];
+    if (!cur) return;
+    if (cur.role === "user") {
+      const cleaned = cleanAiTurnContent(cur);
+      const created = await saveHighlight(
+        {
+          sourceKind: articleSourceKind(art),
+          sourceId: art.id,
+          sourceTitle: displayTitle(),
+          sourceAuthor: art.sourceName || "文章",
+          sourceUrl: art.link || "",
+          quoteOrig: cleaned.slice(0, 90),
+          quoteZh: "",
+          note: cleaned,
+          color: "sky",
+          timeLabel: AI_NOTE_TAG,
+        },
+        "已存为笔记"
+      );
+      if (created) articleNoteSelection.markSaved(scope, [cur]);
+      return;
+    }
+    const prevUser = idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1] : null;
+    const payload = formatSingleTurnPayload(cur, prevUser, displayTitle(), mode);
+    const created = await saveHighlight(
+      {
+        sourceKind: articleSourceKind(art),
+        sourceId: art.id,
+        sourceTitle: displayTitle(),
+        sourceAuthor: art.sourceName || "文章",
+        sourceUrl: art.link || "",
+        quoteOrig: payload.quoteOrig,
+        quoteZh: "",
+        note: payload.noteMarkdown,
+        color: "sky",
+        timeLabel: AI_NOTE_TAG,
+      },
+      mode === "answer_only" ? "已存回答为笔记" : "已存本轮问答为笔记"
+    );
+    if (created) articleNoteSelection.markSaved(scope, [cur]);
+  }
+
+  async function saveArticleTurnsMerged() {
+    const art = activeArticle();
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("merge", async (selected) => {
+      const merged = formatMergedChatNote(selected, title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
+      const created = await saveHighlight(
+        {
+          sourceKind: articleSourceKind(art),
+          sourceId: art.id,
+          sourceTitle: title,
+          sourceAuthor: art.sourceName || "文章",
+          sourceUrl: art.link || "",
+          quoteOrig: merged.quoteOrig,
+          quoteZh: "",
+          note: merged.noteMarkdown,
+          color: "sky",
+          timeLabel: merged.countLabel,
+        },
+        `已合并 ${selected.length} 条对话存为笔记`
+      );
+      return created ? selected : [];
+    });
+  }
+
+  async function saveArticleTurnsRefined() {
+    const art = activeArticle();
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("refine", async (selected) => {
+      try {
+        const refined = await sipApi.refineChatNote({
+          sourceTitle: title,
+          kindLabel: "文章",
+          messages: selected.map((t) => ({ role: t.role, content: t.content })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
+        const created = await saveHighlight(
+          {
+            sourceKind: articleSourceKind(art),
+            sourceId: art.id,
+            sourceTitle: title,
+            sourceAuthor: art.sourceName || "文章",
+            sourceUrl: art.link || "",
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timeLabel: `${AI_NOTE_TAG} · AI 提炼`,
+          },
+          "已提炼并存为笔记"
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
+      }
+    });
+  }
+
+  async function saveArticleTurnsEach() {
+    const art = activeArticle();
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, title).map((p) => {
+        return {
+          turn: p.turn,
+          highlight: {
+            sourceKind: articleSourceKind(art),
+            sourceId: art.id,
+            sourceTitle: title,
+            sourceAuthor: art.sourceName || "文章",
+            sourceUrl: art.link || "",
+            quoteOrig: p.quoteOrig,
+            quoteZh: "",
+            note: p.noteMarkdown,
+            color: "sky",
+            timeLabel: AI_NOTE_TAG,
+          },
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
+  }
+
+  async function appendArticleTurnsToDocNote(overrideTurns?: AiSelectableTurn[]) {
+    const art = activeArticle();
+    if (!art) return;
+    const title = displayTitle();
+    const scopeEpoch = docNoteScopeEpoch;
+    await articleNoteSelection.save("append", async (selected) => {
+      const merged = formatMergedChatNote(selected, title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
+
+      const dirty = docNoteDirtyArticleId === art.id;
+      const before = dirty ? docNoteDirtyText.trim() : articleDocNoteForEdit(art).trim();
+      if (dirty) {
+        clearDocNoteTimer();
+        docNoteDirtyArticleId = null;
+        // 独立保存已有草稿，追加失败时仍可恢复用户编辑。
+        void saveArticleDocNote(art.id, before);
+      }
+      const next = before ? `${before}\n\n---\n\n${merged.noteMarkdown}` : merged.noteMarkdown;
+      docNoteDraft.set(next);
+      const saved = await saveArticleDocNote(art.id, next);
+      if (docNoteScopeEpoch === scopeEpoch && activeArticle()?.id === art.id && docNoteDraft() === next) {
+        if (saved) {
+          docNoteSavedAt.set(Date.now());
+          docNoteAutoState.set("saved");
+        } else {
+          docNoteDraft.set(before);
+          docNoteAutoState.set("idle");
+        }
+      }
+      if (!saved) return [];
+      notify(`已追加到「${title}」的笔记`);
+      return selected;
+    }, overrideTurns);
+  }
+
+  effect(articleNoteSelection.validate);
+
+  let lastEscArticleMs = escapeDismissTick();
+  effect(() => {
+    const t = escapeDismissTick();
+    if (t !== lastEscArticleMs) {
+      lastEscArticleMs = t;
+      if (articleNoteSelection.active() && !articleNoteSelection.savingMode()) {
+        articleNoteSelection.exit();
+      }
+    }
+  });
+
+  effect(() => {
+    const canBind = inspectorVisible() && inspectorPage() === "ai" && articleChat().length > 0;
+    if (!canBind) return;
+    return keymap.bind(
+      {
+        "mod+shift+s": () => {
+          if (articleNoteSelection.active()) return;
+          articleNoteSelection.enter(articleChat().map((_, i) => i));
+        },
+      },
+      { when: "always" }
+    );
   });
 
   effect(() => {
     const visible = inspectorVisible() && inspectorPage() === "ai";
     const aid = activeArticle()?.id ?? "";
     if (!visible || !aid) return;
-    articleChatScroll.scrollToBottom(false, true);
+    articleChatScroll.resetToBottom();
   });
 
+  let prevArticleIdForChat = "";
   let prevArticleTurnCount = 0;
   effect(() => {
     const visible = inspectorVisible() && inspectorPage() === "ai";
-    const count = articleChat().length;
-    const busy = isThisArticleChatBusy();
+    const aid = activeArticle()?.id ?? "";
+    const list = articleChat();
+    const count = list.length;
     if (!visible) {
+      prevArticleIdForChat = aid;
       prevArticleTurnCount = count;
       return;
     }
-    if (busy || count > prevArticleTurnCount) {
-      articleChatScroll.scrollToBottom(true, true);
+    if (aid === prevArticleIdForChat && count > prevArticleTurnCount && list[count - 1]?.role === "user") {
+      articleChatScroll.anchorNewTurn();
     }
+    prevArticleIdForChat = aid;
     prevArticleTurnCount = count;
-  });
-
-  effect(() => {
-    const stream = articleChatStream();
-    if (
-      inspectorVisible() &&
-      inspectorPage() === "ai" &&
-      stream &&
-      stream.articleId === activeArticle()?.id &&
-      stream.text.length > 0
-    ) {
-      articleChatScroll.followIfPinned(false);
-    }
   });
   const aiDrawingTurnIdx = signal<number | null>(null);
   const articleImageGen = useChatImageGen(() => `article:${activeArticle()?.id ?? ""}`);
@@ -2928,36 +3170,27 @@ export function ArticleReader(props: {
                   <If
                     when={Boolean(articleError())}
                     else={
-                      <View class="py-24 items-center gap-2.5 max-w-[420px]">
-                        <SipPixelFriend kind="read" />
-                        <Text
-                          class="text-[18px] font-medium text-foreground"
-                          style={{ fontFamily: activeFontFamily() }}
-                        >
-                          选一篇文章开始阅读
-                        </Text>
-                        <Text class="text-[12px] text-[#706D67] dark:text-[#ADA9A2] text-center">
-                          从左侧选择，或按 {formatGlobalShortcutLabel("mod+k")} 快速跳转
-                        </Text>
+                      <View class="w-full py-12 items-center">
+                        <SipEmptyState
+                          kind="read"
+                          title="选一篇文章开始阅读"
+                          hint={`从左侧选择，或按 ${formatGlobalShortcutLabel("mod+k")} 快速查找`}
+                        />
                       </View>
                     }
                   >
-                    <View class="py-24 items-center gap-3 max-w-[420px]">
-                      <SipPixelFriend kind="read" />
-                      <Text class="text-[15px] font-medium text-foreground">
-                        正文加载失败
-                      </Text>
-                      <Text class="text-[12px] text-muted-foreground text-center">
-                        {articleError()}
-                      </Text>
-                      <SipButton
-                        label="重试加载"
-                        icon={RefreshCw}
-                        variant="primary"
-                        size="sm"
-                        onPress={() => {
-                          const artId = selectedArticleId() || lastResetArticleId;
-                          if (artId) void openArticle(artId);
+                    <View class="w-full py-12 items-center">
+                      <SipEmptyState
+                        kind="read"
+                        title="正文加载失败"
+                        hint={articleError() || undefined}
+                        primaryAction={{
+                          label: "重试",
+                          icon: RefreshCw,
+                          onPress: () => {
+                            const artId = selectedArticleId() || lastResetArticleId;
+                            if (artId) void openArticle(artId);
+                          },
                         }}
                       />
                     </View>
@@ -4217,29 +4450,17 @@ export function ArticleReader(props: {
             {/* Tab 1: AI 对话 (SubCast-style empty intro + real-time streaming replies) */}
             <If when={inspectorPage() === "ai"}>
               <View class="flex-1 flex-col overflow-hidden">
-                <AiQuestionNavRail
-                  items={() =>
-                    articleChat()
-                      .map((t, i) => ({ index: i, role: t.role, label: t.content }))
-                      .filter((t) => t.role === "user")
-                      .map(({ index, label }) => ({ index, label }))
-                  }
-                  activeIndex={() => jumpedArticleTurnIdx()}
-                  onJump={(turnIdx) => {
-                    articleChatScroll.pauseForJump();
-                    jumpedArticleTurnIdx.set(turnIdx);
-                    articleTurnRefs.get(turnIdx)?.reveal({ vertical: "start", animated: true });
-                    if (articleJumpTimer) clearTimeout(articleJumpTimer);
-                    articleJumpTimer = setTimeout(() => jumpedArticleTurnIdx.set(null), 1600);
-                  }}
-                />
+                <View class="flex-1 relative overflow-hidden">
                 <Scroll
+                  ref={articleChatScroll.scrollRef}
                   class="flex-1"
                   smoothWheel
-                  scrollEventThrottle={48}
+                  scrollEventThrottle={32}
                   contentClass="p-3.5 gap-3"
+                  onLayout={articleChatScroll.onViewportLayout}
                   onScroll={articleChatScroll.onScroll}
                   onScrollDragStart={articleChatScroll.onScrollDragStart}
+                  onWheel={articleChatScroll.onWheel}
                 >
                   <If
                     when={
@@ -4294,10 +4515,31 @@ export function ArticleReader(props: {
                   >
                     <Each of={articleChat()}>
                       {(turn, idx) => (
-                        <View
-                          ref={(r) => {
-                            if (r) articleTurnRefs.set(idx(), r);
-                            else articleTurnRefs.delete(idx());
+                        <AiSelectableMessageRow
+                          rowRef={(r) => {
+                            if (idx() === latestArticleUserIdx()) articleChatScroll.anchorRef(r);
+                          }}
+                          onLayout={(e) => {
+                            if (idx() === latestArticleUserIdx()) articleChatScroll.onAnchorLayout(e);
+                          }}
+                          selecting={() => articleNoteSelection.active()}
+                          selected={() => articleNoteSelection.isSelected(idx())}
+                          onToggle={(shift) =>
+                            articleNoteSelection.toggle(
+                              idx(),
+                              shift,
+                              articleChat().map((_, i) => i)
+                            )
+                          }
+                          onContextSaveSingle={() =>
+                            void saveArticleSingleTurn(idx(), "pair")
+                          }
+                          onContextMultiSelect={() =>
+                            articleNoteSelection.enter([idx()])
+                          }
+                          onContextCopy={() => {
+                            void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                            notify("已复制内容");
                           }}
                           class={
                             turn().role === "user"
@@ -4357,31 +4599,46 @@ export function ArticleReader(props: {
                                 <AiSourceStack
                                   sources={() => extractAnswerSources(turn().content)}
                                 />
-                                <AiAnswerActionBar
-                                  modelLabel={() => turn().model || "AI"}
-                                  content={() => turn().content}
-                                  drawing={() => aiDrawingTurnIdx() === idx()}
-                                  imageRatio={() => articleImageGen.ratio()}
-                                  onDrawDiagram={(overrideRatio) =>
-                                    void runArticleImageGen(
-                                      buildDiagramPromptFromAnswer(turn().content, displayTitle()),
-                                      overrideRatio
-                                        ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                                        : "将上面的回答画成知识图解",
-                                      idx(),
-                                      overrideRatio
-                                    )
-                                  }
-                                  videoGenerating={() => articleVideoGen.busy()}
-                                  suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
-                                  onGenerateVideo={() => articleVideoGen.popoverOpen.set(true)}
-                                />
+                                <If when={!articleNoteSelection.active()}>
+                                  <AiAnswerActionBar
+                                    modelLabel={() => turn().model || "AI"}
+                                    content={() => turn().content}
+                                    drawing={() => aiDrawingTurnIdx() === idx()}
+                                    imageRatio={() => articleImageGen.ratio()}
+                                    onDrawDiagram={(overrideRatio) =>
+                                      void runArticleImageGen(
+                                        buildDiagramPromptFromAnswer(turn().content, displayTitle()),
+                                        overrideRatio
+                                          ? `按 ${overrideRatio} 将上面的回答画成知识图解`
+                                          : "将上面的回答画成知识图解",
+                                        idx(),
+                                        overrideRatio
+                                      )
+                                    }
+                                    videoGenerating={() => articleVideoGen.busy()}
+                                    suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
+                                    onGenerateVideo={() => articleVideoGen.popoverOpen.set(true)}
+                                    saved={() => articleNoteSelection.wasSaved({ ...turn(), index: idx() })}
+                                    onSaveNote={() => void saveArticleSingleTurn(idx(), "pair")}
+                                    onSaveAnswerOnly={() => void saveArticleSingleTurn(idx(), "answer_only")}
+                                    onAppendDocNote={() => {
+                                      const turns = buildArticleSelectableTurns();
+                                      const cur = turns[idx()];
+                                      if (!cur) return;
+                                      const prev = idx() > 0 && turns[idx() - 1]?.role === "user" ? turns[idx() - 1]! : null;
+                                      void appendArticleTurnsToDocNote(prev ? [prev, cur] : [cur]);
+                                    }}
+                                    onEnterMultiSelect={() => articleNoteSelection.enter([idx()])}
+                                    onSaveAllChat={() =>
+                                      articleNoteSelection.enter(articleChat().map((_, i) => i))
+                                    }
+                                  />
+                                </If>
                               </View>
                             }
                           >
                             <AiUserMessageBubble
                               content={() => turn().content}
-                              jumped={() => jumpedArticleTurnIdx() === idx()}
                               fontSize={() => companionPrefs().chatFontSize}
                               lineHeight={() =>
                                 Math.round(
@@ -4390,7 +4647,7 @@ export function ArticleReader(props: {
                               }
                             />
                           </If>
-                        </View>
+                        </AiSelectableMessageRow>
                       )}
                     </Each>
                   </If>
@@ -4476,14 +4733,26 @@ export function ArticleReader(props: {
                     />
                   </If>
 
-                  <If when={!isThisArticleChatBusy() && articleChat().length > 0}>
+                  <If when={!articleNoteSelection.active() && !isThisArticleChatBusy() && articleChat().length > 0}>
                     <AiFollowUpChips
                       suggestions={() => ["用通俗例子再讲一遍", "列出 3 个反方观点", "/视频 把本文核心洞见做成讲解短视频"]}
                       onPick={(p) => void submitAiQuestion(p)}
                     />
                   </If>
-                  <View ref={articleChatScroll.bottomRef} style={{ height: 1 }} />
+                  <View
+                    ref={articleChatScroll.bottomRef}
+                    onLayout={articleChatScroll.onBottomLayout}
+                    style={{ height: 1 }}
+                  />
+                  <View style={{ height: articleChatScroll.spacerHeight() }} />
                 </Scroll>
+                <AiScrollToBottomPill
+                  testID="article-chat-jump-bottom"
+                  visible={articleChatScroll.showJumpPill}
+                  streaming={() => isThisArticleChatBusy()}
+                  onPress={() => articleChatScroll.jumpToBottom(true)}
+                />
+                </View>
 
                 <VideoGenSetupDialog
                   open={() => articleVideoGen.popoverOpen()}
@@ -4510,27 +4779,50 @@ export function ArticleReader(props: {
                   }}
                 />
 
-                {/* Unified ChatGPT / Qiaomu-agent Style Composer */}
-                <AiUnifiedComposer
-                  scope="article"
-                  value={() => aiQuestion()}
-                  onChange={(v) => aiQuestion.set(v)}
-                  onSubmit={() => void submitAiQuestion()}
-                  placeholder={() => "就这篇文章提问，或让 AI 画图解…"}
-                  busy={() => isThisArticleChatBusy()}
-                  mode={() => aiChatMode()}
-                  onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") articleVideoGen.popoverOpen.set(false); }}
-                  ratio={() => articleImageGen.ratio()}
-                  onRatioChange={(r) => articleImageGen.setRatio(r)}
-                  imageStyle={() => articleImageGen.style()}
-                  onImageStyleChange={(s) => articleImageGen.setStyle(s)}
-                  onToggleVideoConfig={() => articleVideoGen.popoverOpen.update((v) => !v)}
-                  videoConfigOpen={() => articleVideoGen.popoverOpen()}
-                  quickPrompts={() => ARTICLE_PROMPTS}
-                  onPickPrompt={(p) => void submitAiQuestion(p)}
-                  hasTurns={() => articleChat().length > 0}
-                  onClear={() => void clearActiveArticleChat()}
-                />
+                {/* Unified Composer or In-Place WeChat-Style Multi-Select Bar */}
+                <If
+                  when={articleNoteSelection.active()}
+                  else={
+                    <AiUnifiedComposer
+                      scope="article"
+                      value={() => aiQuestion()}
+                      onChange={(v) => aiQuestion.set(v)}
+                      onSubmit={() => void submitAiQuestion()}
+                      placeholder={() => "就这篇文章提问，或让 AI 画图解…"}
+                      busy={() => isThisArticleChatBusy()}
+                      mode={() => aiChatMode()}
+                      onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") articleVideoGen.popoverOpen.set(false); }}
+                      ratio={() => articleImageGen.ratio()}
+                      onRatioChange={(r) => articleImageGen.setRatio(r)}
+                      imageStyle={() => articleImageGen.style()}
+                      onImageStyleChange={(s) => articleImageGen.setStyle(s)}
+                      onToggleVideoConfig={() => articleVideoGen.popoverOpen.update((v) => !v)}
+                      videoConfigOpen={() => articleVideoGen.popoverOpen()}
+                      quickPrompts={() => ARTICLE_PROMPTS}
+                      onPickPrompt={(p) => void submitAiQuestion(p)}
+                      hasTurns={() => articleChat().length > 0}
+                      onEnterMultiSelect={() =>
+                        articleNoteSelection.enter(articleChat().map((_, i) => i))
+                      }
+                      onClear={() => void clearActiveArticleChat()}
+                    />
+                  }
+                >
+                  <AiMultiSelectActionBar
+                    selectedCount={() => articleNoteSelection.counts(buildArticleSelectableTurns()).total}
+                    userCount={() => articleNoteSelection.counts(buildArticleSelectableTurns()).user}
+                    assistantCount={() => articleNoteSelection.counts(buildArticleSelectableTurns()).assistant}
+                    totalCount={() => articleChat().length}
+                    savingMode={() => articleNoteSelection.savingMode()}
+                    onSelectAll={() => articleNoteSelection.selectAll(buildArticleSelectableTurns())}
+                    onSelectAnswersOnly={() => articleNoteSelection.selectAnswersOnly(buildArticleSelectableTurns())}
+                    onMergeSave={() => void saveArticleTurnsMerged()}
+                    onAiRefineSave={() => void saveArticleTurnsRefined()}
+                    onSaveEach={() => void saveArticleTurnsEach()}
+                    onAppendDocNote={() => void appendArticleTurnsToDocNote()}
+                    onClose={() => articleNoteSelection.exit()}
+                  />
+                </If>
               </View>
             </If>
 
@@ -4625,7 +4917,7 @@ export function ArticleReader(props: {
                                 <View class="flex-row items-center justify-between gap-2">
                                   <View
                                     onPress={() => {
-                                      docNoteDraft.set("");
+                                      docNoteDraft.set(articleDocNoteForEdit(art()));
                                       docNoteAutoState.set("idle");
                                       docNoteEditing.set(true);
                                     }}
@@ -4703,7 +4995,7 @@ export function ArticleReader(props: {
                                       onPress={() => {
                                         clearDocNoteTimer();
                                         docNoteDirtyArticleId = null;
-                                        docNoteDraft.set(art().docNote ?? "");
+                                        docNoteDraft.set(articleDocNoteForEdit(art()));
                                         docNoteAutoState.set("idle");
                                         docNoteEditing.set(false);
                                       }}
@@ -4725,10 +5017,14 @@ export function ArticleReader(props: {
                                       onPress={async () => {
                                         clearDocNoteTimer();
                                         docNoteDirtyArticleId = null;
-                                        const trimmed = docNoteDraft().trim();
+                                        const articleId = art().id;
+                                        const epoch = docNoteScopeEpoch;
+                                        const draft = docNoteDraft();
+                                        const trimmed = draft.trim();
                                         savingDocNote.set(true);
                                         try {
-                                          await saveArticleMeta(art().id, { docNote: trimmed });
+                                          const saved = await saveArticleDocNote(articleId, trimmed);
+                                          if (!saved || docNoteScopeEpoch !== epoch || docNoteDraft() !== draft) return;
                                           docNoteDraft.set(trimmed);
                                           docNoteAutoState.set("idle");
                                           docNoteEditing.set(false);
@@ -4737,7 +5033,7 @@ export function ArticleReader(props: {
                                             notify("已记入知识本");
                                           }
                                         } finally {
-                                          savingDocNote.set(false);
+                                          if (docNoteScopeEpoch === epoch) savingDocNote.set(false);
                                         }
                                       }}
                                     />
@@ -4803,7 +5099,7 @@ export function ArticleReader(props: {
                                   <View class="flex-row items-center gap-1">
                                     <View
                                       onPress={() => {
-                                        docNoteDraft.set(savedNote());
+                                        docNoteDraft.set(articleDocNoteForEdit(art()));
                                         docNoteAutoState.set("idle");
                                         docNoteEditing.set(true);
                                       }}
@@ -5032,7 +5328,14 @@ export function ArticleReader(props: {
                                   {h().quoteOrig}
                                 </Text>
                               </View>
-                              <If when={orphanedHighlightIds().has(h().id)}>
+                              <If when={isAiCompanionNoteHighlight(h())}>
+                                <View class="self-start rounded-full bg-secondary px-2 py-0.5">
+                                  <Text class="text-[10.5px] font-medium text-muted-foreground">
+                                    {h().timeLabel || AI_NOTE_TAG}
+                                  </Text>
+                                </View>
+                              </If>
+                              <If when={!isAiCompanionNoteHighlight(h()) && orphanedHighlightIds().has(h().id)}>
                                 <View class="self-start rounded-full bg-muted px-2 py-0.5">
                                   <Text class="text-[10.5px] text-muted-foreground">
                                     原文已变动 · 保留摘录
@@ -5047,6 +5350,7 @@ export function ArticleReader(props: {
                                   <If when={cleanNote() !== ""}>
                                     <View
                                       onPress={() => {
+                                        editingHighlightHeight.set(84);
                                         editingHighlightDraft.set(cleanNote());
                                         editingHighlightId.set(h().id);
                                       }}
@@ -5054,15 +5358,11 @@ export function ArticleReader(props: {
                                       style={{ cursor: "pointer" }}
                                       class="rounded-lg bg-secondary/75 px-3 py-2 hover:bg-secondary active:opacity-80"
                                     >
-                                      <Text
-                                        class="text-foreground/90"
-                                        style={{
-                                          fontSize: Math.max(12, panelFs() - 1),
-                                          lineHeight: Math.round(Math.max(12, panelFs() - 1) * 1.52),
-                                        }}
-                                      >
-                                        {cleanNote()}
-                                      </Text>
+                                      <MarkdownNoteView
+                                        markdown={cleanNote}
+                                        fontSize={() => Math.max(12.5, panelFs() - 1)}
+                                        fontFamily={panelFont}
+                                      />
                                     </View>
                                   </If>
                                 }
@@ -5072,45 +5372,55 @@ export function ArticleReader(props: {
                                     value={editingHighlightDraft()}
                                     multiline
                                     autoFocus
-                                    placeholder="写下你对这句话的想法…"
+                                    placeholder="写下你对这句话的想法，支持多行 Markdown…"
                                     onChange={(e) => editingHighlightDraft.set(e.value)}
+                                    onContentSizeChange={(e) =>
+                                      editingHighlightHeight.set(
+                                        Math.max(84, Math.min(280, Math.ceil(e.size.height) + 18))
+                                      )
+                                    }
                                     style={{
-                                      minHeight: 48,
+                                      height: editingHighlightHeight(),
                                       fontSize: Math.max(12, panelFs() - 1),
                                       lineHeight: Math.round(Math.max(12, panelFs() - 1) * 1.52),
                                     }}
-                                    class="text-foreground"
+                                    class="w-full text-foreground"
                                   />
-                                  <View class="flex-row items-center justify-end gap-1.5">
-                                    <View
-                                      onPress={() => editingHighlightId.set(null)}
-                                      role="button"
-                                      style={{ cursor: "pointer" }}
-                                      class="rounded-md px-2 py-0.5 hover:bg-accent active:opacity-75"
-                                    >
-                                      <Text class="text-muted-foreground" style={{ fontSize: metaFs() }}>
-                                        取消
-                                      </Text>
+                                  <View class="flex-row items-center justify-between gap-1.5 pt-1 border-t border-border/60">
+                                    <Text class="text-muted-foreground" style={{ fontSize: metaFs() }}>
+                                      支持 Markdown · 回车换行
+                                    </Text>
+                                    <View class="flex-row items-center gap-1.5">
+                                      <View
+                                        onPress={() => editingHighlightId.set(null)}
+                                        role="button"
+                                        style={{ cursor: "pointer" }}
+                                        class="rounded-md px-2 py-0.5 hover:bg-accent active:opacity-75"
+                                      >
+                                        <Text class="text-muted-foreground" style={{ fontSize: metaFs() }}>
+                                          取消
+                                        </Text>
+                                      </View>
+                                      <SipButton
+                                        label="完成"
+                                        loadingLabel="保存中…"
+                                        loading={() => savingHighlightNoteId() === h().id}
+                                        variant="primary"
+                                        size="xs"
+                                        onPress={async () => {
+                                          savingHighlightNoteId.set(h().id);
+                                          try {
+                                            const ok = await updateHighlightNoteById(
+                                              h().id,
+                                              editingHighlightDraft()
+                                            );
+                                            if (ok) editingHighlightId.set(null);
+                                          } finally {
+                                            savingHighlightNoteId.set(null);
+                                          }
+                                        }}
+                                      />
                                     </View>
-                                    <SipButton
-                                      label="完成"
-                                      loadingLabel="保存中…"
-                                      loading={() => savingHighlightNoteId() === h().id}
-                                      variant="primary"
-                                      size="xs"
-                                      onPress={async () => {
-                                        savingHighlightNoteId.set(h().id);
-                                        try {
-                                          const ok = await updateHighlightNoteById(
-                                            h().id,
-                                            editingHighlightDraft()
-                                          );
-                                          if (ok) editingHighlightId.set(null);
-                                        } finally {
-                                          savingHighlightNoteId.set(null);
-                                        }
-                                      }}
-                                    />
                                   </View>
                                 </View>
                               </If>
@@ -5133,6 +5443,7 @@ export function ArticleReader(props: {
                                   <If when={!isEditing()}>
                                     <View
                                       onPress={() => {
+                                        editingHighlightHeight.set(84);
                                         editingHighlightDraft.set(cleanNote());
                                         editingHighlightId.set(h().id);
                                       }}
@@ -5229,10 +5540,15 @@ export function ArticleReader(props: {
                         <View class="rounded-lg border border-border bg-background px-2.5 py-1.5">
                           <Input
                             value={noteInput()}
-                            placeholder="写一句思考批注（可选）…"
+                            multiline
+                            placeholder="写下思考批注，支持多行 Markdown（可选）…"
                             onChange={(e) => noteInput.set(e.value)}
-                            style={{ fontSize: Math.max(12, panelFs() - 1) }}
-                            class="text-foreground"
+                            style={{
+                              height: 68,
+                              fontSize: Math.max(12, panelFs() - 1),
+                              lineHeight: Math.round(Math.max(12, panelFs() - 1) * 1.55),
+                            }}
+                            class="w-full text-foreground"
                           />
                         </View>
                         <View class="flex-row justify-end gap-2">

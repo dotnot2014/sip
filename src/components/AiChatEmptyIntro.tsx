@@ -333,7 +333,7 @@ export function AiChatEmptyIntro(props: {
       </If>
 
       {/* Strictly 4 Clean Suggestion Pills (Zero Vertical Bloat) */}
-      <View class="flex-row flex-wrap items-center justify-center gap-2 max-w-[340px]">
+      <View class="w-full flex-row flex-wrap items-center justify-center gap-2" style={{ maxWidth: 340 }}>
         <Each of={visibleStarters()}>
           {(item) => {
             const isDisabled = () => Boolean(props.disabled?.());

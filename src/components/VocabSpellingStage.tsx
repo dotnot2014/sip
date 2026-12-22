@@ -361,11 +361,11 @@ export function VocabSpellingStage(props: {
         else={
           <SipEmptyState
             kind={totalCount() === 0 ? "vocab" : "flash"}
-            title={totalCount() === 0 ? "还没有可拼写的生词" : "本轮拼写练习已完成"}
+            title={totalCount() === 0 ? "暂无可拼写生词" : "本轮拼写已完成"}
             hint={
               totalCount() === 0
-                ? "在阅读文章、电子书或字幕时划词收藏，即可来这里做拼写训练。"
-                : `已完成 ${totalCount()} 个生词的拼写强化，继续保持节奏。`
+                ? "阅读或听播客时查词收藏即可练习"
+                : `已完成 ${totalCount()} 词拼写`
             }
           >
             <If when={totalCount() > 0}>

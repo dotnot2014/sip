@@ -1,6 +1,6 @@
 /**
- * [INPUT]: briefingSession 提供期次、进度和偏移。SIP_ACCENT 提供品牌橙。depends on nsh primitives (List), Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
- * [OUTPUT]: 正文成功打开后再更新简报进度。exports ForYouView unified cross-media recommendation studio (RSS + Video/Podcast + Ebooks) with local privacy-first scoring transparency, explainable reason pills, media-type filters, and More-Like / Not-Interested feedback loop
+ * [INPUT]: recommendation 按内容类型和编号串行写入反馈。briefingSession 提供期次、进度和偏移。SIP_ACCENT 提供品牌橙。depends on nsh primitives (List), Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
+ * [OUTPUT]: 打开成功才上报行为。仅原批次收到保存回执后变更卡片。正文成功打开后再更新简报进度。exports ForYouView unified cross-media recommendation studio (RSS + Video/Podcast + Ebooks) with local privacy-first scoring transparency, explainable reason pills, media-type filters, and More-Like / Not-Interested feedback loop
  * [POS]: Full-width smart editorial feed mounted in SipShell when activeChannel().mode === "recommend"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,18 +12,16 @@ import { sipApi } from "../api/client";
 import {
   activeArticle,
   activeChannel,
-  articleError,
   activeForYouReadingTarget,
   clearReaderReturnStack,
   escapeDismissTick,
   notify,
-  openArticle,
+  openRecommendationDetail,
   openDiscoverPage,
-  openEpisode,
-  selectChannel,
   sidebarVisible,
 } from "../store/appStore";
-import { openBookReader } from "../store/bookStore";
+import { recommendationKey, recordRecommendationOpen, savePreference, savingPreference } from "../store/recommendation";
+import { activeBookDetail, openBookReader } from "../store/bookStore";
 import { getAiMemoryMarkdown, openAiMemoryModal } from "../store/aiMemory";
 import type {
   DiscoverPreviewTarget,
@@ -125,6 +123,7 @@ export function ForYouView() {
         seen.clear();
         for (const it of res.items) seen.add(it.id);
       }
+      if (isNextBatch) dismissedIds.set({});
       data.set(res);
       if (isNextBatch) {
         notify(res.cycled ? "已看完一轮，为你重新推荐" : "已为你换一批推荐");
@@ -186,10 +185,14 @@ export function ForYouView() {
     session.keepIssue();
     if (!readingTarget()) session.readingOrder.set(session.order(target));
     readingTarget.set(target);
-    await openArticle(target.id);
+    if (!await openRecommendationDetail(target.id, "briefing")) return;
     const latest = briefing();
     if (!initial || !latest || latest.date !== initial.date || readingTarget()?.id !== target.id) return;
-    if (articleError() || activeArticle()?.id !== target.id || target.kind === "hot") return;
+    const article = activeArticle();
+    if (!article || article.id !== target.id || readingTarget()?.kind !== target.kind) return;
+    recordRecommendationOpen({ kind:"article", id:article.id, sourceId:article.sourceId,
+      title:article.title || target.title, summary:article.summary });
+    if (target.kind === "hot") return;
     const items = target.kind === "deep" ? latest.deepReads : latest.briefs;
     const item = items.find(d => d.id === target.id);
     if (item && !item.isRead) void session.mark([item],true);
@@ -208,21 +211,10 @@ export function ForYouView() {
   const visibleItems = computed(() => {
     const items = data()?.items ?? [];
     const dis = dismissedIds();
-    return items.filter((it) => !dis[it.id]);
+    return items.filter((it) => !dis[recommendationKey(it)]);
   });
 
   async function openItem(it: RecommendedItem) {
-    void sipApi
-      .recordBehaviorEvent({
-        itemId: it.id,
-        itemKind: it.kind,
-        sourceId: it.sourceId,
-        eventType: "open",
-        value: 1,
-        metaText: `${it.title} ${it.summary.slice(0, 120)}`,
-      })
-      .catch(() => {});
-
     if (it.isExternal && it.actionKind === "preview_rss" && it.actionUrl) {
       previewTarget.set({
         kind: "rss",
@@ -250,34 +242,27 @@ export function ForYouView() {
     }
 
     if (it.kind === "book") {
+      const prior = activeBookDetail();
       await openBookReader(it.id);
-      return;
-    }
-    if (it.kind === "media") {
-      await selectChannel({ mode: "media", label: "视频与播客" });
-      await openEpisode(it.id);
-      return;
-    }
-    await selectChannel({ mode: "qiaomu", label: "精选栏目" });
-    await openArticle(it.id);
+      const current = activeBookDetail();
+      const channel = activeChannel();
+      if (channel.mode !== "book-reader" || channel.bookId !== it.id ||
+          current === prior || current?.book.id !== it.id) return;
+    } else if (!await openRecommendationDetail(it.id, it.kind)) return;
+    recordRecommendationOpen(it);
   }
 
   async function submitPreference(item: RecommendedItem, more: boolean) {
     const flags = more ? likedIds : dismissedIds;
-    if (flags()[item.id]) return;
-    flags.update(m => ({...m, [item.id]:true}));
-    try {
-      const saved = await sipApi.recordBehaviorEvent({
-        itemId:item.id, itemKind:item.kind, sourceId:item.sourceId,
-        eventType:more ? "more_like" : "not_interested", value:1,
-        metaText:more ? `${item.title} ${item.summary.slice(0,160)}` : item.title,
-      });
-      if (!saved.ok) throw new Error("feedback");
-      notify(more ? "已记住你的偏好，将推荐更多类似内容" : `已减少「${item.sourceName}」相关推荐`);
-    } catch {
-      flags.update(m => ({...m, [item.id]:false}));
-      notify(t("briefing.savedMuteError"),"error");
-    }
+    const key = recommendationKey(item);
+    const batch = data();
+    if (flags()[key] || !batch?.items.includes(item)) return;
+    const result = await savePreference(item, more ? "more_like" : "not_interested");
+    if (result === "failed") notify(t("briefing.savedMuteError"), "error");
+    if (result !== "saved" || data() !== batch || studioTab() !== "feed" ||
+        activeChannel().mode !== "recommend") return;
+    flags.update(m => ({...m, [key]:true}));
+    notify(more ? "已记住你的偏好，将推荐更多类似内容" : "已隐藏，后续将减少类似内容");
   }
   const markMoreLike = (item: RecommendedItem) => submitPreference(item,true);
   const markNotInterested = (item: RecommendedItem) => submitPreference(item,false);
@@ -535,7 +520,6 @@ export function ForYouView() {
                 icon={RefreshCw}
                 variant="secondary"
                 onPress={() => {
-                  dismissedIds.set({});
                   void loadFeed(true);
                 }}
               />
@@ -625,8 +609,8 @@ export function ForYouView() {
             <If when={!loading() && visibleItems().length === 0}>
               <SipEmptyState
                 kind="compass"
-                title={feedFailed()?"推荐内容暂时无法打开":"暂无推荐内容"}
-                hint={feedFailed()?"暂时未能读取推荐列表，请重试。":"浏览文章、音视频或电子书后，这里会出现更多推荐。"}
+                title={feedFailed() ? "推荐暂时无法加载" : t("foryou.emptyTitle")}
+                hint={feedFailed() ? "请检查网络后重试" : t("foryou.emptyHint")}
                 primaryAction={{testID:"feed-retry",label:t("briefing.retry"),onPress:()=>void loadFeed(false)}}
                 secondaryAction={{testID:"feed-discover",label:t("nav.discover"),onPress:()=>openDiscoverPage()}}
               />
@@ -636,7 +620,8 @@ export function ForYouView() {
       >
         {(item) => {
           const badge = () => kindBadge(item().kind);
-          const isLiked = () => Boolean(likedIds()[item().id]);
+          const isLiked = () => Boolean(likedIds()[recommendationKey(item())]);
+          const pending = () => savingPreference(item());
           return (
             <View class="w-full" style={{ maxWidth: 920 }}>
                 <View
@@ -716,7 +701,7 @@ export function ForYouView() {
                       </View>
                       <View class="flex-row items-center gap-1">
                         <View
-                          testID={`feed-more-${item().id}`} accessibilityState={{disabled:isLiked(),selected:isLiked()}}
+                          testID={`feed-more-${item().id}`} accessibilityState={{disabled:isLiked() || pending(),selected:isLiked()}}
                           onPress={() => void markMoreLike(item())}
                           role="button"
                           accessibilityLabel={isLiked() ? "已偏好此类内容" : "显示更多类似内容"}
@@ -743,7 +728,7 @@ export function ForYouView() {
                           </Text>
                         </View>
                         <View
-                          testID={`feed-hide-${item().id}`} onPress={() => void markNotInterested(item())}
+                          testID={`feed-hide-${item().id}`} accessibilityState={{disabled:pending()}} onPress={() => void markNotInterested(item())}
                           role="button"
                           accessibilityLabel="不感兴趣"
                           style={{ cursor: "pointer" }}

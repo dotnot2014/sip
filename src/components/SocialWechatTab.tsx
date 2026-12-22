@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (effect, signal, Text, View), nsh/base (Input), sipApi, appStore (sipSettings), SocialConfigStatus, SipButton, and Icons
- * [OUTPUT]: exports SocialWechatTab settings panel for WeChat Official Account dual-track subscription (native mp.weixin.qq.com WKWebView login + optional free bridge URL)
+ * [OUTPUT]: 呈现当前冷却秒数和登录态检测结果。保留极致了和自定义桥接设置。
  * [POS]: Rendered inside SettingsSocialPanel when activeTab === "wechat"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,12 +22,11 @@ export function SocialWechatTab(props: {
   cfg: () => SocialConfigStatus | null;
   saving: () => boolean;
   loggingOut: () => string;
-  resettingCircuit: () => boolean;
   testingPlatform: () => string;
   testResults: () => Record<string, { ok: boolean; text: string }>;
   onOpenLogin: () => void;
   onLogout: () => void;
-  onResetCircuit: () => void;
+  cooldownRemaining: () => number;
   onRunTest: () => void;
   onRunDajialaTest: () => void;
   onSavePatch: (
@@ -51,7 +50,7 @@ export function SocialWechatTab(props: {
 
   const connected = () => Boolean(props.cfg()?.wechatMpConfigured);
   const dajialaConfigured = () => Boolean(props.cfg()?.wechatDajialaConfigured);
-  const circuitOpen = () => Boolean(props.cfg()?.wechatCircuitOpen);
+  const circuitOpen = () => props.cooldownRemaining() > 0;
   const testRes = () => props.testResults().wechat ?? null;
   const dajialaTestRes = () => props.testResults().wechat_dajiala ?? null;
 
@@ -61,7 +60,7 @@ export function SocialWechatTab(props: {
       <View class="flex-col gap-3 rounded-xl border border-border bg-card p-4">
         <View class="flex-row items-center gap-2">
           <Text class="text-[14px] font-semibold text-foreground">
-            极致了数据 API（推荐兜底 · 全网任意公众号稳定订阅）
+            极致了数据 API
           </Text>
           <View
             class={
@@ -84,9 +83,7 @@ export function SocialWechatTab(props: {
           </View>
         </View>
         <Text class="text-[12px] leading-[1.6] text-muted-foreground">
-          当免费桥接未收录且微信公众平台触发频控（ret=200013）时，自动走极致了
-          post_history 拉取该公众号文章列表（约 ¥0.14/次；批量「全部刷新」内置 4
-          小时防重复扣费保护，查余额完全免费）。
+          已配置时可通过极致了拉取文章列表（约 ¥0.14/次）。批量刷新间隔 4 小时，查询余额免费。
         </Text>
 
         <View class="flex-row items-center gap-2">
@@ -198,51 +195,47 @@ export function SocialWechatTab(props: {
           <View class="flex-1 flex-col gap-1">
             <View class="flex-row items-center gap-2">
               <Text class="text-[14px] font-semibold text-foreground">
-                微信公众平台直连（0 元订阅全网任意公众号）
+                微信公众平台直连（个人订阅号）
               </Text>
               <View
                 class={
-                  connected()
-                    ? "rounded-full bg-emerald-500/12 px-2 py-0.5"
-                    : "rounded-full bg-muted px-2 py-0.5"
+                  circuitOpen()
+                    ? "rounded-full bg-amber-500/12 px-2 py-0.5"
+                    : connected()
+                      ? "rounded-full bg-emerald-500/12 px-2 py-0.5"
+                      : "rounded-full bg-muted px-2 py-0.5"
                 }
               >
                 <Text
                   class={
-                    connected()
-                      ? "text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-                      : "text-[11px] text-muted-foreground"
+                    circuitOpen()
+                      ? "text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                      : connected()
+                        ? "text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        : "text-[11px] text-muted-foreground"
                   }
                 >
-                  {connected() ? "已连接" : "未登录"}
+                  {circuitOpen() ? "频控冷却中" : connected() ? "已保存登录态" : "未登录"}
                 </Text>
               </View>
             </View>
             <Text class="text-[12px] leading-[1.6] text-muted-foreground">
-              使用任意免费的微信个人订阅号扫码登录 mp.weixin.qq.com，即可在 Sip
-              内粘贴任意公众号文章链接一键订阅整号文章。凭证仅保存在本机，会话约 80
-              小时过期后一键重扫即可。
+              扫码登录微信公众平台。登录态保存在本机。检测仅确认后台会话，不保证订阅成功。
             </Text>
           </View>
         </View>
 
         <If when={circuitOpen()}>
-          <View class="flex-row items-center justify-between gap-3 rounded-lg border border-amber-200/80 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2">
-            <View class="flex-1 flex-row items-center gap-2">
-              <Text class="flex-1 text-[12px] text-amber-900 dark:text-amber-200">
-                {`${props.cfg()?.wechatCircuitReason || "触发微信频控"}，保护冷却剩余 ${
-                  props.cfg()?.wechatCircuitRemainingSecs ?? 0
-                } 秒`}
-              </Text>
-            </View>
-            <SipButton
-              size="xs"
-              variant="secondary"
-              label="重置冷却"
-              loadingLabel="重置中…"
-              loading={() => props.resettingCircuit()}
-              onPress={props.onResetCircuit}
-            />
+          <View
+            testID="wechat-circuit-banner"
+            class="flex-col gap-1 rounded-lg border border-amber-200/80 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2"
+          >
+            <Text class="text-[12px] font-medium text-amber-900 dark:text-amber-200">
+              {`微信公众平台频控，${props.cooldownRemaining()} 秒后可重试`}
+            </Text>
+            <Text class="text-[11.5px] leading-[1.5] text-amber-800/90 dark:text-amber-200/85">
+              直连已暂停，无需重新登录。
+            </Text>
           </View>
         </If>
 
@@ -252,6 +245,7 @@ export function SocialWechatTab(props: {
             size="sm"
             variant="primary"
             label={connected() ? "重新扫码登录" : "一键扫码登录"}
+            disabled={circuitOpen}
             onPress={props.onOpenLogin}
           />
           <SipButton
@@ -259,10 +253,14 @@ export function SocialWechatTab(props: {
             size="sm"
             variant="secondary"
             icon={RefreshCw}
-            label="测试连接"
-            loadingLabel="测试中…"
+            label="检测登录态"
+            loadingLabel="检测中…"
+            disabled={() => circuitOpen()}
             loading={() => props.testingPlatform() === "wechat"}
-            onPress={props.onRunTest}
+            onPress={() => {
+              if (circuitOpen()) return;
+              props.onRunTest();
+            }}
           />
           <If when={connected()}>
             <SipButton
@@ -277,21 +275,16 @@ export function SocialWechatTab(props: {
           </If>
         </View>
 
-        <If when={Boolean(testRes())}>
+        <If when={!circuitOpen() && Boolean(testRes())}>
           <View
+            testID="wechat-mp-test-result"
             class={
               testRes()?.ok
                 ? "rounded-lg border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2"
                 : "rounded-lg border border-rose-200/80 dark:border-rose-800/50 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2"
             }
           >
-            <Text
-              class={
-                testRes()?.ok
-                  ? "text-[12px] text-emerald-800 dark:text-emerald-200"
-                  : "text-[12px] text-rose-800 dark:text-rose-200"
-              }
-            >
+            <Text class={testRes()?.ok ? "text-[12px] text-emerald-800 dark:text-emerald-200" : "text-[12px] text-rose-800 dark:text-rose-200"}>
               {testRes()?.text}
             </Text>
           </View>

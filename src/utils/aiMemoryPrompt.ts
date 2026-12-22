@@ -1,7 +1,7 @@
 /**
- * [INPUT]: none (pure string formatting and guided memory preset/parser utility)
- * [OUTPUT]: exports DEFAULT_AI_MEMORY_TEMPLATE, formatAiMemoryPrefix, scoreTextByMemory, guided memory presets, parseMemoryToGuidedDraft, and buildLocalMemoryMarkdown
- * [POS]: Cycle-free Markdown memory formatter and guided-mode converter shared by appStore, aiMemory store, and AiMemoryDialog
+ * [INPUT]: 用户的阅读记忆 Markdown、引导表单与候选文本。
+ * [OUTPUT]: 生成伴读提示与记忆模板。表单回读和主题评分共用分段。compileMemoryScorer 复用一份记忆的词表。
+ * [POS]: 供设置、伴读和随机漫步共用。分段规则与原生 reading_preferences 保持一致。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 
@@ -136,52 +136,65 @@ export function formatAiMemoryPrefix(rawMemory?: string | null): string {
   return `[用户阅读记忆 MEMORY.md]\n${clean}\n[以上为长期偏好，回答时自然遵循，无需复述]\n\n`;
 }
 
-function extractMemoryTokens(text: string): string[] {
-  const out = new Set<string>();
-  const latin = text.toLowerCase().match(/[a-z][a-z0-9_-]{1,}/g) ?? [];
-  for (const w of latin) out.add(w);
-  const cjkRuns = text.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
-  for (const run of cjkRuns) {
-    for (let i = 0; i < run.length - 1; i++) {
-      out.add(run.slice(i, i + 2));
-    }
-  }
-  return [...out];
+type MemorySection = "pos" | "neg" | "style" | "lang";
+
+function sectionFor(heading: string, parent: MemorySection): MemorySection {
+  const title = heading.replace(/^#+|#+$/g, "").trim().toLowerCase();
+  if (/阅读与伴读记忆|閱讀與伴讀記憶/.test(title)) return "pos";
+  if (/不想看|不感兴趣|不感興趣|少看|降权|降權|排除|屏蔽|避开|避開|不关注|不關注|avoid|exclude|mute|not interested|show less|see less|read less|less of|見たくない|興味なし|興味がない|読みたくない|減らしたい|少なく表示/.test(title)) return "neg";
+  if (/翻译|翻譯|生词|生詞|语言偏好|語言偏好|术语偏好|術語偏好|vocab|translat|翻訳|語彙/.test(title)) return "lang";
+  if (/^(风格|風格)$|回答风格|回答風格|写作风格|寫作風格|回复风格|回覆風格|伴读|伴讀|口吻|\b(style|tone)\b|回答形式|スタイル|口調/.test(title)) return "style";
+  if (/关注领域|關注領域|多看|感兴趣|感興趣|兴趣领域|興趣領域|interest|show more|see more|read more|more of|興味のある|興味がある|もっと見たい|もっと読みたい/.test(title)) return "pos";
+  return parent;
 }
 
-/**
- * Scores a candidate text against user MEMORY.md positive/negative preference sections.
- * Returns positive value for matching interests, negative for avoided topics, 0 when neutral/empty.
- */
-export function scoreTextByMemory(text: string, rawMemory?: string | null): number {
-  const md = (rawMemory ?? "").trim();
-  if (!md || !text.trim()) return 0;
-  const posLines: string[] = [];
-  const negLines: string[] = [];
-  let inNeg = false;
-  let inStyle = false;
-  for (const raw of md.split(/\r?\n/)) {
+function memorySections(markdown: string) {
+  const sections: Record<MemorySection, string[]> = { pos: [], neg: [], style: [], lang: [] };
+  const path: MemorySection[] = ["pos"];
+  const body = markdown.replace(/<!--[\s\S]*?(?:-->|$)/g, comment => comment.includes("\n") ? "\n" : " ");
+  for (const raw of body.split("\n")) {
     const line = raw.trim();
-    if (!line || line.startsWith("<!--")) continue;
-    if (line.startsWith("#")) {
-      const lower = line.toLowerCase();
-      inNeg = /不想看|降权|排除|屏蔽|避开|avoid|exclude|mute/.test(lower);
-      inStyle = !inNeg && /伴读|回答风格|翻译|生词/.test(lower);
-      continue;
+    if (!line || line === "- 暂未限定细分领域，优先高质量深度内容") continue;
+    const level = /^#+/.exec(line)?.[0].length ?? 0;
+    if (level && level <= 6) {
+      // 同级标题回到父级，跳级标题继承最近祖先。
+      while (path.length < level) path.push(path[path.length - 1]);
+      path.length = level;
+      path.push(sectionFor(line, path[level - 1]));
+    } else {
+      sections[path[path.length - 1]].push(line);
     }
-    if (inStyle) continue;
-    if (inNeg) negLines.push(line);
-    else posLines.push(line);
   }
-  const haystack = text.toLowerCase();
-  let score = 0;
-  for (const tok of extractMemoryTokens(posLines.join(" "))) {
-    if (haystack.includes(tok)) score += 1;
+  return sections;
+}
+
+function extractMemoryTokens(text: string) {
+  const out = new Set(text.toLowerCase().match(/[a-z][a-z0-9]+/g) ?? []);
+  for (const run of text.match(/[\u3040-\u30ff\u4e00-\u9fff]{2,}/g) ?? []) {
+    for (let i = 0; i < run.length - 1; i++) out.add(run.slice(i, i + 2));
   }
-  for (const tok of extractMemoryTokens(negLines.join(" "))) {
-    if (haystack.includes(tok)) score -= 2;
-  }
-  return score;
+  return out;
+}
+
+// 记忆只分词一次。每个候选仅遍历自己的词，英文按整词匹配。
+export function compileMemoryScorer(rawMemory?: string | null) {
+  if (!rawMemory?.trim()) return;
+  const { pos, neg } = memorySections(rawMemory);
+  const interests = extractMemoryTokens(pos.join(" "));
+  const avoided = extractMemoryTokens(neg.join(" "));
+  if (!interests.size && !avoided.size) return;
+  return (text: string) => {
+    let score = 0;
+    for (const token of extractMemoryTokens(text)) {
+      if (interests.has(token)) score++;
+      if (avoided.has(token)) score -= 2;
+    }
+    return score;
+  };
+}
+
+export function scoreTextByMemory(text: string, rawMemory?: string | null): number {
+  return compileMemoryScorer(rawMemory)?.(text) ?? 0;
 }
 
 function splitListTokens(lines: string[]): string[] {
@@ -221,34 +234,7 @@ export function parseMemoryToGuidedDraft(rawMemory?: string | null): GuidedAiMem
     };
   }
 
-  const posLines: string[] = [];
-  const negLines: string[] = [];
-  const styleLines: string[] = [];
-  const langLines: string[] = [];
-  let section: "pos" | "neg" | "style" | "lang" = "pos";
-
-  for (const raw of md.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("<!--")) continue;
-    if (line.startsWith("#")) {
-      const lower = line.toLowerCase();
-      if (/不想看|降权|排除|屏蔽|避开|avoid|exclude|mute/.test(lower)) {
-        section = "neg";
-      } else if (/翻译|生词|语言|术语|vocab|translat/.test(lower)) {
-        section = "lang";
-      } else if (/伴读|回答风格|风格|口吻|style|tone/.test(lower)) {
-        section = "style";
-      } else if (/关注|领域|兴趣|话题|topic|interest/.test(lower)) {
-        section = "pos";
-      }
-      continue;
-    }
-    if (section === "neg") negLines.push(line);
-    else if (section === "style") styleLines.push(line);
-    else if (section === "lang") langLines.push(line);
-    else posLines.push(line);
-  }
-
+  const { pos: posLines, neg: negLines, style: styleLines, lang: langLines } = memorySections(md);
   const styleBlob = styleLines.join(" ").toLowerCase();
   const langBlob = langLines.join(" ").toLowerCase();
 

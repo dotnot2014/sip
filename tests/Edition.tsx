@@ -1,15 +1,21 @@
 /**
- * [INPUT]: Walk 挂载隔离的 SipShell。测试存储指定原生请求的延迟与失败。
- * [OUTPUT]: 模拟登录过期、精编断线、换篇期间补译与首批缺句。固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
+ * [INPUT]: 测试宿主控制写入失败与精编回包的顺序。Walk 挂载隔离的 SipShell。测试存储指定原生请求的延迟与失败。
+ * [OUTPUT]: 测试存储记录反馈次数与载荷。可延迟写入并拒绝首次反馈。模拟登录过期、精编断线、换篇期间补译与首批缺句。固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
  * [POS]: Edition.test 从随机漫步进入今日细品。所有简报读写都止于此文件。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import "./Walk";
-import { Storage } from "nsh";
+import { host, Storage } from "nsh";
 import { sipApi } from "../src/api/client";
 import type { DailyBriefingPayload, RssArticle } from "../src/types";
 
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+// 由用例逐次放行响应，避免高负载下错过乐观更新的短暂状态。
+function releaseOn(event: string) {
+  return new Promise<void>(resolve => {
+    const unsubscribe = host.on(event, () => { unsubscribe(); resolve(); });
+  });
+}
 const today = "2026-12-20", yesterday = "2026-12-19";
 const topics = [
   ["城市里的河流，为什么需要留下一点野性", "自然笔记", "从一段拆掉护栏的岸线出发，看看水草、候鸟和居民怎样重新分享同一片湿地。", "护岸工程、洪水和生物多样性，常常在同一条河流上相遇。"],
@@ -73,7 +79,8 @@ sipApi.getDailyBriefing=async (params) => {
     if(cold==="empty")return {...issue,deepReads:[],briefs:[]};
   }
   if (params?.useAi && await Storage.getItem("issue.late")) {
-    await pause(700);
+    await releaseOn("edition.late");
+    await Storage.setItem("issue.lateDone", "yes");
     issue.generatedByAi=true;
     issue.headline="过期精编";
   }
@@ -92,8 +99,11 @@ sipApi.replaceBriefingDeepItem=async (id, _exclude, date) => {
   return issue;
 };
 sipApi.markBriefingItemsRead=async (ids,read=true)=>{
+  if (await Storage.getItem("issue.reject")) {
+    await releaseOn(ids.length > 1 ? "edition.rejectAll" : "edition.rejectOne");
+    throw new Error("写入不可用");
+  }
   await pause(120);
-  if(await Storage.getItem("issue.reject"))throw new Error("写入不可用");
   return {ok:true,count:ids.length,read};
 };
 sipApi.getArticle=async (id)=>{
@@ -104,4 +114,11 @@ sipApi.getArticle=async (id)=>{
     contentHtml:"<p>落日穿过一丛芦苇，在水面上留下一条细长的光带。</p>",
     isBookmarked:false,hasRewrite:false,hasTranslation:false} as RssArticle};
 };
-sipApi.recordBehaviorEvent=async()=>({ok:!(await Storage.getItem("issue.feedback"))});
+let events = 0;
+sipApi.recordBehaviorEvent = async payload => {
+  const count = ++events;
+  await Storage.setItem("issue.event." + count, JSON.stringify(payload));
+  const mode = await Storage.getItem("issue.feedback");
+  if (mode === "slow" || mode === "retry") await pause(650);
+  return { ok: mode !== "reject" && !(mode === "retry" && count === 1) };
+};

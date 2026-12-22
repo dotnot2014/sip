@@ -284,6 +284,15 @@ export type SlashMenuItem =
       keywords: string;
     }
   | {
+      kind: "action";
+      id: string;
+      slash: string;
+      title: string;
+      description: string;
+      action: "multi_select_notes";
+      keywords: string;
+    }
+  | {
       kind: "prompt";
       id: string;
       slash?: string;
@@ -378,11 +387,24 @@ const BUILTIN_MODE_SLASH_ITEMS: readonly Extract<SlashMenuItem, { kind: "mode" }
   },
 ];
 
+const BUILTIN_ACTION_SLASH_ITEMS: readonly Extract<SlashMenuItem, { kind: "action" }>[] = [
+  {
+    kind: "action",
+    id: "action-save-notes",
+    slash: "笔记",
+    title: "多选对话存为笔记",
+    description: "进入多选模式，自由勾选提问与回答合并或 AI 提炼存为笔记",
+    action: "multi_select_notes",
+    keywords: "note notes save 存笔记 整理笔记 合并 多选 转为笔记",
+  },
+];
+
 export function filterSlashMenuItems(
   query: string,
   opts: {
     scope?: QuickPromptScope;
     hasVideoMode?: boolean;
+    hasTurns?: boolean;
     itemsOverride?: readonly QuickPromptItem[];
   } = {}
 ): SlashMenuItem[] {
@@ -390,6 +412,7 @@ export function filterSlashMenuItems(
   const modeCandidates = BUILTIN_MODE_SLASH_ITEMS.filter(
     (m) => m.mode !== "video" || opts.hasVideoMode !== false
   );
+  const actionCandidates = opts.hasTurns ? BUILTIN_ACTION_SLASH_ITEMS : [];
 
   const prompts = filterQuickPrompts(opts.itemsOverride ?? readQuickPrompts(), {
     scope: opts.scope ?? "all",
@@ -399,6 +422,12 @@ export function filterSlashMenuItems(
   for (const m of modeCandidates) {
     const score = scoreSlashMatch(q, m.slash, m.title, `${m.description} ${m.keywords}`);
     if (score > 0) scoredModes.push({ item: m, score });
+  }
+
+  const scoredActions: Array<{ item: SlashMenuItem; score: number }> = [];
+  for (const a of actionCandidates) {
+    const score = scoreSlashMatch(q, a.slash, a.title, `${a.description} ${a.keywords}`);
+    if (score > 0) scoredActions.push({ item: a, score });
   }
 
   const scoredPrompts: Array<{ item: SlashMenuItem; score: number }> = [];
@@ -426,9 +455,14 @@ export function filterSlashMenuItems(
   }
 
   if (q) {
+    scoredActions.sort((a, b) => b.score - a.score);
     scoredModes.sort((a, b) => b.score - a.score);
     scoredPrompts.sort((a, b) => b.score - a.score);
   }
 
-  return [...scoredModes.map((x) => x.item), ...scoredPrompts.map((x) => x.item)];
+  return [
+    ...scoredActions.map((x) => x.item),
+    ...scoredModes.map((x) => x.item),
+    ...scoredPrompts.map((x) => x.item),
+  ];
 }

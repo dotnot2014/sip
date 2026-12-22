@@ -1,10 +1,14 @@
 /**
- * [INPUT]: Walk.tsx 的合成窗口与 NSH 测试引擎。
- * [OUTPUT]: 验证词卡暂停、原声和关闭后续播。验证字标独立于内容语言、生词点查、点击遮罩关闭、工具位置、字幕翻译选词、换书、译文补全、快速切换、回看与前进历史、左右箭头与 J/K/空格键盘切换、弹层拦截、金句和阅读返回。
+ * [INPUT]: createWalk 提供可复现抽样。Walk.tsx 的合成窗口与 NSH 测试引擎。
+ * [OUTPUT]: 验证偏好权重、未读筛选和历史去重。验证词卡暂停、原声和关闭后续播。验证字标独立于内容语言、生词点查、点击遮罩关闭、工具位置、字幕翻译选词、换书、译文补全、快速切换、回看与前进历史、左右箭头与 J/K/空格键盘切换、弹层拦截、金句和阅读返回。
  * [POS]: 在隔离的测试资料中执行，无需登录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { open, test, expect } from "nsh/test";
+import { createWalk } from "../src/store/walk";
+import { unifiedSettings } from "../src/store/appStore";
+import { sipApi } from "../src/api/client";
+import type { MediaEpisode, RecommendedItem, RssArticle, UnifiedSettings } from "../src/types";
 
 test("四类漫步、回看、键盘和阅读返回", async () => {
   using app = await open("./Walk.tsx", { platform: "macos", locale: "en-US" });
@@ -215,4 +219,70 @@ test("播客暂停稳定生效：按钮、空格、K 键与跳句后立即暂停
   await app.waitUntil(() => lastAudioCmd() === "pause");
   await app.wait(400);
   expect(lastAudioCmd()).toBe("pause");
+});
+
+test("文章和播客先过滤已读，再按偏好随机抽取，近期出现的条目不抢占新内容", async () => {
+  const original = unifiedSettings();
+  const { getRecommendFeed, listArticles, listEpisodes } = sipApi;
+  const remember = (aiMemoryMarkdown: string) => unifiedSettings.set({ sip: { aiMemoryMarkdown } } as UnifiedSettings);
+  const titles = ["optics", "forest", "casino"];
+  const articles = titles.map(title => ({ id: title, title, kind: "article", progress: 0 } as RecommendedItem));
+  const episodes = titles.map(title => ({
+    id: title, title, audioUrl: "test", notes: "sample", duration: 100, progress: 0,
+  } as MediaEpisode));
+  try {
+    sipApi.getRecommendFeed = async () => ({
+      items: [{ ...articles[0], id: "read", progress: 1 }, { ...articles[0], id: "external", isExternal: true }, ...articles],
+      coldStart: false, signalCount: 0, topTopics: [], computedMs: 0,
+    });
+    let onlyUnplayed = false;
+    sipApi.listEpisodes = async (...args) => {
+      onlyUnplayed = args[6]?.playbackFilter === "unread";
+      return {
+        episodes: [{ ...episodes[0], id: "done", watchedOverride: "done" },
+          { ...episodes[0], id: "played", progress: 99 }, ...episodes],
+        hasMore: false,
+      };
+    };
+    // 等距离抽样覆盖整段概率，确保非偏好候选仍有机会。
+    for (const kind of ["article", "podcast"] as const) {
+      const distribution = async (n: number) => {
+        const counts = new Map<string, number>();
+        for (let i = 0; i < n; i++) {
+          const visit = createWalk(undefined, () => (i + 0.5) / n);
+          await visit.next(kind);
+          const id = visit.current()!.id;
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+        return titles.map(title => counts.get(kind + ":" + title));
+      };
+      remember("# 翻译\noptics\n# 伴读\ncasino");
+      expect(await distribution(12)).toEqual([4, 4, 4]);
+      remember("# 多看\noptics\n# 不想看\n## 示例\ncasino");
+      expect(await distribution(13)).toEqual([8, 4, 1]);
+      const visit = createWalk(undefined, () => 0);
+      for (const title of titles) {
+        await visit.next(kind);
+        expect(visit.current()?.id).toBe(kind + ":" + title);
+      }
+      visit.previous();
+      expect(visit.current()?.id).toBe(kind + ":forest");
+      await visit.next();
+      expect(visit.current()?.id).toBe(kind + ":casino");
+    }
+    expect(onlyUnplayed).toBe(true);
+    articles.length = 0;
+    let onlyUnread = false;
+    sipApi.listArticles = async opts => {
+      onlyUnread = !!opts.onlyUnread;
+      return { articles: [{ id: "old", title: "optics", isRead: true }, { id: "new", title: "casino", isRead: false }] as RssArticle[] };
+    };
+    const fallback = createWalk(undefined, () => 0);
+    await fallback.next("article");
+    expect(onlyUnread).toBe(true);
+    expect(fallback.current()?.id).toBe("article:new");
+  } finally {
+    Object.assign(sipApi, { getRecommendFeed, listArticles, listEpisodes });
+    unifiedSettings.set(original);
+  }
 });

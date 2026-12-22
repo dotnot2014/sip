@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipState 提供预览缓存。RssDb 提供入库事务和同步删除记录。
- * [OUTPUT]: set_article_bookmark 同时保存预览原文和收藏。RSS、社交预览与单篇直读回填本机收藏。bookmark_count 只统计本机能打开的文章。
+ * [OUTPUT]: 写入成功后刷新推荐画像。set_article_bookmark 同时保存预览原文和收藏。RSS、社交预览与单篇直读回填本机收藏。bookmark_count 只统计本机能打开的文章。
  * [POS]: 社交预览只改来源，保留订阅时的文章编号。阅读器与 MCP 共用写入口。同步仍允许收藏标记先于原文到达。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,7 +18,9 @@ impl SipState {
         };
         self.rss_db
             .lock()
-            .save_article_bookmark(id, bookmarked, preview.as_ref())
+            .save_article_bookmark(id, bookmarked, preview.as_ref())?;
+        self.invalidate_stream_profile_cache();
+        Ok(())
     }
 }
 

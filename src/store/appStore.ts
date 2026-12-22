@@ -1,9 +1,11 @@
 /**
- * [INPUT]: mediaReading 分别过滤文章、音视频的无效标签。后台发现工具与用户主动检查更新分离。desktopFiles 提供文件管理器和回收站名称。saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: 伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [INPUT]: aiChatNotes 提供勾选消息类型。recommendation 写入偏好并阻止并发重复。mediaReading 分别过滤文章、音视频的无效标签。后台发现工具与用户主动检查更新分离。desktopFiles 提供文件管理器和回收站名称。saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
+ * [OUTPUT]: 文章笔记按 ID 串行写入。逐条保存返回成功消息。成功后仅更新原列表。推荐续页按已取条数前进。subscribeSmart 返回已保存条目的入口。伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 剪藏与导入支持三栏混排（`mode: "clips"` / `visibleClipItems` / `clipsActiveDetailKind` / `loadOlderClips` / `openClipMixedItem`）。启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import type { AiSelectableTurn } from "../utils/aiChatNotes";
+import { savePreference, type Preference } from "./recommendation";
 import { moveInHistory, readingPosition, recordDeparture, sameFilters, type BrowseDirection, type BrowsePoint,
   type ForYouReadingTarget, type HnSort, type LinkPlatform, type StreamFilter } from "./navigation";
 import { INSPECTOR_MIN } from "../utils/workspaceLayout";
@@ -909,69 +911,76 @@ export async function rerankRecommendedStream() {
   notify("已刷新推荐排序");
 }
 
-export async function feedbackStreamArticle(
-  article: RssArticle,
-  action: "more_like" | "not_interested"
-) {
-  const metaText = `${article.title} ${(article.summary ?? "").slice(0, 120)}`;
-  if (action === "not_interested") {
-    const prevList = articles();
-    const idx = prevList.findIndex((a) => a.id === article.id);
-    const nextList = prevList.filter((a) => a.id !== article.id);
-    articles.set(nextList);
-    if (selectedArticleId() === article.id) {
-      const nextTarget = nextList[idx] ?? nextList[idx - 1];
-      if (nextTarget) {
-        void openArticle(nextTarget.id);
-      } else {
-        selectedArticleId.set(null);
-        activeArticle.set(null);
-      }
-    }
-    notify("已隐藏，后续将减少类似内容");
-  } else {
-    notify("已记住偏好，后续将多推荐此类内容");
-  }
-  try {
-    await sipApi.recordBehaviorEvent({
-      itemId: article.id,
-      itemKind: "article",
-      sourceId: article.sourceId,
-      eventType: action,
-      value: 1,
-      metaText,
-    });
-  } catch {
-    // non-fatal
-  }
+// 列表隐藏不改变服务端排序快照的位置。换列表时丢弃本次的隐藏记录。
+function streamFeedback(rows: RssArticle[] = []) {
+  return {
+    ids: new Set<string>(), sources: new Set<string>(), liked: new Set<string>(),
+    consumed: rows.length, afterId: rows[rows.length - 1]?.id,
+  };
+}
+let feedback = streamFeedback();
+
+function isHiddenByFeedback(article: RssArticle) {
+  return feedback.ids.has(article.id) || feedback.sources.has(article.sourceId);
 }
 
-export async function muteSourceForRecommendation(article: RssArticle) {
-  const sid = article.sourceId;
-  const prevList = articles();
-  const nextList = sid ? prevList.filter((a) => a.sourceId !== sid) : prevList.filter((a) => a.id !== article.id);
-  articles.set(nextList);
-  if (selectedArticleId() && !nextList.some((a) => a.id === selectedArticleId())) {
-    if (nextList[0]) {
-      void openArticle(nextList[0].id);
-    } else {
+export function feedbackStreamArticle(article: RssArticle, action: Preference) {
+  return submitStreamPreference(article, action);
+}
+
+export function muteSourceForRecommendation(article: RssArticle) {
+  return submitStreamPreference(article, "mute_source");
+}
+
+async function submitStreamPreference(article: RssArticle, action: Preference | "mute_source") {
+  const source = article.sourceId?.trim();
+  const mute = action === "mute_source";
+  if (mute && !source) {
+    notify("这篇内容没有来源编号，无法降低来源权重", "error");
+    return false;
+  }
+  if (isHiddenByFeedback(article) || (action === "more_like" && feedback.liked.has(article.id))) return false;
+  const channel = activeChannel(), session = feedback, request = streamReqSeq;
+  const reader = articleReqSeq, selected = selectedArticleId();
+  const query = searchQuery(), filter = streamFilter(), modality = streamModality();
+  const result = await savePreference({ ...article, kind:"article" }, action);
+  if (result === "busy") return false;
+  if (result === "failed") {
+    notify(t("briefing.savedMuteError"), "error");
+    return false;
+  }
+  if (request !== streamReqSeq || session !== feedback || channel !== activeChannel() ||
+      query !== searchQuery() || filter !== streamFilter() || modality !== streamModality()) return true;
+  if (action === "more_like") {
+    session.liked.add(article.id);
+    notify("已记住偏好，后续将多推荐此类内容");
+    return true;
+  }
+  const list = articles();
+  if (!list.some(row => row.id === article.id && row.sourceId === article.sourceId)) return true;
+  const visible = visibleArticles();
+  const index = visible.findIndex(row => row.id === selected);
+  if (mute) session.sources.add(source);
+  else session.ids.add(article.id);
+  articles.set(list.filter(row => !isHiddenByFeedback(row)));
+  if (mute && buildArticleListParams(channel)?.sourceId === source) moreArticles.set(false);
+  if (selected && reader === articleReqSeq && selected === selectedArticleId() &&
+      list.some(row => row.id === selected && isHiddenByFeedback(row))) {
+    const next = visible.slice(index + 1).find(row => !isHiddenByFeedback(row)) ??
+      visible.slice(0, Math.max(0, index)).reverse().find(row => !isHiddenByFeedback(row));
+    if (next) void openArticle(next.id);
+    else {
+      articleReqSeq++;
+      cancelScheduledPrefetch();
+      flushActiveReadTracker();
       selectedArticleId.set(null);
       activeArticle.set(null);
+      articleError.set(null);
+      articleLoading.set(false);
     }
   }
-  notify(`已暂时降权「${article.sourceName}」`);
-  try {
-    await sipApi.recordBehaviorEvent({
-      itemId: article.id,
-      itemKind: "article",
-      sourceId: sid,
-      eventType: "not_interested",
-      value: 2,
-      metaText: `${article.sourceName} ${article.title}`,
-    });
-  } catch {
-    // non-fatal
-  }
+  notify(mute ? `已暂时降权「${article.sourceName}」` : "已隐藏，后续将减少类似内容");
+  return true;
 }
 
 export const episodes = signal<MediaEpisode[]>([]);
@@ -1201,8 +1210,9 @@ async function fetchArticleListPage(ch: ChannelSelection, offset: number, afterI
   const page = await readSavedPage("articles", () => sipApi.listArticles(params));
   if (generation !== articlePageGen || request !== streamReqSeq ||
       ch !== activeChannel() || query !== searchQuery().trim()) return page;
-  if (offset === 0) {
+  if (offset === 0 && !afterId) {
     streamRankSessionId = page.sessionId ?? "";
+    feedback = streamFeedback(page.articles);
   } else if (page.sessionId) {
     streamRankSessionId = page.sessionId;
   }
@@ -1223,14 +1233,32 @@ export async function loadOlderArticles() {
     // 推荐会话固定了顺序，取下一页时仍按原会话的索引计数。
     const params = buildArticleListParams(ch);
     const loaded = articles();
-    const offset = params?.sort === "recommended" && streamRankSessionId ? loaded.length :
+    const ranked = params?.sort === "recommended" && streamRankSessionId;
+    let offset = ranked ? feedback.consumed :
       params?.onlyUnread ? loaded.filter(a => !a.isRead).length :
       params?.onlyBookmarked ? loaded.filter(a => a.isBookmarked).length : loaded.length;
-    const page = await fetchArticleListPage(ch, offset, loaded[loaded.length - 1]?.id);
-    if (!page || stale()) return;
-    const seen = new Set(articles().map((a) => a.id));
-    const fresh = page.articles.filter((a) => !seen.has(a.id));
-    moreArticles.set(Boolean(page.hasMore) && fresh.length > 0);
+    const seen = new Set(loaded.map(a => a.id));
+    let after = feedback.sources.size || feedback.ids.size ? feedback.afterId : loaded[loaded.length - 1]?.id;
+    const cursors = new Set([after]);
+    let fresh: RssArticle[];
+    // 整页来自已降权的来源时，继续查下一页，避免把隐藏页误报成末页。
+    for (;;) {
+      const page = await fetchArticleListPage(ch, offset, after);
+      if (!page || stale()) return;
+      const rows = page.articles;
+      const last = rows[rows.length - 1]?.id;
+      offset += rows.length;
+      feedback.afterId = last;
+      if (ranked) feedback.consumed = offset;
+      fresh = rows.filter(row => !seen.has(row.id) && !isHiddenByFeedback(row));
+      const more = Boolean(page.hasMore && last && !cursors.has(last));
+      if (fresh.length || !more || !rows.some(isHiddenByFeedback)) {
+        moreArticles.set(more && fresh.length > 0);
+        break;
+      }
+      cursors.add(last);
+      after = last;
+    }
     if (fresh.length > 0) {
       articles.update((prev) => [...prev, ...fresh]);
       ensureBilingualTitles(
@@ -3766,6 +3794,7 @@ async function refreshVisibleArticleStreamSilently(expectedChannel: ChannelSelec
   if (snapshot !== articles() || pagingArticles() || artGen !== articlePageGen || activeChannel() !== expectedChannel ||
       request !== streamReqSeq || searchQuery().trim() || isEffectiveMediaView()) return;
   streamRankSessionId = list.sessionId ?? "";
+  feedback = streamFeedback(list.articles);
   moreArticles.set(Boolean(list.hasMore));
   articles.set(list.articles);
   ensureBilingualTitles(
@@ -4404,6 +4433,22 @@ export async function markShowAllWatched(showId: string, label: string, isVideo 
 }
 
 let articleReqSeq = 0;
+let confirmedArticleRequest = -1;
+let confirmedEpisodeRequest = -1;
+
+// 缓存和列表占位能提前显示标题。只认当前请求真正载入的正文或单集。
+export async function openRecommendationDetail(id: string, kind: "article" | "media" | "briefing") {
+  const opening = kind === "briefing" ? openArticle(id) :
+    kind === "media" ? openEpisodeFromCommand(id) : openArticleFromCommand(id);
+  const channel = activeChannel();
+  const request = kind === "media" ? episodeReqSeq : articleReqSeq;
+  await opening;
+  if (channel !== activeChannel()) return false;
+  if (kind === "media") return request === episodeReqSeq && confirmedEpisodeRequest === request &&
+    activeEpisodeDetail()?.episode.id === selectedEpisodeId();
+  return request === articleReqSeq && confirmedArticleRequest === request && activeArticle()?.id === id;
+}
+
 
 export async function openArticle(id: string, opts?: { keepReturnStack?: boolean }) {
   if (activeChannel().mode === "clips") {
@@ -4487,6 +4532,7 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
       isRead: current.isRead,
       isBookmarked: current.isBookmarked !== initiallyBookmarked ? current.isBookmarked : fetched.isBookmarked,
     } : fetched;
+    confirmedArticleRequest = reqSeq;
     setPrefetchedArticle(article, Array.isArray(chat) ? chat : []);
     if (!activeReadTracker || activeReadTracker.itemId !== article.id) {
       activeReadTracker = {
@@ -4946,12 +4992,32 @@ export async function saveHighlight(payload: Parameters<typeof sipApi.addHighlig
         a.id === payload.sourceId ? { ...a, highlightCount: (a.highlightCount ?? 0) + 1 } : a
       )
     );
-    notify(message);
+    if (message) notify(message);
     return highlight;
   } catch (e) {
     notify(`摘录失败：${String(e)}`, "error");
     return null;
   }
+}
+
+export async function saveIndividualChatNotes(
+  selectedCount: number,
+  writes: readonly {
+    turn: AiSelectableTurn;
+    highlight: Parameters<typeof sipApi.addHighlight>[0];
+  }[]
+): Promise<AiSelectableTurn[]> {
+  const saved: AiSelectableTurn[] = [];
+  for (const { turn, highlight } of writes) {
+    if (await saveHighlight(highlight, "")) saved.push(turn);
+  }
+  const missing = selectedCount - saved.length;
+  if (missing > 0) {
+    notify(`已保存 ${saved.length} 条，${missing} 条未保存`, "error");
+  } else {
+    notify(`已逐条保存 ${saved.length} 条笔记`);
+  }
+  return saved;
 }
 
 function refreshFolderBookmarks() {
@@ -5108,6 +5174,24 @@ export async function unmountObsidianSource(id: string) {
     notify(`取消订阅失败：${String(e)}`, "error");
     return false;
   }
+}
+
+const pendingArticleDocNotes = new Map<string, { note: string; saved: ReturnType<typeof saveArticleMeta> }>();
+
+export function articleDocNoteForEdit(article: Pick<RssArticle, "id" | "docNote">): string {
+  return pendingArticleDocNotes.get(article.id)?.note ?? article.docNote ?? "";
+}
+
+export function saveArticleDocNote(id: string, note: string) {
+  const write = () => saveArticleMeta(id, { docNote: note });
+  const previous = pendingArticleDocNotes.get(id);
+  const saved = previous ? previous.saved.then(write) : write();
+  const pending = { note, saved };
+  pendingArticleDocNotes.set(id, pending);
+  void saved.then(() => {
+    if (pendingArticleDocNotes.get(id) === pending) pendingArticleDocNotes.delete(id);
+  });
+  return saved;
 }
 
 export async function saveArticleMeta(
@@ -5288,6 +5372,7 @@ export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<s
   try {
     const detail = loaded?.episode.id === id ? loaded : await sipApi.getEpisodeDetail(id);
     if (reqSeq !== episodeReqSeq || selectedEpisodeId() !== id) return null;
+    confirmedEpisodeRequest = reqSeq;
     resolvedId = detail.episode.id;
     if (resolvedId !== id) {
       selectedEpisodeId.set(resolvedId);
@@ -5320,14 +5405,19 @@ export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<s
   }
 }
 
+export type SubscribeSmartResult =
+  | { kind: "social" | "rss"; feedId: string; title: string }
+  | { kind: "media"; showId?: string; episodeId?: string; title: string };
+
 export async function subscribeSmart(
   input: string,
   preferredKind?: "rss" | "media" | "social",
   group?: string,
-  navigateAfter = true
-) {
+  navigateAfter = true,
+  silentNotify = false
+): Promise<SubscribeSmartResult | undefined> {
   const trimmed = input.trim();
-  if (!trimmed) return;
+  if (!trimmed) return undefined;
   if (!looksLikeLink(trimmed)) {
     throw new Error(`「${trimmed}」是搜索词而非链接，请直接在发现页搜索并预览节目`);
   }
@@ -5344,12 +5434,18 @@ export async function subscribeSmart(
         label: res.feed.title,
       });
     }
-    notify(
-      isActualSocial
-        ? `已订阅动态：${res.feed.title}（拉取 ${res.count} 条）`
-        : `已订阅：${res.feed.title}（拉取 ${res.count} 篇）`,
-    );
-    return;
+    if (!silentNotify) {
+      notify(
+        isActualSocial
+          ? `已订阅动态：${res.feed.title}（拉取 ${res.count} 条）`
+          : `已订阅：${res.feed.title}（拉取 ${res.count} 篇）`,
+      );
+    }
+    return {
+      kind: isActualSocial ? "social" : "rss",
+      feedId: res.feed.id,
+      title: res.feed.title,
+    };
   }
   const asMedia = preferredKind === "media" || (!preferredKind && isLikelyMediaUrl(trimmed));
   if (asMedia) {
@@ -5362,18 +5458,27 @@ export async function subscribeSmart(
       if (navigateAfter) {
         await selectChannel({ mode: "media", showId: show.id, label: show.title });
       }
-      notify(`已订阅视频/播客：${show.title}`);
-    } else if (ep) {
-      if (activeChannel().mode === "clips") {
-        await loadCurrentStream(false, ep.id);
-      } else {
-        await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
-        linkPlatformFilter.set("all");
-        await reloadFilteredStream();
+      if (!silentNotify) {
+        notify(`已订阅视频/播客：${show.title}`);
       }
-      await openEpisode(ep.id);
-      notify(`已导入单集：${ep.title}`);
+      return { kind: "media", showId: show.id, title: show.title };
+    } else if (ep) {
+      if (navigateAfter) {
+        if (activeChannel().mode === "clips") {
+          await loadCurrentStream(false, ep.id);
+        } else {
+          await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+          linkPlatformFilter.set("all");
+          await reloadFilteredStream();
+        }
+        await openEpisode(ep.id);
+      }
+      if (!silentNotify) {
+        notify(`已导入单集：${ep.title}`);
+      }
+      return { kind: "media", episodeId: ep.id, title: ep.title };
     }
+    return undefined;
   } else {
     try {
       const res = await sipApi.subscribeRss(trimmed, undefined, group);
@@ -5386,15 +5491,23 @@ export async function subscribeSmart(
           label: res.feed.title,
         });
       }
-      notify(`已订阅：${res.feed.title}（拉取 ${res.count} 篇）`);
+      if (!silentNotify) {
+        notify(`已订阅：${res.feed.title}（拉取 ${res.count} 篇）`);
+      }
+      return {
+        kind: isActualSocial ? "social" : "rss",
+        feedId: res.feed.id,
+        title: res.feed.title,
+      };
     } catch (e) {
       const prompted = await tryPromptSocialLogin(e, {
         url: trimmed,
         onRetry: async () => {
-          await subscribeSmart(trimmed, preferredKind, group, navigateAfter);
+          await subscribeSmart(trimmed, preferredKind, group, navigateAfter, silentNotify);
         },
       });
       if (!prompted) throw e;
+      return undefined;
     }
   }
 }

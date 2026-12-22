@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 媒体库提供单集和 episode_favorites。media_titles 提供标题与译名。RSS 库提供频道别名。
- * [OUTPUT]: list 和 mark_preview_favorites 返回收藏标记。collection="imported" 合并独立导入的链接与本地音视频并按 platform="local" 或链接平台精确筛选。收藏按保存时间续查。普通列表按发布时间续查。favorite_count 只统计仍能打开的单集。
- * [POS]: /media/episodes 与 media 的 CLI 入口共用。所有筛选先于排序和分页。
+ * [OUTPUT]: unread_recommendations 返回未播完单集及收藏标记。list 和 mark_preview_favorites 返回收藏标记。collection="imported" 合并独立导入的链接与本地音视频并按 platform="local" 或链接平台精确筛选。收藏按保存时间续查。普通列表按发布时间续查。favorite_count 只统计仍能打开的单集。
+ * [POS]: 推荐、/media/episodes 与 media 的 CLI 入口共用。所有筛选先于排序和分页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
@@ -164,6 +164,39 @@ fn page_from_db(
     query: &EpisodeQuery,
     matches: Option<&HashMap<String, MatchLabel>>,
 ) -> Result<Value> {
+    let (rows, more) = query_rows(conn, query, matches)?;
+    let mut page = json!({"episodes":rows,"hasMore":more});
+    if let Some(matches) = matches {
+        for row in page["episodes"].as_array_mut().unwrap() {
+            if let Some(label) = row["id"].as_str().and_then(|id| matches.get(id)) {
+                match label {
+                    MatchLabel::Translation(title) => row["matchedTitle"] = json!(title),
+                    MatchLabel::Channel(name) => row["showTitle"] = json!(name),
+                    MatchLabel::Original => {}
+                }
+            }
+        }
+    }
+    Ok(page)
+}
+
+pub(super) fn unread_recommendations(
+    state: &SipState,
+) -> Result<Vec<(subcast_core::model::Episode, bool)>> {
+    let query = EpisodeQuery {
+        playback_filter: Some(PlaybackFilter::Unread),
+        limit: Some(180),
+        ..Default::default()
+    };
+    let (rows, _) = query_rows(&state.subcast.db.lock(), &query, None)?;
+    Ok(rows.into_iter().map(|row| (row.episode, row.is_favorite)).collect())
+}
+
+fn query_rows(
+    conn: &rusqlite::Connection,
+    query: &EpisodeQuery,
+    matches: Option<&HashMap<String, MatchLabel>>,
+) -> Result<(Vec<EpisodeRow>, bool)> {
     let (show, collection) = query.source();
     let platform = query
         .platform
@@ -187,7 +220,7 @@ fn page_from_db(
             filters.push("e.show_id = 'single' AND e.origin = ?");
             values.push(kind.to_owned().into());
         } else {
-            return Ok(json!({"episodes":[],"hasMore":false}));
+            return Ok((Vec::new(), false));
         }
     } else if !query.only_favorites {
         filters.push("(s.id IS NOT NULL OR e.show_id = 'single')");
@@ -211,7 +244,7 @@ fn page_from_db(
     }
     if let Some(ids) = scope {
         if ids.is_empty() {
-            return Ok(json!({"episodes":[],"hasMore":false}));
+            return Ok((Vec::new(), false));
         }
         // 只绑定一个 JSON 参数。超大分组也不受 SQL 变量数量上限影响。
         filters.push("e.show_id IN (SELECT value FROM json_each(?))");
@@ -219,7 +252,7 @@ fn page_from_db(
     }
     if let Some(matches) = matches {
         if matches.is_empty() {
-            return Ok(json!({"episodes":[],"hasMore":false}));
+            return Ok((Vec::new(), false));
         }
         filters.push("e.id IN (SELECT value FROM json_each(?))");
         values.push(serde_json::to_string(&matches.keys().collect::<Vec<_>>())?.into());
@@ -334,19 +367,7 @@ fn page_from_db(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
-    let mut page = json!({"episodes":rows,"hasMore":more});
-    if let Some(matches) = matches {
-        for row in page["episodes"].as_array_mut().unwrap() {
-            if let Some(label) = row["id"].as_str().and_then(|id| matches.get(id)) {
-                match label {
-                    MatchLabel::Translation(title) => row["matchedTitle"] = json!(title),
-                    MatchLabel::Channel(name) => row["showTitle"] = json!(name),
-                    MatchLabel::Original => {}
-                }
-            }
-        }
-    }
-    Ok(page)
+    Ok((rows, more))
 }
 
 #[cfg(test)]

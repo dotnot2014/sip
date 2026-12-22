@@ -1,6 +1,6 @@
 /**
  * [INPUT]: book_fonts 提供文件入库和移除。font_catalog 校验开源字体编号。本机工具检测区分前台请求与后台发现。desktop_files 校验并回收本地文章。回收失败时保留列表记录。换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
- * [OUTPUT]: /export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
+ * [OUTPUT]: /recommend/event 由推荐模块保存并刷新画像。/ai/refine-note 接收所选对话。社交登录区分主动读取并携带本次会话。/wechat/circuit-status 返回本机冷却秒数。/export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -2155,6 +2155,11 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             .rt
             .block_on(crate::ai_memory::generate_ai_memory(&state, &payload))?,
 
+        // ── AI Companion Multi-Select Note Refiner ───────────────────────────
+        "/ai/refine-note" => state
+            .rt
+            .block_on(crate::ai_notes::refine_chat_note(&state, &payload))?,
+
         // ── Conversational Image Generation (Seedream / Jimeng / Codex / Gemini / OpenAI)
         "/ai/image-gen" => state
             .rt
@@ -2683,9 +2688,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let event_type = payload.get("eventType").and_then(Value::as_str).unwrap_or("");
             let value = payload.get("value").and_then(Value::as_f64).unwrap_or(1.0);
             let meta_text = payload.get("metaText").and_then(Value::as_str).unwrap_or("");
-            let res = recommender::record_event(&state, item_id, item_kind, source_id, event_type, value, meta_text)?;
-            state.invalidate_stream_profile_cache();
-            res
+            recommender::record_event(&state, item_id, item_kind, source_id, event_type, value, meta_text)?
         }
         "/recommend/impressions" => {
             let items: Vec<(String, String)> = payload
@@ -2890,7 +2893,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("x");
             let token = payload.get("token").and_then(Value::as_str);
-            social::capture_webview_cookie(&state, platform, token)?
+            let manual = payload
+                .get("manual")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let session = payload.get("nativeSession").and_then(Value::as_u64);
+            social::capture_webview_cookie(&state, platform, token, manual, session)?
         }
         "/social/logout-cookie" => {
             let platform = payload
@@ -2905,7 +2913,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("x");
             let cleared = crate::wk_cookies::clear_platform_wk_cookies(platform);
-            json!({ "ok": true, "clearedCookies": cleared })
+            json!({ "ok": cleared >= 0, "clearedCookies": cleared.max(0) })
         }
         "/social/open-native-login" => {
             let url = payload
@@ -2920,11 +2928,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return Err(anyhow!("无效的登录链接"));
             }
-            let ok = crate::wk_cookies::open_native_login_window(url, title);
-            json!({ "ok": ok })
+            let session = crate::wk_cookies::open_native_login_window(url, title);
+            json!({ "ok": session.is_some(), "nativeSession": session })
         }
         "/social/close-native-login" => {
-            crate::wk_cookies::close_native_login_window();
+            let session = payload.get("nativeSession").and_then(Value::as_u64);
+            crate::wk_cookies::close_native_login_window(session);
             json!({ "ok": true })
         }
         "/social/test" => {
@@ -2935,6 +2944,10 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             state
                 .rt
                 .block_on(social::test_social_connection(&state, platform))?
+        }
+        "/wechat/circuit-status" => {
+            let (remaining, _) = crate::wechat_mp::wechat_circuit_status();
+            json!({ "remainingSecs": remaining })
         }
         "/wechat/search" => {
             let keyword = payload

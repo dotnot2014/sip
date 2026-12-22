@@ -1,6 +1,6 @@
 /**
  * [INPUT]: macOS WebKit (WKWebsiteDataStore / WKHTTPCookieStore / WKWebsiteDataRecord / WKUIDelegate), AppKit (NSWindow), and Foundation (NSHTTPCookie / NSJSONSerialization)
- * [OUTPUT]: C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, and sip_free_cstr for ext/sip-native
+ * [OUTPUT]: 清理等待超时返回失败。C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, sip_native_login_current_url, and sip_free_cstr for ext/sip-native
  * [POS]: Native macOS Objective-C bridge reading HttpOnly cookies, clearing storage, and hosting popup-capable OAuth WKWebView login windows (Google/Apple Sign-In) sharing WKWebsiteDataStore.defaultDataStore
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,7 +30,7 @@ char *sip_read_wk_cookies_json(void) {
         return strdup("[]");
     }
 
-    __block char *result = NULL;
+    __block NSString *result = nil;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -57,10 +57,7 @@ char *sip_read_wk_cookies_json(void) {
                     NSError *err = nil;
                     NSData *data = [NSJSONSerialization dataWithJSONObject:arr options:0 error:&err];
                     if (data && !err) {
-                        NSString *str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-                        if (str) {
-                            result = strdup([str UTF8String]);
-                        }
+                        result = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                     }
                     dispatch_semaphore_signal(sem);
                 }
@@ -69,8 +66,10 @@ char *sip_read_wk_cookies_json(void) {
     });
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC));
-    dispatch_semaphore_wait(sem, timeout);
-    return result ? result : strdup("[]");
+    if (dispatch_semaphore_wait(sem, timeout) != 0) {
+        return strdup("[]");
+    }
+    return result ? strdup([result UTF8String]) : strdup("[]");
 }
 
 int sip_clear_wk_cookies(const char *domains_csv) {
@@ -144,7 +143,9 @@ int sip_clear_wk_cookies(const char *domains_csv) {
     });
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC));
-    dispatch_semaphore_wait(sem, timeout);
+    if (dispatch_semaphore_wait(sem, timeout) != 0) {
+        return -1;
+    }
     return cookieDeleted + storageDeleted;
 }
 
@@ -321,12 +322,14 @@ char *sip_wk_fetch_page_json(const char *url_cstr, const char *js_expr_cstr, int
 @property (nonatomic, strong) NSWindow *mainWindow;
 @property (nonatomic, strong) WKWebView *mainWebView;
 @property (nonatomic, copy) NSString *initialUrlStr;
+@property (nonatomic, assign) BOOL observingUrl;
 @property (nonatomic, strong) NSMutableArray<NSWindow *> *popupWindows;
 @end
 
 static SipNativeLoginController *g_sipLoginController = nil;
 static _Atomic int g_sipLoginWindowOpen = 0;
 static NSString *g_sipLoginLastError = nil;
+static NSString *g_sipLoginCurrentUrl = nil;
 
 static NSObject *sip_login_error_lock(void) {
     static NSObject *lock = nil;
@@ -343,6 +346,16 @@ static void sip_set_native_login_last_error(NSString *msg) {
             g_sipLoginLastError = [msg copy];
         } else {
             g_sipLoginLastError = nil;
+        }
+    }
+}
+
+static void sip_set_native_login_current_url(NSString *url) {
+    @synchronized (sip_login_error_lock()) {
+        if (url && url.length > 0) {
+            g_sipLoginCurrentUrl = [url copy];
+        } else {
+            g_sipLoginCurrentUrl = nil;
         }
     }
 }
@@ -394,25 +407,39 @@ static NSString *sip_js_string_literal(NSString *raw) {
     }
 }
 
+- (void)detachMainWebView {
+    if (self.mainWebView) {
+        if (self.observingUrl) {
+            @try {
+                [self.mainWebView removeObserver:self forKeyPath:@"URL"];
+            } @catch (NSException *__unused ex) {
+            }
+            self.observingUrl = NO;
+        }
+        self.mainWebView.UIDelegate = nil;
+        self.mainWebView.navigationDelegate = nil;
+        [self.mainWebView stopLoading];
+        self.mainWebView = nil;
+    }
+}
+
 - (void)closeAll {
     [self closeAllPopups];
     if (self.mainWindow) {
         NSWindow *win = self.mainWindow;
         self.mainWindow = nil;
         win.delegate = nil;
-        if (self.mainWebView) {
-            self.mainWebView.UIDelegate = nil;
-            self.mainWebView.navigationDelegate = nil;
-            [self.mainWebView stopLoading];
-            self.mainWebView = nil;
-        }
+        [self detachMainWebView];
         [win orderOut:nil];
         [win close];
+    } else {
+        [self detachMainWebView];
     }
     if (g_sipLoginController == self) {
         g_sipLoginController = nil;
         atomic_store(&g_sipLoginWindowOpen, 0);
         sip_set_native_login_last_error(nil);
+        sip_set_native_login_current_url(nil);
     }
 }
 
@@ -453,18 +480,42 @@ static NSString *sip_js_string_literal(NSString *raw) {
     [webView loadHTMLString:html baseURL:nil];
 }
 
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey,id> *)change
+                       context:(void *)context {
+    if (object == self.mainWebView && [keyPath isEqualToString:@"URL"]) {
+        NSString *urlStr = self.mainWebView.URL.absoluteString ?: @"";
+        if ([urlStr hasPrefix:@"http://"] || [urlStr hasPrefix:@"https://"]) {
+            sip_set_native_login_current_url(urlStr);
+        }
+        return;
+    }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
     if (webView != self.mainWebView) return;
     NSString *urlStr = webView.URL.absoluteString ?: @"";
-    if (urlStr.length > 0 && ![urlStr isEqualToString:@"about:blank"]) {
+    if ([urlStr hasPrefix:@"http://"] || [urlStr hasPrefix:@"https://"]) {
+        sip_set_native_login_current_url(urlStr);
         sip_set_native_login_last_error(nil);
+    }
+}
+
+- (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
+    if (webView != self.mainWebView) return;
+    NSString *urlStr = webView.URL.absoluteString ?: @"";
+    if ([urlStr hasPrefix:@"http://"] || [urlStr hasPrefix:@"https://"]) {
+        sip_set_native_login_current_url(urlStr);
     }
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     if (webView != self.mainWebView) return;
     NSString *urlStr = webView.URL.absoluteString ?: @"";
-    if (urlStr.length > 0 && ![urlStr isEqualToString:@"about:blank"]) {
+    if ([urlStr hasPrefix:@"http://"] || [urlStr hasPrefix:@"https://"]) {
+        sip_set_native_login_current_url(urlStr);
         sip_set_native_login_last_error(nil);
     }
 }
@@ -538,15 +589,11 @@ createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
     if (closing == self.mainWindow) {
         self.mainWindow = nil;
         [self closeAllPopups];
-        if (self.mainWebView) {
-            self.mainWebView.UIDelegate = nil;
-            self.mainWebView.navigationDelegate = nil;
-            [self.mainWebView stopLoading];
-            self.mainWebView = nil;
-        }
+        [self detachMainWebView];
         if (g_sipLoginController == self) {
             g_sipLoginController = nil;
             atomic_store(&g_sipLoginWindowOpen, 0);
+            sip_set_native_login_current_url(nil);
         }
     } else if ([self.popupWindows containsObject:closing]) {
         [self.popupWindows removeObject:closing];
@@ -596,6 +643,8 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
             wv.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
             wv.UIDelegate = ctrl;
             wv.navigationDelegate = ctrl;
+            [wv addObserver:ctrl forKeyPath:@"URL" options:NSKeyValueObservingOptionNew context:NULL];
+            ctrl.observingUrl = YES;
 
             NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
             NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 680)
@@ -610,6 +659,7 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
 
             ctrl.mainWindow = win;
             ctrl.mainWebView = wv;
+            sip_set_native_login_current_url(urlStr);
             atomic_store(&g_sipLoginWindowOpen, 1);
 
             [wv loadRequest:[NSURLRequest requestWithURL:targetUrl]];
@@ -633,9 +683,19 @@ char *sip_native_login_last_error(void) {
     return strdup("");
 }
 
+char *sip_native_login_current_url(void) {
+    @synchronized (sip_login_error_lock()) {
+        if (g_sipLoginCurrentUrl && g_sipLoginCurrentUrl.length > 0) {
+            return strdup([g_sipLoginCurrentUrl UTF8String]);
+        }
+    }
+    return strdup("");
+}
+
 void sip_close_native_login_window(void) {
     atomic_store(&g_sipLoginWindowOpen, 0);
     sip_set_native_login_last_error(nil);
+    sip_set_native_login_current_url(nil);
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             if (g_sipLoginController) {

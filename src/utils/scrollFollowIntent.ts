@@ -1,17 +1,80 @@
 /**
  * [INPUT]: pure geometry and scroll-intent heuristics with zero external dependencies
- * [OUTPUT]: exports wheel/drag unpin & repin predicates and createProgrammaticScrollGuard to prevent auto-follow from fighting user scrolling
- * [POS]: Shared scroll-follow intent controller used by MediaTranscriptBody and AI Q&A streams
+ * [OUTPUT]: exports wheel/drag unpin & repin predicates, extractWheelDelta, top-anchor spacer height, jump-to-bottom pill hysteresis, and createProgrammaticScrollGuard
+ * [POS]: Shared scroll-follow intent controller used by MediaTranscriptBody and AI Q&A streams (Article, Book, Media)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 
 export const UNPIN_MIN_SCROLLABLE_PX = 1;
-export const REPIN_AT_BOTTOM_PX = 10;
+export const REPIN_AT_BOTTOM_PX = 14;
 export const PROGRAMMATIC_SCROLL_GRACE_MS = 260;
+export const TOP_ANCHOR_PADDING_PX = 12;
+export const JUMP_PILL_SHOW_STREAMING_PX = 48;
+export const JUMP_PILL_SHOW_IDLE_PX = 140;
+export const JUMP_PILL_HIDE_PX = 20;
 
 export interface WheelIntent {
   deltaX?: number;
   deltaY?: number;
+}
+
+export interface WheelEventLike {
+  delta?: { x?: number; y?: number };
+  deltaX?: number;
+  deltaY?: number;
+}
+
+/** Extracts normalized vertical/horizontal deltas from NSH WheelEvent (`delta.x/y`) or DOM-like objects (`deltaX/deltaY`). */
+export function extractWheelDelta(
+  e: WheelEventLike | null | undefined,
+): { deltaX: number; deltaY: number } {
+  if (!e) return { deltaX: 0, deltaY: 0 };
+  const dx =
+    typeof e.delta?.x === "number"
+      ? e.delta.x
+      : typeof e.deltaX === "number"
+        ? e.deltaX
+        : 0;
+  const dy =
+    typeof e.delta?.y === "number"
+      ? e.delta.y
+      : typeof e.deltaY === "number"
+        ? e.deltaY
+        : 0;
+  return { deltaX: dx, deltaY: dy };
+}
+
+/** Computes trailing bottom spacer height so a newly submitted user turn can sit at the top of the viewport without twitching during screen-1 streaming. */
+export function computeAnchorSpacerHeight(args: {
+  anchorActive: boolean;
+  anchorY: number;
+  contentEndY: number;
+  viewportHeight: number;
+  topPadding?: number;
+}): number {
+  if (!args.anchorActive || args.viewportHeight <= 0) return 0;
+  const topPadding = args.topPadding ?? TOP_ANCHOR_PADDING_PX;
+  // First turn in an empty chat is already at the top; avoid adding fake scrollbar runway.
+  if (args.anchorY <= topPadding + 8) return 0;
+  const activeTurnHeight = Math.max(0, args.contentEndY - args.anchorY);
+  const targetVisible = Math.max(0, args.viewportHeight - topPadding);
+  return Math.max(0, Math.round(targetVisible - activeTurnHeight));
+}
+
+/** Hysteresis predicate for the floating jump-to-bottom pill above AI chat composers. */
+export function shouldShowJumpToBottomPill(args: {
+  distanceFromRealBottom: number;
+  isStreaming: boolean;
+  currentlyVisible: boolean;
+}): boolean {
+  const dist = Math.max(0, args.distanceFromRealBottom);
+  if (args.currentlyVisible) {
+    return dist > JUMP_PILL_HIDE_PX;
+  }
+  const threshold = args.isStreaming
+    ? JUMP_PILL_SHOW_STREAMING_PX
+    : JUMP_PILL_SHOW_IDLE_PX;
+  return dist > threshold;
 }
 
 /** True when a wheel event expresses meaningful vertical scrolling rather than horizontal panning. */

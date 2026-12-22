@@ -66,6 +66,8 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 每天打开 Sip，不用在数百个红点里焦虑。「今日细品」会结合你的本机阅读画像与信息流排序引擎，编排 **3 篇必精读 + 10 条事件聚类速览** 与旧知回温，并支持翻阅往期合订本。
 
+- 在速览里点「多看这类内容」或「减少推荐」，下次选文会参考你最后的选择。批量标记已读、快速划过不会让相似内容获得更高权重。取消收藏也会移除这项收藏带来的加分。
+- 简报在本机匹配阅读偏好。公共来源仅选近两周内有明确日期的文章，个人订阅保留未读内容。开启 AI 编排后，会把候选文章的标题、摘要片段和来源等信息交给你选择的模型，编排请求不再另附近期已读清单。
 - 本期和往期会优先显示已有的中文。仍缺中文的标题和摘要会在后台补译。网络恢复后，点「补译中文」即可重试，已读状态和选文顺序不变。
 - **听早报 · 播客化口播**：一键把当天简报合成为自然口播串讲稿；全局常驻迷你播控条支持切页不断播、声文同步高亮卡片、实时画报模式与一键下载完整早报音频。
 - **视频早报制片**：可把当日早报进一步生成带配音、封面与章节导览的短视频早报。
@@ -171,6 +173,9 @@ brew install --cask joeseesun/tap/sip
 - **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.4.9/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.4.9/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
 - **Windows（x86_64）**：前往 [Windows 下载页](https://sip.qiaomu.ai/download/#windows) 核对 SHA-256 并下载 `Sip-*-windows-x86_64.zip`，退出旧版后将整个压缩包解压到新目录，打开 `Sip.exe`。自 0.4.7 起可在「设置 → 关于与更新」手动检查新版。
 - **Linux x64 预览版**　[下载 tar.gz 并核对 SHA-256](https://sip.qiaomu.ai/download/#linux)。在 Ubuntu 24.04 x64 上验证了启动和剪藏接口。需要 GTK 4 和 WebKitGTK 6.0。解压后进入 `Sip` 目录执行 `./Sip`。Windows 和 Linux 用户请手动下载新版本。macOS 专属的讲解视频渲染等功能在其他系统上不可用。
+<!-- sip:appimage -->
+
+<!-- /sip:appimage -->
 - **零配置上手**：首次打开即可在「今日细品」体验离线 **「初见细品」** 30 秒高光示例，或在「电子书架」离线阅读随附的 **6 本公版书**（无需配置 AI Key）。需要离线语音转写时再按需下载模型。
 
 <details>
@@ -325,7 +330,9 @@ Under **Settings → Reading, Bilingual & Export → Reading progress**, choose 
 
 **Article sidebar.** In **Settings → Reading, Bilingual & Export → Article sidebar tabs**, toggle Cards and Notes independently. Press `H` to see hidden notes temporarily.
 
-**Daily Briefing.** Current and past issues show available Chinese text first. Sip translates missing titles and summaries in the background. After a connection error, choose **Translate remaining items into Chinese** to retry without changing the reading order.
+**Daily Briefing.** Use the quick reads to ask for more or fewer stories on a topic. Sip uses your latest choice. Bulk read marks and brief visits do not count as interest. Removing a bookmark removes its boost. Sip ranks candidates locally. Public picks require a publication date within the last two weeks. Optional AI editing receives candidate titles, excerpts and source details without a separate list of your recent reads.
+
+Current and past issues show available Chinese text first. Sip translates missing titles and summaries in the background. After a connection error, choose **Translate remaining items into Chinese** to retry without changing the reading order.
 
 **Audio captions.** In the side-by-side layout, timed captions appear below the player. Click the current line to replay it or the next line to jump ahead. Narrow windows prioritize the current line. Toggle captions next to playback speed.
 

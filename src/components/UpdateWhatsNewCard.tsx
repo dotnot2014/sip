@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (Each, If, openUrl, ScrollView, Text, View), createMotion from "nsh/animation", postUpdateNotice/dismissPostUpdateNotice/toastMessage from ../store/appStore, Icons (CheckCircle2, ExternalLink, Ico, X), SipButton, and SipTooltip
- * [OUTPUT]: exports UpdateWhatsNewCard non-modal bottom-right post-update highlights floating card
+ * [INPUT]: i18n 按当前语言提供标题、按钮与版本标记。依赖 nsh primitives (Each, If, openUrl, ScrollView, Text, View), createMotion from "nsh/animation", postUpdateNotice/dismissPostUpdateNotice/toastMessage from ../store/appStore, Icons (CheckCircle2, ExternalLink, Ico, X), SipButton, and SipTooltip
+ * [OUTPUT]: UpdateWhatsNewCard 显示本版说明和本地化操作。
  * [POS]: Mounted in SipShell above the main workspace; surfaces concise post-update highlights strictly once per version/build without interrupting reading
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { t } from "../utils/i18n";
 import { createMotion, openUrl, Scroll, Text, View } from "nsh";
 import {
   dismissPostUpdateNotice,
@@ -26,7 +27,7 @@ export function UpdateWhatsNewCard(props: { walking: () => boolean }) {
         const versionBadge = () => {
           const n = notice();
           if (n.kind === "pkg" && n.build) {
-            return `v${n.version} · 增量包 #${n.build}`;
+            return `v${n.version} · ${t("whatsNew.patch")} #${n.build}`;
           }
           return `v${n.version}`;
         };
@@ -55,7 +56,7 @@ export function UpdateWhatsNewCard(props: { walking: () => boolean }) {
                 </View>
                 <View class="flex-row items-center gap-2 flex-1 min-w-0">
                   <Text class="text-[13px] font-semibold text-foreground shrink-0">
-                    Sip 已更新
+                    {t("whatsNew.heading")}
                   </Text>
                   <View class="rounded-full bg-muted px-2 py-0.5 shrink-0">
                     <Text class="text-[10.5px] font-mono text-sip-accent">
@@ -67,8 +68,8 @@ export function UpdateWhatsNewCard(props: { walking: () => boolean }) {
               <View
                 testID="sip-whats-new-close"
                 role="button"
-                accessibilityLabel="关闭更新说明"
-                tooltip={<SipTooltip label="关闭 (Esc)" placement="top" />}
+                accessibilityLabel={t("whatsNew.dismiss")}
+                tooltip={<SipTooltip label={() => t("whatsNew.escape")} placement="top" />}
                 onPress={() => dismissPostUpdateNotice()}
                 style={{ cursor: "pointer", flexShrink: 0 }}
                 class="w-6 h-6 rounded-md items-center justify-center hover:bg-accent active:opacity-75"
@@ -113,13 +114,13 @@ export function UpdateWhatsNewCard(props: { walking: () => boolean }) {
                 class="flex-row items-center gap-1 rounded-md px-2 py-1 hover:bg-accent active:opacity-75"
               >
                 <Text class="text-[11.5px] font-medium text-muted-foreground">
-                  完整更新日志
+                  {t("whatsNew.open")}
                 </Text>
                 <Ico icon={ExternalLink} size={11} class="text-muted-foreground" />
               </View>
               <SipButton
                 testID="sip-whats-new-confirm"
-                label="知道了"
+                label={() => t("whatsNew.confirm")}
                 size="sm"
                 variant="primary"
                 onPress={() => dismissPostUpdateNotice()}

@@ -5,6 +5,8 @@
 [POS]: 覆盖 release_transfer.py。禁止发起真实网络写入。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -29,7 +31,8 @@ class TransferTests(unittest.TestCase):
         self.addCleanup(records.stop)
         self.files = {}
         self.remote = transfer.copies("1.2.3")
-        for name in self.remote | transfer.MANIFESTS | {"archive.tar.gz", "app.nshpkg"}:
+        self.appimage = set(transfer.appimage_names("1.2.3"))
+        for name in self.remote | self.appimage | transfer.MANIFESTS | {"archive.tar.gz", "app.nshpkg"}:
             self.add(name, name)
         for arch in transfer.MAC:
             alias = f"Sip-macos-{arch}.dmg"
@@ -46,6 +49,7 @@ class TransferTests(unittest.TestCase):
         self.patch_env()
         for name, replacement in (("git", self.git), ("github", self.api), ("write_release", self.write),
                                   ("verified_run", lambda *a: 1), ("receipt", lambda *a: self.task),
+                                  ("verify_appimage_receipt", lambda *a: ("53", 1)),
                                   ("dispatch", self.dispatch), ("wait_for_copy", self.wait),
                                   ("upload", self.upload)):
             p = patch.object(transfer, name, replacement)
@@ -163,6 +167,31 @@ class TransferTests(unittest.TestCase):
         self.mode = "resume"
         transfer.resume("99", TAG, "23", self.root)
         self.assertEqual(self.calls, ["local", "manifests", "PATCH"])
+
+    def test_new_publish_requires_both_appimage_files(self):
+        self.assertEqual(len(self.remote), 6)
+        self.assertTrue(self.remote.isdisjoint(self.appimage))
+        for name in sorted(self.appimage):
+            with self.subTest(missing=name):
+                path = self.files.pop(name)
+                with self.assertRaisesRegex(ValueError, "正式文件不全"):
+                    self.publish()
+                self.files[name] = path
+        self.assertFalse(self.calls)
+
+    def test_resume_legacy_draft_without_appimage(self):
+        for name in self.appimage:
+            self.files.pop(name)
+        plan = dict(id=99, version="1.2.3", build=23, commit=COMMIT,
+                    notes_sha=hashlib.sha256(self.notes.read_text().strip().encode()).hexdigest())
+        expected = {name: transfer.signature(path) for name, path in self.files.items()}
+        transfer.RECORDS.mkdir()
+        (transfer.RECORDS / "99.json").write_text(json.dumps(dict(plan=plan, expected=expected)))
+        self.row["body"] = self.notes.read_text()
+        for name in sorted(self.files.keys() - transfer.MANIFESTS):
+            self.append(name)
+        transfer.resume("99", TAG, "23", self.root)
+        self.assertEqual(self.calls, ["manifests", "PATCH"])
 
     def test_resume_cannot_use_changed_file_or_another_tag(self):
         self.mode = "missing"

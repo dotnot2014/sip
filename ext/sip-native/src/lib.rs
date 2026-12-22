@@ -1,6 +1,6 @@
 #![recursion_limit = "256"]
 /**
- * [INPUT]: macOS 用 NSEvent 读取鼠标位置。book_fonts 保存字体副本。font_catalog 提供开源字体预览与添加。book_import 统一书架入库。build.rs 传入打包版本。rss_xml 隔离订阅重试。desktop_process 创建无控制台的后台进程。windows_webview 负责离屏任务的 STA 生命周期。desktop_release 读取正式版 Windows 安装包信息。desktop_files 统一路径、定位和文章回收。rss_bookmarks 持久化预览收藏。episode_query 读取节目列表。media_titles 缓存节目标题。rss_fts 维护全文索引。测试构建注入 test_state、media_request_tests、knowledge_search_tests 和 rss_scale_tests。rss_unsubscribe 统一订阅移除与保留规则。epub_digest 提供跨栏目/音视频混编 EPUB 3 电子书与极简排印封面打包。library_transfer 提供 16 格式稍后阅读自动识别迁移与全库主权 ZIP 备份。video_gen 编排导演、素材研究、原生渲染和交付。briefing_audio_export 提供每日早报多段音频拼接、静音留白、EBU R128 响度均衡、章节元数据与 MP3/M4A 导出。card_ai 提供卡片 AI 提炼与容错解析。system_fonts 扫描并缓存本机已安装字体供原生界面与电子书安全加载。study 接入精听。shadow_rpc 接入跟读打分。pdf_export 提供原生 A4 PDF 导出。http_client 提供动态代理客户端。transcript_history 保存上一版。cohere_worker 读取暂停标记。SubCast worker_main 解码音频并执行 Whisper。social_filter 提供非 AI NSFW 与垃圾小号过滤。weibo 提供微博登录校验、长文展开、超话、关注导入、搜索与单条剪藏。zhihu 提供知乎登录校验、懒图/外链归一、答主与专栏混排、关注与专栏导入、全站搜索及单篇剪藏。xiaohongshu 提供小红书 WKWebView 串行限流引擎、15 分钟风控熔断、xsec_token 缓存、博主搜索、主页笔记流与单篇按需水合。depends on nsh_core::prelude::*, router::dispatch
+ * [INPUT]: reading_preferences 统一三处选文偏好。reading_profile 和 recommend_terms 共建阅读画像。ai_notes 为三个伴读入口提供笔记提炼。macOS 用 NSEvent 读取鼠标位置。book_fonts 保存字体副本。font_catalog 提供开源字体预览与添加。book_import 统一书架入库。build.rs 传入打包版本。rss_xml 隔离订阅重试。desktop_process 创建无控制台的后台进程。windows_webview 负责离屏任务的 STA 生命周期。desktop_release 读取正式版 Windows 安装包信息。desktop_files 统一路径、定位和文章回收。rss_bookmarks 持久化预览收藏。episode_query 读取节目列表。media_titles 缓存节目标题。rss_fts 维护全文索引。测试构建注入 recommendation_tests、test_state、media_request_tests、knowledge_search_tests 和 rss_scale_tests。rss_unsubscribe 统一订阅移除与保留规则。epub_digest 提供跨栏目/音视频混编 EPUB 3 电子书与极简排印封面打包。library_transfer 提供 16 格式稍后阅读自动识别迁移与全库主权 ZIP 备份。video_gen 编排导演、素材研究、原生渲染和交付。briefing_audio_export 提供每日早报多段音频拼接、静音留白、EBU R128 响度均衡、章节元数据与 MP3/M4A 导出。card_ai 提供卡片 AI 提炼与容错解析。system_fonts 扫描并缓存本机已安装字体供原生界面与电子书安全加载。study 接入精听。shadow_rpc 接入跟读打分。pdf_export 提供原生 A4 PDF 导出。http_client 提供动态代理客户端。transcript_history 保存上一版。cohere_worker 读取暂停标记。SubCast worker_main 解码音频并执行 Whisper。social_filter 提供非 AI NSFW 与垃圾小号过滤。weibo 提供微博登录校验、长文展开、超话、关注导入、搜索与单条剪藏。zhihu 提供知乎登录校验、懒图/外链归一、答主与专栏混排、关注与专栏导入、全站搜索及单篇剪藏。xiaohongshu 提供小红书 WKWebView 串行限流引擎、15 分钟风控熔断、xsec_token 缓存、博主搜索、主页笔记流与单篇按需水合。depends on nsh_core::prelude::*, router::dispatch
  * [OUTPUT]: APP_VERSION 为 MCP、CLI 和诊断共用的应用版本。转写子进程在窗口创建前退出。SipEngine.request 异步分发业务。shortcutPointer 仅供桌面提示选屏。
  * [POS]: Crate root of ext/sip-native registered via #[native_module("sip-native")]
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,6 +15,7 @@ mod knowledge_search_tests;
 mod rss_scale_tests;
 mod activity_history;
 mod ai_memory;
+mod ai_notes;
 pub mod ambient_brain;
 mod app_sync;
 pub mod bilibili;
@@ -85,6 +86,11 @@ pub mod obsidian_source;
 mod query_dsl;
 pub mod readability;
 mod recommend_pool;
+#[cfg(test)]
+mod recommendation_tests;
+mod reading_preferences;
+mod reading_profile;
+mod recommend_terms;
 mod recommender;
 mod stream_ranker;
 pub mod daily_briefing;

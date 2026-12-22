@@ -1,14 +1,15 @@
 """
 [INPUT]: 本地 README 和模拟的 GitHub Release。
-[OUTPUT]: 校验版本、清单原文、文件大小、下载链接、查询重试和等待超时。
+[OUTPUT]: 用真实 README 标记验证完整版与 OTA 的 AppImage 选择、下载页校验及原有同步边界。
 [POS]: 发版后同步脚本的离线回归测试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
+import hashlib
 import io
 import json
 import tempfile
 
-from release_api import verify_live
+from release_api import appimage_names, verify_live
 import runpy
 import subprocess
 import unittest
@@ -31,6 +32,20 @@ def fixture(ota=False):
     return dict(tag_name="v1.2.3-ota.22" if ota else "v1.2.3",draft=False,prerelease=False,
                 published_at="2026-12-15T00:00:00Z",
                 assets=[dict(name=n,state="uploaded",digest="sha256:"+"a"*64,size=18000000) for n in files])
+
+
+IMAGE, CHECKSUM = appimage_names("1.2.3")
+APPIMAGE_SHA = "b" * 64
+MARKERS = "<!-- sip:appimage -->\n\n<!-- /sip:appimage -->"
+
+
+def with_appimage(release, sha=APPIMAGE_SHA):
+    line = f"{sha}  {IMAGE}\n".encode()
+    release["assets"].extend([
+        dict(name=IMAGE, state="uploaded", digest="sha256:" + sha, size=42000000),
+        dict(name=CHECKSUM, state="uploaded", digest="sha256:" + hashlib.sha256(line).hexdigest(), size=len(line)),
+    ])
+    return release
 
 
 class SyncTests(unittest.TestCase):
@@ -117,6 +132,113 @@ class SyncTests(unittest.TestCase):
         full["assets"][-1]["digest"] = ""
         with self.assertRaises(ValueError):
             metadata(full,full,False)
+
+    def test_appimage_is_optional_and_added_to_readme_with_versioned_links(self):
+        old = metadata(fixture(), fixture(), False)
+        self.assertNotIn("appImageAsset", old)
+        text = source
+        self.assertEqual(readme(readme(text, old), old), readme(text, old))
+
+        full = with_appimage(fixture())
+        data = metadata(full, full, False)
+        self.assertEqual(data["appImageAsset"], IMAGE)
+        self.assertEqual(data["appImageSha"], APPIMAGE_SHA)
+        self.assertEqual(data["appImageSize"], "42.0 MB")
+        result = readme(text, data)
+        url = sync["BASE"] + "/download/v1.2.3/" + IMAGE
+        self.assertIn(f"]({url})", result)
+        self.assertIn(f"]({url}.sha256)", result)
+        self.assertEqual(readme(result, data), result)
+        self.assertNotIn(IMAGE, readme(result, old))
+
+    def test_appimage_needs_one_download_section_in_the_repository(self):
+        self.assertEqual(source.count("<!-- sip:appimage -->"), 1)
+        self.assertEqual(source.count("<!-- /sip:appimage -->"), 1)
+        full = with_appimage(fixture())
+        data = metadata(full, full, False)
+        with self.assertRaisesRegex(ValueError, "README 标记数量异常"):
+            readme(source + "\n" + MARKERS, data)
+        with self.assertRaisesRegex(ValueError, "README 标记数量异常"):
+            readme(source.replace("<!-- sip:appimage -->", ""), data)
+
+    def test_ota_uses_only_the_appimage_from_its_public_full_release(self):
+        current = with_appimage(fixture(True), sha="c" * 64)
+        full = with_appimage(fixture())
+        data = metadata(current, full, False)
+        self.assertEqual(data["appImageSha"], APPIMAGE_SHA)
+        result = readme(source, data)
+        self.assertIn(f"/download/v1.2.3/{IMAGE}", result)
+        self.assertNotIn(f"/download/{current['tag_name']}/{IMAGE}", result)
+
+        self.assertNotIn("appImageAsset", metadata(current, fixture(), False))
+        for flag in ("draft", "prerelease"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "只同步公开正式版"):
+                metadata(current, {**full, flag: True}, False)
+
+    def test_incomplete_or_wrong_checksum_does_not_expose_any_appimage_field(self):
+        incomplete = [
+            [{"name": IMAGE}, None],
+            [None, {"name": CHECKSUM}],
+            [{"name": IMAGE}, {"state": "starter"}],
+            [{"name": IMAGE}, {"digest": "sha256:" + "e" * 64}],
+            [{"name": "Sip-1.2.4-linux-x86_64.AppImage"}, {"name": CHECKSUM}],
+        ]
+        for image, checksum in incomplete:
+            with self.subTest(image=image, checksum=checksum):
+                full = with_appimage(fixture())
+                pair = [dict(asset, **changes) for asset, changes in zip(full["assets"][-2:], (image, checksum))
+                        if changes is not None]
+                full["assets"][-2:] = pair
+                data = metadata(full, full, False)
+                self.assertTrue({"appImageAsset", "appImageSha", "appImageSize"}.isdisjoint(data))
+                self.assertNotIn(IMAGE, readme(source, data))
+
+    def test_incomplete_appimage_does_not_block_local_verification_of_legacy_files(self):
+        full = fixture()
+        raw = b"synthetic installer"
+        sha = "sha256:" + hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for asset in full["assets"]:
+                (root / asset["name"]).write_bytes(raw)
+                asset["digest"] = sha
+            full["assets"].append(dict(name=IMAGE, state="uploaded", digest=None, size=42000000))
+            with patch.dict(metadata.__globals__, OUT=root):
+                self.assertNotIn("appImageAsset", metadata(full, full))
+
+    def test_live_waits_for_the_appimage_sha_on_both_download_pages(self):
+        full = with_appimage(fixture())
+        data = metadata(full, full, False)
+        live = sync["live"]
+        tag = sync["BASE"] + "/tag/" + data["tag"]
+
+        def page(*args):
+            path = args[-1].removeprefix(sync["WEB"])
+            if path in ("/", "/en/", "/llms.txt"):
+                return tag + '"'
+            if path == "/en/download/" and wait.call_count == 0:
+                return data["dmgSha256"]
+            return data["dmgSha256"] + " " + data["appImageSha"]
+
+        with patch.dict(live.__globals__, run=page), patch("time.sleep") as wait:
+            live(data)
+            wait.assert_called_once_with(3)
+
+    def test_live_without_appimage_waits_for_stale_download_link_to_disappear(self):
+        data = metadata(fixture(), fixture(), False)
+        live = sync["live"]
+        tag = sync["BASE"] + "/tag/" + data["tag"]
+        stale = sync["BASE"] + "/download/v1.2.3/" + IMAGE
+
+        def page(*args):
+            path = args[-1].removeprefix(sync["WEB"])
+            if path in ("/", "/en/", "/llms.txt"):
+                return tag + '"'
+            return data["dmgSha256"] + (" " + stale if wait.call_count == 0 else "")
+
+        with patch.dict(live.__globals__, run=page), patch("time.sleep") as wait:
+            live(data)
+            wait.assert_called_once_with(3)
 
     def test_missing_signature(self):
         r = fixture(True)

@@ -1,12 +1,11 @@
 /**
- * [INPUT]: classifyAiError 识别需要重新登录的模型。 briefingSession 提供当期简报、读写状态与返回位置。音视频状态来自各自的 store。
- * [OUTPUT]: 只在精编失败或漏译时显示恢复操作。 DailyBriefingPanel 显示期次、播报与分组已读篇数。过期请求由会话丢弃。
+ * [INPUT]: briefingSession 持有速览反馈。classifyAiError 识别需要重新登录的模型。 briefingSession 提供当期简报、读写状态与返回位置。音视频状态来自各自的 store。
+ * [OUTPUT]: 只请求打开原文。阅读器确认成功后记录行为。只在精编失败或漏译时显示恢复操作。 DailyBriefingPanel 显示期次、播报与分组已读篇数。过期请求由会话丢弃。
  * [POS]: ForYouView 首屏。精读交给 BriefingSpread，速览交给 BriefingQuickSection。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, effect, Scroll, type ScrollRef, signal, Text, View } from "nsh";
-import { sipApi } from "../api/client";
-import { notify, openAiProviderSettings, openDiscoverPage, sipSettings } from "../store/appStore";
+import { openAiProviderSettings, openDiscoverPage, sipSettings } from "../store/appStore";
 import {
   briefingAudioExportDone,
   briefingAudioExporting,
@@ -79,7 +78,6 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
     });
   }
   cleanup(() => { if (restoreFrame !== undefined) cancelAnimationFrame(restoreFrame); });
-  const mutedIds = signal<Record<string, boolean>>({});
   const hiddenImages = signal<Record<string, boolean>>({});
   let lastBriefingDate = "";
   effect(() => {
@@ -87,8 +85,6 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
     if (d && d !== lastBriefingDate) {
       if (lastBriefingDate && scroll) scroll.scrollTo({y:0,animated:false});
       lastBriefingDate = d;
-      mutedIds.set({});
-
     }
   });
 
@@ -184,17 +180,7 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
     return (dr.length > 0 || br.length > 0) && deepDoneCount() === dr.length && briefDoneCount() === br.length;
   });
 
-  async function openDeepArticle(item: BriefingDeepItem) {
-    void sipApi
-      .recordBehaviorEvent({
-        itemId: item.id,
-        itemKind: "article",
-        sourceId: item.sourceId,
-        eventType: "open",
-        value: 1,
-        metaText: `${item.title} ${item.hook.slice(0, 120)}`,
-      })
-      .catch(() => {});
+  function openDeepArticle(item: BriefingDeepItem) {
     props.onOpenArticleInPlace({
       kind: "deep",
       id: item.id,
@@ -203,40 +189,13 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
     });
   }
 
-  async function openBriefArticle(item: BriefingQuickItem) {
-    void sipApi
-      .recordBehaviorEvent({
-        itemId: item.id,
-        itemKind: "article",
-        sourceId: item.sources[0] ?? "",
-        eventType: "open",
-        value: 1,
-        metaText: `${item.headline} ${item.summary.slice(0, 120)}`,
-      })
-      .catch(() => {});
+  function openBriefArticle(item: BriefingQuickItem) {
     props.onOpenArticleInPlace({
       kind: "brief",
       id: item.id,
       title: item.headline,
       badge: item.group || "速览展开",
     });
-  }
-
-  async function muteBriefItem(item: BriefingQuickItem) {
-    if (mutedIds()[item.id]) return;
-    const date = briefing()?.date;
-    mutedIds.update(m=>({...m,[item.id]:true}));
-    try {
-      const saved = await sipApi.recordBehaviorEvent({
-        itemId:item.id, itemKind:"article", sourceId:item.sources[0] ?? "",
-        eventType:"not_interested", value:1, metaText:item.headline,
-      });
-      if (!saved.ok) throw new Error("feedback");
-      notify("已记录偏好，以后会减少这类推荐");
-    } catch {
-      if (briefing()?.date === date) mutedIds.update(m=>({...m,[item.id]:false}));
-      notify(t("briefing.savedMuteError"),"error");
-    }
   }
 
   function markAllBriefsRead() {
@@ -605,7 +564,7 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
               onToggleUnreadOnly={() => unreadOnly.update((v) => !v)}
               expandedIds={expandedIds}
               onToggleExpand={(id) => expandedIds.update((m) => ({ ...m, [id]: !m[id] }))}
-              mutedIds={mutedIds}
+              preference={id=>session.preferences().get(id)}
               writing={session.writing}
               busy={()=>briefs().some(b=>session.writing(b.id))}
               serifFamily={serifFamily}
@@ -614,7 +573,7 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
               onImageError={hideImage}
               onOpenBrief={(item) => void openBriefArticle(item)}
               onToggleRead={item=>void session.mark([item],!item.isRead)}
-              onMute={(item) => void muteBriefItem(item)}
+              onPrefer={(item, action) => void session.prefer(item, action)}
               onMarkAllRead={() => void markAllBriefsRead()}
             />
           </If>

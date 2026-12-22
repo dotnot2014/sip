@@ -1,6 +1,6 @@
 /**
- * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。video_stage_particles 和 video_stage_materials 提供点群、透镜和印版。video_stage_trace 核对同轴曲线。video_stage_fade 保护渐隐。预检给出本稿的标注、投影与标牌规则。
- * [OUTPUT]: 注入跨镜轨迹、点群、透镜、印版、配音时钟、完整取景、曲线对读、画布文字校正、字幕、渐变淡出和单帧恢复。illustrate 记录补画镜号。
+ * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。video_stage_particles 和 video_stage_materials 提供点群、透镜和印版。video_stage_trace 核对同轴曲线。video_stage_fade 保护渐隐。video_stage_matte 保护离屏纹理。预检给出本稿的标注、投影与标牌规则。
+ * [OUTPUT]: 注入跨镜轨迹、点群、透镜、印版、配音时钟、完整取景、曲线对读、画布文字校正、字幕、纹理裁切、渐变淡出和单帧恢复。illustrate 记录补画镜号。
  * [POS]: video_storyboard.js 补画指定镜头。未选中的镜头仍调用原作者时间轴。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -289,6 +289,7 @@ img[data-sip-frame] {{
 <script id="sip-stage-primitives">
 (function() {{
   if (window.SipStage) return;
+  {matte}
   function clamp01(v) {{
     const n = Number(v);
     if (!Number.isFinite(n)) return 0;
@@ -636,6 +637,11 @@ img[data-sip-frame] {{
   }};
 }})();
 </script>"#,
+        matte = if raw_html.contains("createPattern") {
+            include_str!("video_stage_matte.js")
+        } else {
+            ""
+        },
         clock = include_str!("video_stage_clock.js"),
         particles = include_str!("video_stage_particles.js"),
         materials = include_str!("video_stage_materials.js"),
@@ -654,6 +660,7 @@ img[data-sip-frame] {{
 <div id="sip-sub-hud"><div id="sip-sub-pill"><div id="sip-sub-primary"></div><div id="sip-sub-secondary"></div></div></div>
 <script id="sip-video-runtime-script">
 (function() {{
+  document.getElementById('sip-stage-primitives')?.__sipFinishMatte?.();
   const CUES = JSON.parse(document.getElementById('sip-video-cues').textContent);
   const TOTAL = {total_duration:.4}, SHOW_SUBS = {show_subtitles}, maxHeight = {max_height};
   const fitImages = ({image_script})({full_images});
@@ -771,30 +778,5 @@ pub(crate) fn illustrate(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn local_cutaway_uses_only_bound_assets_and_escapes_script_text() {
-        let mut plan = VideoDirectorPlan::default();
-        plan.scenes.push(crate::video_prompt::VideoScene {
-            narration: "数据 </script><div>".into(),
-            image_refs: vec!["a".into(), "remote".into()],
-            ..Default::default()
-        });
-        let assets = [
-            ("a", "./assets/a.jpg"),
-            ("b", "./assets/b.jpg"),
-            ("remote", "https://example.org/topic.jpg"),
-        ]
-        .map(|(id, src)| VideoAssetMeta {
-            id: id.into(),
-            rel_path: src.into(),
-            ..Default::default()
-        });
-        let html = build_fallback_stage_html(&plan, &assets, 1080, 1920);
-        assert!(html.contains("./assets/a.jpg"));
-        assert!(!html.contains("./assets/b.jpg") && !html.contains("https://example.org"));
-        assert!(!html.contains("</script><div>"));
-        assert_eq!(html.matches("</script>").count(), 1);
-    }
-}
+#[path = "video_stage_runtime_tests.rs"]
+mod tests;

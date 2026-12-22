@@ -1,6 +1,6 @@
 /**
- * [INPUT]: sip-book-engine.js 将纸色和强调色写入根元素。
- * [OUTPUT]: PDF 按滚动条内侧剩余空间居中。保留放大后的页首与左边缘。定义阅读画布、朗读选区及加载状态样式。
+ * [INPUT]: PDF.js TextLayer 写入字高、横向比例和旋转角。sip-book-engine.js 将纸色和强调色写入根元素。
+ * [OUTPUT]: PDF 选区按原页角度和字宽定位。PDF 按滚动条内侧剩余空间居中。保留放大后的页首与左边缘。定义阅读画布、朗读选区及加载状态样式。
  * [POS]: WKWebView 和 WebView2 共用的书籍引擎宿主样式。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -126,12 +126,27 @@ html, body {
   inset: 0;
   overflow: hidden;
   line-height: 1;
+  -webkit-text-size-adjust: none;
   text-size-adjust: none;
   forced-color-adjust: none;
   z-index: 2;
 }
 
-.sip-pdf-text-layer span {
+/* PDF.js 6.2 TextLayer。整页旋转和单段文字旋转分别作用于容器与文字。 */
+.sip-pdf-text-layer > div {
+  position: absolute;
+  transform-origin: 0 0;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.sip-pdf-text-layer [data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.sip-pdf-text-layer [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.sip-pdf-text-layer [data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+.sip-pdf-text-layer :is(span, br) {
+  font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(var(--min-font-size-inv));
   position: absolute;
   white-space: pre;
   color: transparent;
@@ -506,6 +521,8 @@ html, body {
 }
 
 .sip-pdf-page-badge {
+  -webkit-user-select: none;
+  user-select: none;
   position: absolute;
   right: 8px;
   bottom: 6px;

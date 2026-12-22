@@ -1,11 +1,14 @@
 /**
- * [INPUT]: depends on state::{SipState, StreamRankEntry, StreamRankSession}, rss_db::RssArticle, recommender::{tokenize, cosine_sim, event_strength, parse_memory_vectors}, recommend_pool::stable_hash, chrono, serde, serde_json
- * [OUTPUT]: exports RankedArticleView, rank_article_stream() (gravity decay + Thompson Sampling source exploration + cross-source consensus boost + impression decay + MMR diversity + sliding-window source scatter + session snapshot paging) and record_impressions()
+ * [INPUT]: reading_profile 合并本机偏好。recommend_terms 提供中英分词。rss_db 提供可见文章和曝光次数。
+ * [OUTPUT]: rank_article_stream 结合主题、时效、多源报道和曝光排列文章。record_impressions 写入曝光。翻页沿用当前会话。
  * [POS]: Local-first Toutiao-style personalized stream ranker powering "最新 | 推荐" sorting across 乔木精选, 全部订阅, 个人 RSS, and 分组文章流
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::recommend_pool::stable_hash;
-use crate::recommender::{cosine_sim, event_strength, parse_memory_vectors, tokenize};
+use crate::reading_profile::ReadingProfile;
+use crate::reading_preferences::normalize_ts_ms;
+use crate::recommend_terms::cosine_sim;
+pub(crate) use crate::recommend_terms::tokenize_with_concepts;
 use crate::rss_db::RssArticle;
 use crate::state::{SipState, StreamRankEntry, StreamRankSession};
 use anyhow::Result;
@@ -18,57 +21,6 @@ const MAX_RANK_SESSIONS: usize = 12;
 const MAX_RANK_CANDIDATES: i64 = 450;
 const MMR_REORDER_CAP: usize = 200;
 const PROFILE_CACHE_TTL_MS: i64 = 60_000;
-
-/// Compact zero-latency bilingual concept bridge aligning Chinese reading memory/highlights
-/// with English feeds (and vice versa) without requiring an external embedding API.
-const BILINGUAL_CONCEPTS: &[(&str, &[&str])] = &[
-    ("concept:agent", &["agent", "agentic", "agents", "multiagent", "智能体", "代理", "工作流", "workflow", "mcp", "tooluse"]),
-    ("concept:llm", &["llm", "llms", "gpt", "claude", "gemini", "deepseek", "qwen", "llama", "transformer", "大模型", "语言模型", "模型"]),
-    ("concept:inference", &["inference", "quantization", "vllm", "mlx", "tensorrt", "latency", "throughput", "推理", "量化", "加速", "蒸馏"]),
-    ("concept:rag", &["rag", "retrieval", "embedding", "embeddings", "vector", "rerank", "检索", "向量", "召回", "知识库"]),
-    ("concept:coding", &["coding", "codegen", "copilot", "cursor", "claude code", "ide", "programming", "编程", "代码", "开发", "研发"]),
-    ("concept:rust", &["rust", "cargo", "tokio", "wasm", "native", "原生", "内存安全"]),
-    ("concept:systems", &["architecture", "distributed", "database", "sqlite", "postgres", "compiler", "kernel", "架构", "分布式", "数据库", "系统", "内核"]),
-    ("concept:product", &["product", "pm", "growth", "retention", "onboarding", "saas", "indie", "产品", "增长", "留存", "独立开发", "独立产品"]),
-    ("concept:design", &["design", "ui", "ux", "typography", "interface", "figma", "layout", "设计", "界面", "交互", "排版", "审美"]),
-    ("concept:startup", &["startup", "founder", "vc", "fundraising", "bootstrapped", "business", "创业", "创始人", "融资", "商业", "变现"]),
-    ("concept:chip", &["gpu", "cuda", "nvidia", "apple silicon", "npu", "semiconductor", "chip", "芯片", "算力", "显卡", "硬件"]),
-    ("concept:eval", &["benchmark", "eval", "evals", "evaluation", "rlhf", "alignment", "评测", "基准", "对齐", "微调", "finetune"]),
-    ("concept:open_source", &["opensource", "github", "oss", "apache", "mit", "开源", "社区"]),
-    ("concept:media", &["podcast", "video", "audio", "tts", "asr", "whisper", "subtitle", "播客", "视频", "音频", "语音", "字幕", "转写"]),
-    ("concept:writing", &["writing", "essay", "newsletter", "blog", "content", "creator", "写作", "专栏", "博客", "创作", "选题"]),
-    ("concept:learning", &["learning", "reading", "book", "books", "memory", "notes", "obsidian", "学习", "阅读", "读书", "笔记", "知识"]),
-    ("concept:finance", &["investing", "investment", "market", "economy", "macro", "stock", "crypto", "投资", "市场", "经济", "宏观", "金融"]),
-    ("concept:security", &["security", "privacy", "encryption", "auth", "local-first", "offline", "安全", "隐私", "本地优先", "离线"]),
-    ("concept:web", &["frontend", "react", "typescript", "javascript", "css", "browser", "cloudflare", "前端", "浏览器", "网页"]),
-    ("concept:science", &["science", "physics", "biology", "neuroscience", "psychology", "math", "科学", "物理", "生物", "心理", "数学"]),
-];
-
-/// Tokenizes text with bilingual tokenizer and enriches with canonical cross-lingual concept tokens.
-pub(crate) fn tokenize_with_concepts(text: &str) -> HashMap<String, f64> {
-    let mut tokens = tokenize(text);
-    if text.is_empty() {
-        return tokens;
-    }
-    let lower = text.to_lowercase();
-    for &(concept_id, triggers) in BILINGUAL_CONCEPTS {
-        let mut hits = 0usize;
-        for &kw in triggers {
-            if kw.is_ascii() {
-                if tokens.contains_key(kw) || (kw.contains(' ') && lower.contains(kw)) {
-                    hits += 1;
-                }
-            } else if text.contains(kw) {
-                hits += 1;
-            }
-        }
-        if hits > 0 {
-            let weight = (0.75 + (hits.min(4) as f64 - 1.0) * 0.25).min(1.5);
-            *tokens.entry(concept_id.to_string()).or_insert(0.0) += weight;
-        }
-    }
-    tokens
-}
 
 /// Computes Okapi BM25 scores for each candidate against the weighted query/profile terms.
 fn compute_bm25_scores(
@@ -166,16 +118,7 @@ pub struct RankedArticleView {
 }
 
 pub struct StreamProfile {
-    pub user_profile: HashMap<String, f64>,
-    pub source_pos: HashMap<String, f64>,
-    pub source_neg: HashMap<String, f64>,
-    pub source_has_hl: HashSet<String>,
-    pub excluded_items: HashSet<String>,
-    pub penalized_sources_hard: HashSet<String>,
-    pub penalized_sources_soft: HashSet<String>,
-    pub memory_pos_vec: HashMap<String, f64>,
-    pub memory_neg_vec: HashMap<String, f64>,
-    pub reading_book_titles: Vec<(String, HashMap<String, f64>)>,
+    reading: ReadingProfile,
     pub item_impressions: HashMap<String, i64>,
     pub source_impressions: HashMap<String, i64>,
     pub cold_start: bool,
@@ -190,15 +133,6 @@ struct StreamCandidate {
     seen_count: i64,
 }
 
-fn normalize_ts_ms(ts: i64) -> i64 {
-    if ts > 0 && ts < 10_000_000_000 {
-        ts * 1000
-    } else {
-        ts
-    }
-}
-
-/// Deterministic Box-Muller standard normal sample from (key, seed), zero external RNG deps.
 fn deterministic_normal(key: &str, seed: u64) -> f64 {
     let h1 = stable_hash(key, seed.wrapping_add(0x517c_c1b7_2722_0a95));
     let h2 = stable_hash(key, seed.wrapping_add(0x94d0_49bb_1331_11eb));
@@ -213,7 +147,6 @@ fn deterministic_normal(key: &str, seed: u64) -> f64 {
 pub(crate) fn thompson_source_score(
     source_id: &str,
     pos: f64,
-    neg: f64,
     impressions: i64,
     is_curated: bool,
     seed: u64,
@@ -222,7 +155,7 @@ pub(crate) fn thompson_source_score(
     let beta0 = 1.6;
     let unclicked_penalty = ((impressions as f64 - pos * 2.0).max(0.0) * 0.12).min(6.0);
     let alpha = alpha0 + pos.max(0.0);
-    let beta = beta0 + neg.max(0.0) * 1.4 + unclicked_penalty;
+    let beta = beta0 + unclicked_penalty;
     let total = alpha + beta;
     let mean = alpha / total;
     if seed == 0 {
@@ -305,136 +238,14 @@ fn compute_consensus_boosts(
 }
 
 fn build_stream_profile(state: &SipState, now_ms: i64) -> StreamProfile {
-    let (highlights, events, memory_markdown, item_impressions, source_impressions) = {
-        let db = state.rss_read();
-        let hls = db.list_highlights(None, None).unwrap_or_default();
-        let evs = db.list_recent_behavior_events(90, 1000).unwrap_or_default();
-        let mem = db.get_sip_settings().ai_memory_markdown;
-        let (item_imp, src_imp) = db.list_recent_impressions(7).unwrap_or_default();
-        (hls, evs, mem, item_imp, src_imp)
-    };
     let books = state.book_db.lock().list_books().unwrap_or_default();
-
-    let mut profile_vec: HashMap<String, f64> = HashMap::new();
-    let mut source_pos: HashMap<String, f64> = HashMap::new();
-    let mut source_neg: HashMap<String, f64> = HashMap::new();
-    let mut source_has_hl: HashSet<String> = HashSet::new();
-    let mut excluded_items: HashSet<String> = HashSet::new();
-    let mut penalized_sources_hard: HashSet<String> = HashSet::new();
-    let mut penalized_sources_soft: HashSet<String> = HashSet::new();
-    let mut signal_count: usize = 0;
-
-    for hl in &highlights {
-        let age_days = ((now_ms - hl.created_at).max(0) as f64) / 86_400_000.0;
-        let decay = (-0.015 * age_days).exp();
-        let w = 3.0 * decay;
-        let text = format!("{} {} {}", hl.source_title, hl.quote_orig, hl.note);
-        for (tok, tf) in tokenize_with_concepts(&text) {
-            *profile_vec.entry(tok).or_insert(0.0) += tf * w;
-        }
-        if !hl.source_id.is_empty() {
-            source_has_hl.insert(hl.source_id.clone());
-            *source_pos.entry(hl.source_id.clone()).or_insert(0.0) += w;
-        }
-        signal_count += 1;
-    }
-
-    let hours_72_ms = 72_i64 * 3_600_000;
-    for ev in &events {
-        let age_days = ((now_ms - ev.created_at).max(0) as f64) / 86_400_000.0;
-        let decay = (-0.025 * age_days).exp();
-        let strength = event_strength(&ev.event_type, ev.value);
-        if ev.event_type == "not_interested" {
-            excluded_items.insert(ev.item_id.clone());
-            if !ev.source_id.is_empty() && (now_ms - ev.created_at) <= hours_72_ms {
-                penalized_sources_hard.insert(ev.source_id.clone());
-            }
-        } else if ev.event_type == "skip"
-            && !ev.source_id.is_empty()
-            && (now_ms - ev.created_at) <= hours_72_ms
-        {
-            penalized_sources_soft.insert(ev.source_id.clone());
-        }
-
-        if strength > 0.0 {
-            let w = strength * decay;
-            if !ev.meta_text.is_empty() {
-                for (tok, tf) in tokenize_with_concepts(&ev.meta_text) {
-                    *profile_vec.entry(tok).or_insert(0.0) += tf * w;
-                }
-            }
-            if !ev.source_id.is_empty() {
-                *source_pos.entry(ev.source_id.clone()).or_insert(0.0) += w;
-            }
-            signal_count += 1;
-        } else if strength < 0.0 {
-            let w = strength.abs() * decay;
-            if !ev.source_id.is_empty() {
-                *source_neg.entry(ev.source_id.clone()).or_insert(0.0) += w;
-            }
-            signal_count += 1;
-        }
-    }
-
-    let mut reading_book_titles: Vec<(String, HashMap<String, f64>)> = Vec::new();
-    for bk in &books {
-        if bk.status == "reading" || bk.reading_seconds > 120 {
-            let txt = format!("{} {} {}", bk.title, bk.author, bk.current_chapter);
-            let toks = tokenize_with_concepts(&txt);
-            for (tok, tf) in &toks {
-                *profile_vec.entry(tok.clone()).or_insert(0.0) += tf * 1.5;
-            }
-            reading_book_titles.push((bk.title.clone(), toks));
-            signal_count += 1;
-        }
-    }
-
-    let (raw_pos_vec, raw_neg_vec) = parse_memory_vectors(&memory_markdown);
-    let mut memory_pos_vec = raw_pos_vec;
-    let mut memory_neg_vec = raw_neg_vec;
-    // Also enrich memory vectors with cross-lingual concept tokens
-    for &(concept_id, triggers) in BILINGUAL_CONCEPTS {
-        let pos_hit = triggers.iter().any(|&kw| {
-            if kw.is_ascii() {
-                memory_pos_vec.contains_key(kw)
-            } else {
-                memory_markdown.contains(kw) && !memory_neg_vec.contains_key(kw)
-            }
-        });
-        if pos_hit {
-            *memory_pos_vec.entry(concept_id.to_string()).or_insert(0.0) += 0.85;
-        }
-        let neg_hit = triggers.iter().any(|&kw| memory_neg_vec.contains_key(kw));
-        if neg_hit {
-            *memory_neg_vec.entry(concept_id.to_string()).or_insert(0.0) += 0.85;
-        }
-    }
-    if !memory_pos_vec.is_empty() {
-        for (tok, tf) in &memory_pos_vec {
-            *profile_vec.entry(tok.clone()).or_insert(0.0) += tf * 3.6;
-        }
-        signal_count += 10;
-    }
-
-    let mut prof_pairs: Vec<(String, f64)> = profile_vec.into_iter().collect();
-    prof_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    prof_pairs.truncate(160);
-    let user_profile: HashMap<String, f64> = prof_pairs.into_iter().collect();
-
+    let reading = ReadingProfile::load(state, &books, now_ms);
+    let (item_impressions, source_impressions) = state.rss_read().list_recent_impressions(7).unwrap_or_default();
     StreamProfile {
-        user_profile,
-        source_pos,
-        source_neg,
-        source_has_hl,
-        excluded_items,
-        penalized_sources_hard,
-        penalized_sources_soft,
-        memory_pos_vec,
-        memory_neg_vec,
-        reading_book_titles,
+        cold_start: reading.signal_count < 14,
+        reading,
         item_impressions,
         source_impressions,
-        cold_start: signal_count < 14,
     }
 }
 
@@ -456,14 +267,14 @@ pub(crate) fn rank_candidates_with_profile(
     }
 
     for a in articles {
-        if profile.excluded_items.contains(&a.id) {
+        if profile.reading.excludes("article", &a.id) {
             continue;
         }
         let text = format!(
             "{} {} {} {}",
-            a.rewrite_title.as_deref().unwrap_or(&a.title),
+            a.rewrite_title.as_deref().unwrap_or(""),
             a.title_zh.as_deref().unwrap_or(""),
-            a.source_name,
+            a.title,
             a.summary
         );
         let seen_count = profile.item_impressions.get(&a.id).copied().unwrap_or(0);
@@ -499,18 +310,17 @@ pub(crate) fn rank_candidates_with_profile(
 
     // 2. Cross-source consensus within 48h + dual-path BM25 & Cosine RRF topic relevance
     let consensus_map = compute_consensus_boosts(&candidates, now_ms);
-    let bm25_scores = compute_bm25_scores(&candidates, &profile.user_profile, &df);
+    let bm25_scores = compute_bm25_scores(&candidates, &profile.reading.user_profile, &df);
     let cos_scores: Vec<f64> = candidates
         .iter()
-        .map(|c| cosine_sim(&c.tokens, &profile.user_profile))
+        .map(|c| cosine_sim(&c.tokens, &profile.reading.user_profile))
         .collect();
     let rrf_topic_scores = rrf_fuse_relevance(&bm25_scores, &cos_scores);
 
     // 3. Score every candidate
     for (idx, c) in candidates.iter_mut().enumerate() {
         let a = &c.article;
-        let pos = profile.source_pos.get(&a.source_id).copied().unwrap_or(0.0);
-        let neg = profile.source_neg.get(&a.source_id).copied().unwrap_or(0.0);
+        let pos = profile.reading.source_pos.get(&a.source_id).copied().unwrap_or(0.0);
         let src_imp = profile
             .source_impressions
             .get(&a.source_id)
@@ -520,13 +330,12 @@ pub(crate) fn rank_candidates_with_profile(
         let w_source = thompson_source_score(
             &a.source_id,
             pos,
-            neg,
             src_imp,
             a.origin == "qiaomu",
             seed,
         );
 
-        let sim_topic = if profile.cold_start && profile.user_profile.is_empty() {
+        let sim_topic = if profile.cold_start && profile.reading.user_profile.is_empty() {
             0.45
         } else {
             rrf_topic_scores.get(idx).copied().unwrap_or(0.0)
@@ -560,27 +369,8 @@ pub(crate) fn rank_candidates_with_profile(
         let age_hours = ((now_ms - pub_ms).max(0) as f64) / 3_600_000.0;
         let gravity = gravity_time_decay(age_hours);
 
-        let penalty = if profile.penalized_sources_hard.contains(&a.source_id) {
-            0.18
-        } else if profile.penalized_sources_soft.contains(&a.source_id) {
-            0.48
-        } else {
-            1.0
-        };
-
-        let mem_pos_sim = if profile.memory_pos_vec.is_empty() {
-            0.0
-        } else {
-            cosine_sim(&c.tokens, &profile.memory_pos_vec)
-        };
-        let mem_neg_sim = if profile.memory_neg_vec.is_empty() {
-            0.0
-        } else {
-            cosine_sim(&c.tokens, &profile.memory_neg_vec)
-        };
-        let memory_factor = (1.0 + (mem_pos_sim * 0.55).min(0.45))
-            * (1.0 - (mem_neg_sim * 0.85).min(0.75));
-
+        let topic = profile.reading.match_topic(&a.id, &c.tokens);
+        let penalty = if profile.reading.muted_sources.contains(&a.source_id) { 0.18 } else { 1.0 };
         let read_factor = if a.is_read {
             if a.is_bookmarked {
                 0.48
@@ -608,29 +398,33 @@ pub(crate) fn rank_candidates_with_profile(
             * (0.28 + 0.72 * gravity)
             * penalty
             * quality_bonus
-            * memory_factor
+            * topic.factor
             * read_factor
             * impression_decay;
 
         // Explainable micro-tag
-        let matched_book = profile
+        let matched_book = profile.reading
             .reading_book_titles
             .iter()
             .find(|(_, toks)| cosine_sim(&c.tokens, toks) >= 0.16)
             .map(|(t, _)| t.clone());
 
-        if let Some(bt) = matched_book {
+        if topic.liked {
+            c.reason = "你选了多看这类".into();
+        } else if topic.saved_title.is_some() {
+            c.reason = "类似你的收藏".into();
+        } else if let Some(bt) = matched_book {
             c.reason = format!("呼应《{bt}》");
-        } else if mem_pos_sim >= 0.14 {
+        } else if topic.memory >= 0.14 {
             c.reason = "契合记忆".into();
         } else if consensus_sources >= 3 {
             c.reason = "多源热议".into();
-        } else if profile.source_has_hl.contains(&a.source_id) {
+        } else if profile.reading.source_has_hl.contains(&a.source_id) {
             c.reason = "曾有划线".into();
         } else if sim_topic >= 0.40 && !profile.cold_start {
             c.reason = "话题契合".into();
-        } else if w_source >= 0.72 && !profile.cold_start {
-            c.reason = "你常读".into();
+        } else if pos >= 3.0 && !profile.cold_start {
+            c.reason = "有阅读记录".into();
         } else if a.has_rewrite {
             c.reason = "精选深读".into();
         } else if age_hours <= 12.0 {
@@ -645,7 +439,7 @@ pub(crate) fn rank_candidates_with_profile(
             .base_score
             .partial_cmp(&candidates[a].base_score)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| candidates[b].article.published_ts.cmp(&candidates[a].article.published_ts))
+            .then_with(|| normalize_ts_ms(candidates[b].article.published_ts).cmp(&normalize_ts_ms(candidates[a].article.published_ts)))
     });
 
     let reorder_count = order.len().min(MMR_REORDER_CAP);
@@ -707,7 +501,7 @@ pub(crate) fn rank_candidates_with_profile(
 
         let pos = best_pos.unwrap_or(0);
         let chosen = remaining.remove(pos);
-        if is_serendipity_slot && !candidates[chosen].article.is_read {
+        if is_serendipity_slot && !candidates[chosen].article.is_read && candidates[chosen].reason.is_empty() {
             candidates[chosen].reason = "换个口味".into();
         }
         recent_sources.push(candidates[chosen].article.source_id.clone());
@@ -728,16 +522,13 @@ pub(crate) fn rank_candidates_with_profile(
 }
 
 fn get_or_build_stream_profile(state: &SipState, now_ms: i64) -> Arc<StreamProfile> {
-    {
-        let guard = state.stream_profile_cache.lock();
-        if let Some((built_at, ref prof)) = *guard {
-            if now_ms - built_at <= PROFILE_CACHE_TTL_MS {
-                return Arc::clone(prof);
-            }
-        }
+    // 让写入后的失效操作排在本次计算之后，旧画像不能覆盖刚保存的反馈。
+    let mut guard = state.stream_profile_cache.lock();
+    if let Some((built_at, ref prof)) = *guard {
+        if now_ms - built_at <= PROFILE_CACHE_TTL_MS { return Arc::clone(prof); }
     }
     let fresh = Arc::new(build_stream_profile(state, now_ms));
-    *state.stream_profile_cache.lock() = Some((now_ms, Arc::clone(&fresh)));
+    *guard = Some((now_ms, Arc::clone(&fresh)));
     fresh
 }
 
@@ -843,7 +634,9 @@ pub fn rank_article_stream(
     let profile = get_or_build_stream_profile(state, now_ms);
     let ranked = rank_candidates_with_profile(candidates, &profile, now_ms, effective_seed);
 
-    let new_session_id = format!("rk-{}-{}", now_ms, effective_seed);
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let new_session_id = format!("rk-{now_ms}-{seq}");
     let session_entries: Vec<StreamRankEntry> = ranked
         .iter()
         .map(|(art, reason, score)| StreamRankEntry {
@@ -892,131 +685,5 @@ pub fn record_impressions(state: &SipState, items: &[(String, String)]) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_article(id: &str, source_id: &str, title: &str, ts_ms: i64, is_read: bool) -> RssArticle {
-        RssArticle {
-            id: id.into(),
-            source_id: source_id.into(),
-            source_name: format!("Source {source_id}"),
-            origin: "qiaomu".into(),
-            title: title.into(),
-            summary: format!("深度解析 {title} 的工程实践与系统架构，内容详实。").repeat(8),
-            published_ts: ts_ms,
-            is_read,
-            ..Default::default()
-        }
-    }
-
-    fn empty_profile() -> StreamProfile {
-        StreamProfile {
-            user_profile: HashMap::new(),
-            source_pos: HashMap::new(),
-            source_neg: HashMap::new(),
-            source_has_hl: HashSet::new(),
-            excluded_items: HashSet::new(),
-            penalized_sources_hard: HashSet::new(),
-            penalized_sources_soft: HashSet::new(),
-            memory_pos_vec: HashMap::new(),
-            memory_neg_vec: HashMap::new(),
-            reading_book_titles: Vec::new(),
-            item_impressions: HashMap::new(),
-            source_impressions: HashMap::new(),
-            cold_start: false,
-        }
-    }
-
-    #[test]
-    fn impression_decay_sinks_repeatedly_seen_unclicked_articles() {
-        let now = 1_750_000_000_000_i64;
-        let mut profile = empty_profile();
-        profile.item_impressions.insert("seen".into(), 4);
-
-        let articles = vec![
-            make_article("seen", "s1", "Rust Async Architecture", now - 3_600_000, false),
-            make_article("fresh", "s2", "Rust Async Architecture", now - 3_600_000, false),
-        ];
-        let ranked = rank_candidates_with_profile(articles, &profile, now, 0);
-        assert_eq!(ranked[0].0.id, "fresh");
-        assert!(ranked[0].2 > ranked[1].2);
-    }
-
-    #[test]
-    fn sliding_window_scatters_same_source_articles() {
-        let now = 1_750_000_000_000_i64;
-        let mut profile = empty_profile();
-        profile.source_pos.insert("s1".into(), 25.0);
-
-        let articles = vec![
-            make_article("a1", "s1", "Agentic Workflow Design", now - 1_000_000, false),
-            make_article("a2", "s1", "Agentic Memory Systems", now - 1_100_000, false),
-            make_article("a3", "s1", "Agentic Tool Calling", now - 1_200_000, false),
-            make_article("b1", "s2", "SQLite Performance Tuning", now - 1_300_000, false),
-            make_article("c1", "s3", "Compiler Optimization Guide", now - 1_400_000, false),
-        ];
-        let ranked = rank_candidates_with_profile(articles, &profile, now, 0);
-        // s1 should not dominate slots 0, 1, 2 consecutively
-        assert_eq!(ranked[0].0.source_id, "s1");
-        assert_ne!(ranked[1].0.source_id, "s1");
-    }
-
-    #[test]
-    fn cross_source_consensus_boosts_multi_source_topics() {
-        let now = 1_750_000_000_000_i64;
-        let profile = empty_profile();
-        let articles = vec![
-            make_article("c1", "s1", "DeepSeek R2 Inference Architecture", now - 2_000_000, false),
-            make_article("c2", "s2", "DeepSeek R2 Inference Benchmark", now - 2_100_000, false),
-            make_article("c3", "s3", "DeepSeek R2 Inference Cost Analysis", now - 2_200_000, false),
-            make_article("solo", "s4", "Unrelated Vintage Recipe Notes", now - 2_000_000, false),
-        ];
-        let ranked = rank_candidates_with_profile(articles, &profile, now, 0);
-        assert_ne!(ranked[0].0.id, "solo");
-        assert_eq!(ranked[0].1, "多源热议");
-    }
-
-    #[test]
-    fn bilingual_concept_bridge_matches_chinese_memory_to_english_articles() {
-        let now = 1_750_000_000_000_i64;
-        let mut profile = empty_profile();
-        // User wrote Chinese interests only
-        for (tok, tf) in tokenize_with_concepts("智能体 工作流 系统架构 独立产品") {
-            *profile.user_profile.entry(tok.clone()).or_insert(0.0) += tf * 3.0;
-            *profile.memory_pos_vec.entry(tok).or_insert(0.0) += tf;
-        }
-        let articles = vec![
-            make_article(
-                "en-match",
-                "s1",
-                "Building Production Agentic Workflows and Distributed Architecture",
-                now - 3_600_000,
-                false,
-            ),
-            make_article(
-                "en-other",
-                "s2",
-                "Classic French Pastry Techniques for Beginners",
-                now - 3_600_000,
-                false,
-            ),
-        ];
-        let ranked = rank_candidates_with_profile(articles, &profile, now, 0);
-        assert_eq!(ranked[0].0.id, "en-match");
-        assert!(ranked[0].2 > ranked[1].2);
-    }
-
-    #[test]
-    fn bm25_rrf_prevents_verbose_offtopic_summary_from_beating_crisp_match() {
-        let now = 1_750_000_000_000_i64;
-        let mut profile = empty_profile();
-        for (tok, tf) in tokenize_with_concepts("rust sqlite compiler") {
-            profile.user_profile.insert(tok, tf * 4.0);
-        }
-        let crisp = make_article("crisp", "s1", "Rust SQLite Compiler Internals", now - 3_600_000, false);
-        let mut bloated = make_article("bloated", "s2", "Weekly Random Digest", now - 3_600_000, false);
-        bloated.summary = "Lifestyle travel cooking sports music cinema ".repeat(40) + "rust";
-        let ranked = rank_candidates_with_profile(vec![bloated, crisp], &profile, now, 0);
-        assert_eq!(ranked[0].0.id, "crisp");
-    }
-}
+#[path = "stream_ranker_tests.rs"]
+mod tests;

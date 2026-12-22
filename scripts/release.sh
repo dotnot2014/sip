@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: NSH、gh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
-# [OUTPUT]: SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
+# [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。预备只保存通过验证的包。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -32,6 +32,7 @@ DESKTOP_SOURCE=""
 TARGET_ARGS=()
 NOTES_EN="${SIP_NOTES_EN:-}"
 NOTES_ZHTW="${SIP_NOTES_ZH_TW:-}"
+NOTES_JA="${SIP_NOTES_JA:-}"
 POSITIONAL=()
 
 shift || true
@@ -61,6 +62,10 @@ while [[ $# -gt 0 ]]; do
       NOTES_EN="${2:-}"
       shift 2
       ;;
+    --notes-ja)
+      NOTES_JA="${2:?缺少日文更新说明}"
+      shift 2
+      ;;
     --notes-zh-tw)
       NOTES_ZHTW="${2:-}"
       shift 2
@@ -87,6 +92,7 @@ Sip · 细品 双轨增量发布脚本 (GitHub Releases: joeseesun/sip)
 可选项:
   --beta               发布至抢先体验（Beta）频道（tag: beta，不影响稳定版 latest）
   --notes-en <text>    附加英文更新说明（或传入文件路径），供英文界面用户自动匹配显示
+  --notes-ja <text>    附加日文更新说明（或传入文件路径）
   --notes-zh-tw <text> 附加繁体中文更新说明（或传入文件路径）
   --force-ota          强制跳过 OTA 原生改动护栏检查（仅在确认改动不影响已发布原生壳时使用）
   --dry-run            本地演练打包与生成清单，不修改 nsh.json 也不上传 GitHub
@@ -307,6 +313,12 @@ if [[ -n "$NOTES_ZHTW" ]]; then
   write_notes_arg "$NOTES_ZHTW" "$NOTES_ZHTW_FILE"
 fi
 
+NOTES_JA_FILE=""
+if [[ -n "$NOTES_JA" ]]; then
+  NOTES_JA_FILE="$OUT_DIR/CHANGES.ja.md"
+  write_notes_arg "$NOTES_JA" "$NOTES_JA_FILE"
+fi
+
 SIGN_ID="${SIP_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_ID" ]]; then
   SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -388,6 +400,9 @@ if [[ -n "$NOTES_EN_FILE" ]]; then
 fi
 if [[ -n "$NOTES_ZHTW_FILE" ]]; then
   MANIFEST_ARGS+=(--notes "zh-TW=$NOTES_ZHTW_FILE")
+fi
+if [[ -n "$NOTES_JA_FILE" ]]; then
+  MANIFEST_ARGS+=(--notes "ja=$NOTES_JA_FILE")
 fi
 # NSH 共用构建目录。签名后，各架构只读写各自的应用和归档。
 finish_macos_arch() {
@@ -703,7 +718,7 @@ RELEASE_BODY_FILE="$OUT_DIR/RELEASE_NOTES.md"
 cp "$NOTES_FILE" "$RELEASE_BODY_FILE"
 {
   printf "\n### SHA-256\n\n\`\`\`text\n"
-  for asset in "$OUT_DIR"/Sip-*-macos-*.dmg "$OUT_DIR"/Sip-*-macos-*.tar.gz "$OUT_DIR"/Sip-*-macos-*.patch "$OUT_DIR"/*.nshpkg "$OUT_DIR"/Sip-*-windows-*.zip "$OUT_DIR"/Sip-*-linux-*.tar.gz; do
+  for asset in "$OUT_DIR"/Sip-*-macos-*.dmg "$OUT_DIR"/Sip-*-macos-*.tar.gz "$OUT_DIR"/Sip-*-macos-*.patch "$OUT_DIR"/*.nshpkg "$OUT_DIR"/Sip-*-windows-*.zip "$OUT_DIR"/Sip-*-linux-*.tar.gz "$OUT_DIR"/Sip-*-linux-*.AppImage; do
     if [[ -f "$asset" ]]; then
       shasum -a 256 "$asset" | awk -v name="$(basename "$asset")" '{print $1 "  " name}'
     fi
@@ -812,7 +827,7 @@ fi
 
 if [[ -n "$RESUME_DRAFT" ]]; then
   if [[ "$MODE" != app || "$BETA_CHANNEL" != 0 || "$DRY_RUN" != 0 || "$REPO" != joeseesun/sip ||
-        -n "$NOTES_EN" || -n "$NOTES_ZHTW" || "$NEW_VER" != "$CUR_VER" || -n "$(git status --porcelain)" || ${#POSITIONAL[@]} != 1 ]]; then
+        -n "$NOTES_EN" || -n "$NOTES_ZHTW" || -n "$NOTES_JA" || "$NEW_VER" != "$CUR_VER" || -n "$(git status --porcelain)" || ${#POSITIONAL[@]} != 1 ]]; then
     echo "续传仅接受干净 main、原正式版版本号和草稿编号。不能改说明或演练。" >&2
     exit 1
   fi
@@ -827,7 +842,12 @@ fi
 
 echo "==> 执行发版后线上端到端验真 (HTTP 200 + content-length 逐字节校验)..."
 elapsed "产物和签名清单已上传"
-python3 -B scripts/release_api.py "$MODE" "$BETA_CHANNEL" "$REPO" "$DESKTOP_SOURCE"
+ONLINE_OPTIONS=()
+if [[ -n "$DESKTOP_SOURCE" && -z "$RESUME_DRAFT" ]]; then
+  ONLINE_OPTIONS=(--require-appimage)
+fi
+python3 -B scripts/release_api.py "$MODE" "$BETA_CHANNEL" "$REPO" "$DESKTOP_SOURCE" \
+  ${ONLINE_OPTIONS[@]+"${ONLINE_OPTIONS[@]}"}
 # 通过线上验真后才轮换旧版归档。上传失败时可继续使用原来差分基准。
 if [[ "$MODE" == "app" && ${#ARCHIVES[@]} -gt 0 ]]; then
   PREV_DIR="$ARCHIVE_DIR/prev"

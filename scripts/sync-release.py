@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: release_api 查询的 Sip 公开 Release、本地签名产物、sip-website 和 SIP_WAIT_FOR_DESKTOP。
-[OUTPUT]: 按已上传的桌面安装包发布官网版本数据与分享图，再更新 README 的版本区。
+[OUTPUT]: 同步已上传的安装包。仅在 AppImage 与校验文件匹配时写入官网元数据和 README 条目。
 [POS]: release.sh 的最后一步。并发核对官网五个入口。只重试 GitHub 读取。全平台发布可等齐 CI 文件再切换官网。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -15,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from release_api import DESKTOP_ARCHIVES, REPO, ROOT, github, require
+from release_api import DESKTOP_ARCHIVES, REPO, ROOT, appimage_names, github, require
 
 SITE = ROOT.parent / "sip-website"
 OUT = ROOT / ".nsh/release-out"
@@ -61,6 +61,22 @@ def digest(asset):
     return sha[7:]
 
 
+def appimage_metadata(files, version):
+    image, checksum = appimage_names(version)
+    if image not in files or checksum not in files:
+        return {}
+    try:
+        image_sha = digest(files[image])
+        checksum_sha = digest(files[checksum])
+    except (KeyError, ValueError):
+        return {}
+    # CI 用 sha256sum 生成一行校验文件。用 GitHub 的文件摘要校验该行对应本包。
+    expected = hashlib.sha256(f"{image_sha}  {image}\n".encode()).hexdigest()
+    if checksum_sha != expected:
+        return {}
+    return dict(appImageAsset=image, appImageSha=image_sha, appImageSize=f"{files[image]['size']/1e6:.1f} MB")
+
+
 def metadata(current, full, verify_local=True):
     tag = current["tag_name"]
     match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-ota\.(\d+))?", tag)
@@ -91,9 +107,12 @@ def metadata(current, full, verify_local=True):
             item = files[name]
             result[key+"Sha"] = digest(item)
             result[key+"Size"] = f"{item['size']/1e6:.1f} MB"
+    result.update(appimage_metadata(files, version))
     if verify_local:
         for name, asset in latest.items():
             require(Path(name).name == name, "产物名称异常")
+            if name in appimage_names(version) and "appImageAsset" not in result:
+                continue
             # 远端 CI 生成的安装包不在本地签名目录中。
             if name.startswith((f"Sip-{version}-windows-", f"Sip-{version}-linux-")) and not (OUT/name).exists():
                 digest(asset)
@@ -115,6 +134,16 @@ def readme(text, data):
     replace(r'(?s)<!-- sip:notes -->.*?<!-- /sip:notes -->',
             f'<!-- sip:notes -->\n\n[更新记录 · Release notes · {tag}]({url}) · '
             f'[安装包校验 · SHA-256]({BASE}/tag/v{version})\n\n<!-- /sip:notes -->')
+    appimage_start, appimage_end = "<!-- sip:appimage -->", "<!-- /sip:appimage -->"
+    appimage = data.get("appImageAsset")
+    if appimage or appimage_start in text or appimage_end in text:
+        entry = ""
+        if appimage:
+            download = f"{BASE}/download/v{version}/{appimage}"
+            entry = (f"\n\n- **Linux x64 AppImage** · [下载 · Download]({download}) · "
+                     f"[SHA-256]({download}.sha256)")
+        replace(r"(?s)" + appimage_start + r".*?" + appimage_end,
+                f"{appimage_start}{entry}\n\n{appimage_end}")
     for arch in ["arm64","x86_64"]:
         name = f"/Sip-macos-{arch}.dmg"
         replace(re.escape(BASE) + r"/download/v[0-9.]+" + re.escape(name),
@@ -161,13 +190,15 @@ def live(data):
         return run("curl","-fsSL","--max-time","15",WEB+path)
     url = BASE + "/tag/" + data["tag"]
     paths = ["/", "/en/", "/download/", "/en/download/", "/llms.txt"]
-    hashes = [data[k] for k in ("dmgSha256", "intelSha", "winSha", "linuxSha") if k in data]
+    hashes = [data[k] for k in ("dmgSha256", "intelSha", "winSha", "linuxSha", "appImageSha") if k in data]
+    appimage = f"{BASE}/download/v{data['version']}/{appimage_names(data['version'])[0]}"
     with ThreadPoolExecutor(max_workers=len(paths)) as pool:
         for _ in range(60):
             try:
                 zh, en, zh_download, en_download, llms = pool.map(get, paths)
                 if (all(url + '"' in home for home in (zh, en)) and url in llms and
-                        all(h in page for h in hashes for page in (zh_download, en_download))):
+                        all(h in page for h in hashes for page in (zh_download, en_download)) and
+                        ("appImageAsset" in data or all(appimage not in page for page in (zh_download, en_download)))):
                     return
             except subprocess.CalledProcessError:
                 pass
@@ -209,6 +240,8 @@ def main():
             for page in ("download/index.html","en/download/index.html","llms.txt"):
                 body = (SITE/"dist"/page).read_text()
                 require(all(data[k] in body for k in ("dmgSha256","intelSha","tag")), page)
+                if page != "llms.txt" and "appImageSha" in data:
+                    require(data["appImageSha"] in body, f"{page} 缺少 AppImage 校验值")
         except BaseException:
             meta.write_bytes(original)
             og.write_bytes(image)

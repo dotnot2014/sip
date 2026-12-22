@@ -141,7 +141,7 @@ import { MediaFocusBar } from "./MediaFocusBar";
 import { type CompanionTab, visibleMediaTab, mediaFocus, mediaFocused } from "../store/mediaReading";
 import { AudioSubtitles } from "./AudioSubtitles";
 import { MediaTranscriptBody } from "./MediaTranscriptBody";
-import { SipPixelFriend } from "./SipPixelFriend";
+import { SipEmptyState } from "./SipEmptyState";
 import { SipLiveEq, SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 import { Splitter } from "./Splitter";
@@ -2371,14 +2371,12 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                 </If>
               </View>
             </If>
-            <View class="flex-1 items-center justify-center px-8 gap-4">
-              <SipPixelFriend kind="listen" />
-              <Text class="text-[15px] font-medium text-[#2E2924] dark:text-[#E5E0D8]">
-                {episodeLoading() ? "正在加载…" : "选择一期开始精听"}
-              </Text>
-              <Text class="text-[12px] text-[#8E877D] text-center">
-                支持双语字幕、影院全屏与 AI 问答
-              </Text>
+            <View class="flex-1 w-full items-center justify-center">
+              <SipEmptyState
+                kind="listen"
+                title={episodeLoading() ? "正在加载…" : "选一期开始精听"}
+                hint={episodeLoading() ? undefined : "支持双语字幕、影院全屏与 AI 伴读"}
+              />
             </View>
           </View>
         }

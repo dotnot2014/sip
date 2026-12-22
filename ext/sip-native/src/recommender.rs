@@ -1,17 +1,20 @@
+use crate::episode_query;
+use crate::reading_preferences::normalize_ts_ms;
+use crate::reading_profile::ReadingProfile;
 /**
- * [INPUT]: depends on state::SipState, recommend_pool, rss_db::{BehaviorEvent, RssArticle, HighlightItem}, book_db::BookItem, subcast_core::db, serde, chrono
- * [OUTPUT]: exports recommend_for_you() local privacy-first multi-media recommendation engine (TF-IDF cosine + Bayesian source affinity + media decay + MMR diversity + 15% serendipity + explainable reason tags) and record_event()
- * [POS]: Offline Rust recommendation core powering the "为你推荐" (For You) unified feed across RSS articles, SubCast episodes, and local ebooks
+ * [INPUT]: reading_profile 合并本机阅读偏好。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
+ * [OUTPUT]: recommend_for_you 返回去重的跨媒体推荐和可核对的理由。record_event 写入成功后刷新画像。
+ * [POS]: 为你推荐与 MCP 共用的本机排序。保留订阅与书架入口。发现内容补足空位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::recommend_pool::{collect_external_candidates, stable_hash};
+use crate::recommend_terms::{cosine_sim, tokenize_with_concepts};
 use crate::state::SipState;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
-use subcast_core::db as sc_db;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,134 +53,8 @@ struct Candidate {
     base_score: f64,
     seen_in_session: bool,
     ext_prior: f64,
-}
-
-const STOP_EN: &[&str] = &[
-    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
-    "had", "not", "but", "you", "your", "our", "out", "about", "into", "more", "will", "can",
-    "how", "why", "what", "when", "where", "who", "all", "new", "one", "two", "use", "using",
-    "via", "its", "they", "their", "them", "been", "being", "also", "just", "than", "then",
-    "over", "some", "most", "very", "here", "there", "http", "https", "www", "com", "org",
-];
-
-const STOP_ZH: &[&str] = &[
-    "我们", "你们", "他们", "这个", "那个", "这些", "那些", "一个", "一种", "可以", "可能",
-    "如何", "为什么", "什么", "怎么", "就是", "不是", "已经", "没有", "进行", "通过", "关于",
-    "以及", "或者", "因为", "所以", "如果", "但是", "还是", "需要", "开始", "使用", "非常",
-    "文章", "内容", "今天", "分享", "阅读", "精选", "更新", "更多", "查看", "全文", "原文",
-];
-
-fn is_cjk(c: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&c)
-}
-
-/// Fast bilingual tokenizer: lowercase ASCII words + CJK character bigrams.
-pub(crate) fn tokenize(text: &str) -> HashMap<String, f64> {
-    let mut counts: HashMap<String, f64> = HashMap::new();
-    let stop_en: HashSet<&str> = STOP_EN.iter().copied().collect();
-    let stop_zh: HashSet<&str> = STOP_ZH.iter().copied().collect();
-
-    let mut ascii_buf = String::new();
-    let mut cjk_run: Vec<char> = Vec::new();
-
-    let flush_ascii = |buf: &mut String, map: &mut HashMap<String, f64>| {
-        if buf.len() >= 2 && !buf.chars().all(|c| c.is_ascii_digit()) && !stop_en.contains(buf.as_str()) {
-            *map.entry(buf.clone()).or_insert(0.0) += 1.0;
-        }
-        buf.clear();
-    };
-
-    let flush_cjk = |run: &mut Vec<char>, map: &mut HashMap<String, f64>| {
-        if run.len() >= 2 {
-            for w in run.windows(2) {
-                let gram: String = w.iter().collect();
-                if !stop_zh.contains(gram.as_str()) {
-                    *map.entry(gram).or_insert(0.0) += 1.0;
-                }
-            }
-        }
-        run.clear();
-    };
-
-    for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if !cjk_run.is_empty() {
-                flush_cjk(&mut cjk_run, &mut counts);
-            }
-            ascii_buf.push(ch.to_ascii_lowercase());
-        } else if is_cjk(ch) {
-            if !ascii_buf.is_empty() {
-                flush_ascii(&mut ascii_buf, &mut counts);
-            }
-            cjk_run.push(ch);
-        } else {
-            if !ascii_buf.is_empty() {
-                flush_ascii(&mut ascii_buf, &mut counts);
-            }
-            if !cjk_run.is_empty() {
-                flush_cjk(&mut cjk_run, &mut counts);
-            }
-        }
-    }
-    if !ascii_buf.is_empty() {
-        flush_ascii(&mut ascii_buf, &mut counts);
-    }
-    if !cjk_run.is_empty() {
-        flush_cjk(&mut cjk_run, &mut counts);
-    }
-
-    // Sublinear TF scaling
-    for v in counts.values_mut() {
-        *v = 1.0 + v.ln();
-    }
-    counts
-}
-
-pub(crate) fn cosine_sim(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let mut dot = 0.0;
-    for (k, v) in small {
-        if let Some(bv) = large.get(k) {
-            dot += v * bv;
-        }
-    }
-    if dot <= 0.0 {
-        return 0.0;
-    }
-    let norm_a = a.values().map(|v| v * v).sum::<f64>().sqrt();
-    let norm_b = b.values().map(|v| v * v).sum::<f64>().sqrt();
-    if norm_a <= 1e-9 || norm_b <= 1e-9 {
-        0.0
-    } else {
-        (dot / (norm_a * norm_b)).clamp(0.0, 1.0)
-    }
-}
-
-pub(crate) fn event_strength(event_type: &str, value: f64) -> f64 {
-    match event_type {
-        "highlight" => 3.0,
-        "bookmark" => 2.2,
-        "more_like" => 2.4,
-        "complete" => 2.0,
-        "later" => 1.3,
-        "tts" => 1.2,
-        "dwell" => {
-            // Smooth log curve for dwell seconds (15s..1200s)
-            let secs = value.clamp(0.0, 1200.0);
-            if secs < 15.0 {
-                0.0
-            } else {
-                ((secs / 30.0).ln_1p() * 0.85).min(2.2)
-            }
-        }
-        "open" => 0.45,
-        "skip" => -0.9,
-        "not_interested" => -3.5,
-        _ => 0.2,
-    }
+    link: Option<String>,
+    has_transcript: bool,
 }
 
 pub fn record_event(
@@ -200,6 +77,7 @@ pub fn record_event(
         value,
         meta_text.trim(),
     )?;
+    state.invalidate_stream_profile_cache();
     Ok(json!({ "ok": true }))
 }
 
@@ -212,214 +90,55 @@ pub fn recommend_for_you(
 ) -> Result<Value> {
     let t0 = Instant::now();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let now_sec = now_ms / 1000;
     let limit = limit.clamp(6, 40);
-
-    // 1. Gather local data (RSS articles up to 600, highlights, behavior events, SubCast episodes up to 180, Books)
-    let (articles, highlights, events, memory_markdown) = {
-        let db = state.rss_db.lock();
-        let arts = db.list_articles(None, None, None, None, false, false, None, 600)?;
-        let hls = db.list_highlights(None, None).unwrap_or_default();
-        let evs = db.list_recent_behavior_events(90, 1000).unwrap_or_default();
-        let mem = db.get_sip_settings().ai_memory_markdown;
-        (arts, hls, evs, mem)
-    };
-    let episodes = {
-        let conn = state.subcast.db.lock();
-        sc_db::recent_episodes(&conn, 180).unwrap_or_default()
-    };
-    let books = state.book_db.lock().list_books().unwrap_or_default();
-
-    // Build lookup map of article titles/summaries for behavior event enrichment
-    let mut item_text_map: HashMap<String, String> = HashMap::new();
-    for a in &articles {
-        let txt = format!(
-            "{} {} {} {}",
-            a.title,
-            a.title_zh.as_deref().unwrap_or(""),
-            a.rewrite_title.as_deref().unwrap_or(""),
-            a.summary
-        );
-        item_text_map.insert(a.id.clone(), txt);
-    }
-    for ep in &episodes {
-        let txt = format!(
-            "{} {} {}",
-            ep.title,
-            ep.show_title.as_deref().unwrap_or(""),
-            ep.notes.as_deref().unwrap_or("").chars().take(240).collect::<String>()
-        );
-        item_text_map.insert(ep.id.clone(), txt);
-    }
-    for bk in &books {
-        let txt = format!("{} {} {}", bk.title, bk.author, bk.current_chapter);
-        item_text_map.insert(bk.id.clone(), txt);
-    }
-
-    // 2. Build User Interest Profile (TF-weighted vector), Source Affinity, Kind Preference, Negative Guards
-    let mut profile_vec: HashMap<String, f64> = HashMap::new();
-    let mut source_pos: HashMap<String, f64> = HashMap::new();
-    let mut source_neg: HashMap<String, f64> = HashMap::new();
-    let mut source_has_hl: HashSet<String> = HashSet::new();
-    let mut excluded_items: HashSet<String> = HashSet::new();
-    let mut penalized_sources_hard: HashSet<String> = HashSet::new();
-    let mut penalized_sources_soft: HashSet<String> = HashSet::new();
-    let mut kind_counts: HashMap<&str, f64> = HashMap::from([("article", 2.0), ("media", 1.2), ("book", 1.2)]);
-    let mut signal_count: usize = 0;
-
-    // 2a. Highlights (strongest personal signal)
-    for hl in &highlights {
-        let age_days = ((now_ms - hl.created_at).max(0) as f64) / 86_400_000.0;
-        let decay = (-0.015 * age_days).exp();
-        let w = 3.0 * decay;
-        let text = format!("{} {} {}", hl.source_title, hl.quote_orig, hl.note);
-        for (tok, tf) in tokenize(&text) {
-            *profile_vec.entry(tok).or_insert(0.0) += tf * w;
-        }
-        if !hl.source_id.is_empty() {
-            source_has_hl.insert(hl.source_id.clone());
-            *source_pos.entry(hl.source_id.clone()).or_insert(0.0) += w;
-        }
-        match hl.source_kind.as_str() {
-            "article" => *kind_counts.entry("article").or_insert(0.0) += 1.5 * decay,
-            "media" => *kind_counts.entry("media").or_insert(0.0) += 1.5 * decay,
-            "book" => *kind_counts.entry("book").or_insert(0.0) += 1.5 * decay,
-            _ => {}
-        }
-        signal_count += 1;
-    }
-
-    // 2b. Implicit & Explicit Behavior Events
-    let hours_72_ms = 72_i64 * 3_600_000;
-    for ev in &events {
-        let age_days = ((now_ms - ev.created_at).max(0) as f64) / 86_400_000.0;
-        let decay = (-0.025 * age_days).exp();
-        let strength = event_strength(&ev.event_type, ev.value);
-        if ev.event_type == "not_interested" {
-            excluded_items.insert(ev.item_id.clone());
-            if !ev.source_id.is_empty() && (now_ms - ev.created_at) <= hours_72_ms {
-                penalized_sources_hard.insert(ev.source_id.clone());
-            }
-        } else if ev.event_type == "skip" && !ev.source_id.is_empty() && (now_ms - ev.created_at) <= hours_72_ms {
-            penalized_sources_soft.insert(ev.source_id.clone());
-        }
-
-        if strength > 0.0 {
-            let w = strength * decay;
-            let text = if !ev.meta_text.is_empty() {
-                ev.meta_text.as_str()
-            } else {
-                item_text_map.get(&ev.item_id).map(String::as_str).unwrap_or("")
-            };
-            if !text.is_empty() {
-                for (tok, tf) in tokenize(text) {
-                    *profile_vec.entry(tok).or_insert(0.0) += tf * w;
-                }
-            }
-            if !ev.source_id.is_empty() {
-                *source_pos.entry(ev.source_id.clone()).or_insert(0.0) += w;
-            }
-            match ev.item_kind.as_str() {
-                "article" => *kind_counts.entry("article").or_insert(0.0) += w * 0.6,
-                "media" => *kind_counts.entry("media").or_insert(0.0) += w * 0.6,
-                "book" => *kind_counts.entry("book").or_insert(0.0) += w * 0.6,
-                _ => {}
-            }
-            signal_count += 1;
-        } else if strength < 0.0 {
-            let w = strength.abs() * decay;
-            if !ev.source_id.is_empty() {
-                *source_neg.entry(ev.source_id.clone()).or_insert(0.0) += w;
-            }
-            signal_count += 1;
-        }
-    }
-
-    // 2c. Existing Bookmarks & Actively Reading Books enrich profile immediately
-    let mut reading_book_titles: Vec<(String, HashMap<String, f64>)> = Vec::new();
-    for a in &articles {
-        if a.is_bookmarked {
-            let txt = format!("{} {}", a.title, a.summary);
-            for (tok, tf) in tokenize(&txt) {
-                *profile_vec.entry(tok).or_insert(0.0) += tf * 1.4;
-            }
-            *source_pos.entry(a.source_id.clone()).or_insert(0.0) += 1.4;
-            signal_count += 1;
-        }
-    }
-    for bk in &books {
-        if bk.status == "reading" || bk.reading_seconds > 120 {
-            let txt = format!("{} {} {}", bk.title, bk.author, bk.current_chapter);
-            let toks = tokenize(&txt);
-            for (tok, tf) in &toks {
-                *profile_vec.entry(tok.clone()).or_insert(0.0) += tf * 1.5;
-            }
-            reading_book_titles.push((bk.title.clone(), toks));
-            signal_count += 1;
-        }
-    }
-
-    // 2d. User-authored Markdown Reading Memory (MEMORY.md) positive & negative topic vectors
-    let (memory_pos_vec, memory_neg_vec) = parse_memory_vectors(&memory_markdown);
-    if !memory_pos_vec.is_empty() {
-        for (tok, tf) in &memory_pos_vec {
-            *profile_vec.entry(tok.clone()).or_insert(0.0) += tf * 3.6;
-        }
-        signal_count += 10;
-    }
-
-    // Keep top 160 profile terms for crisp cosine similarity
-    let mut prof_pairs: Vec<(String, f64)> = profile_vec.into_iter().collect();
-    prof_pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    prof_pairs.truncate(160);
-    let top_topics: Vec<String> = prof_pairs
-        .iter()
-        .take(8)
-        .map(|(k, _)| k.clone())
-        .collect();
-    let user_profile: HashMap<String, f64> = prof_pairs.into_iter().collect();
-
-    let cold_start = signal_count < 18;
-    let total_kind: f64 = kind_counts.values().sum::<f64>().max(1.0);
-
-    // 3. Assemble Candidate Pool across RSS Articles, SubCast Episodes, and Books
     let mut candidates: Vec<Candidate> = Vec::new();
-    let allow_article = kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("article");
-    let allow_media = kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("media");
-    let allow_book = kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("book");
+    let allow_article =
+        kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("article");
+    let allow_media =
+        kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("media");
+    let allow_book =
+        kind_filter.is_none() || kind_filter == Some("all") || kind_filter == Some("book");
 
     // Track 7-day source posting volume to gently dampen ultra-noisy feeds
+    let articles = if allow_article {
+        state
+            .rss_read()
+            .list_articles(Some("all"), None, None, None, false, true, None, 500)?
+    } else {
+        Vec::new()
+    };
+    let books = state.book_db.lock().list_books().unwrap_or_default();
+    let profile = ReadingProfile::load(state, &books, now_ms);
+    let signal_count = profile.signal_count;
+    let cold_start = signal_count < 18;
+    let total_kind = profile.kind_counts.values().sum::<f64>().max(1.0);
+    let top_topics = &profile.top_topics;
+    let user_profile = &profile.user_profile;
     let week_ago_ms = now_ms - 7_i64 * 86_400_000;
     let mut source_week_freq: HashMap<String, usize> = HashMap::new();
     for a in &articles {
-        if a.published_ts >= week_ago_ms {
+        if normalize_ts_ms(a.published_ts) >= week_ago_ms {
             *source_week_freq.entry(a.source_id.clone()).or_insert(0) += 1;
         }
     }
 
     if allow_article {
         for a in &articles {
-            if excluded_items.contains(&a.id) {
-                continue;
-            }
-            // Prefer unread items (but allow bookmarked or recent high-value items with lower weight)
-            if a.is_read && !a.is_bookmarked {
+            if profile.excludes("article", &a.id) {
                 continue;
             }
             let text = format!(
                 "{} {} {} {}",
-                a.rewrite_title.as_deref().unwrap_or(&a.title),
+                a.rewrite_title.as_deref().unwrap_or(""),
                 a.title_zh.as_deref().unwrap_or(""),
-                a.source_name,
+                a.title,
                 a.summary
             );
-            let len_chars = a.summary.chars().count() + a.content_html.as_deref().map(|s| s.len() / 3).unwrap_or(0);
-            let pub_ms = if a.published_ts > 0 && a.published_ts < 10_000_000_000 {
-                a.published_ts * 1000
-            } else {
-                a.published_ts
-            };
+            let len_chars = a.summary.chars().count()
+                + a.content_html.as_deref().map(|s| s.len() / 3).unwrap_or(0);
+            let pub_ms = normalize_ts_ms(a.published_ts);
             candidates.push(Candidate {
+                link: Some(a.link.clone()),
                 item: RecommendedItem {
                     id: a.id.clone(),
                     kind: "article".into(),
@@ -443,7 +162,8 @@ pub fn recommend_for_you(
                     action_kind: None,
                     action_url: None,
                 },
-                tokens: tokenize(&text),
+                has_transcript: false,
+                tokens: tokenize_with_concepts(&text),
                 length_chars: len_chars,
                 is_qiaomu_curated: a.origin == "qiaomu",
                 base_score: 0.0,
@@ -454,8 +174,8 @@ pub fn recommend_for_you(
     }
 
     if allow_media {
-        for ep in &episodes {
-            if excluded_items.contains(&ep.id) || ep.watched_override.as_deref() == Some("done") {
+        for (ep, favorite) in episode_query::unread_recommendations(state)? {
+            if profile.excludes("media", &ep.id) {
                 continue;
             }
             let summary = ep
@@ -472,12 +192,13 @@ pub fn recommend_for_you(
                 ep.show_title.as_deref().unwrap_or(""),
                 summary
             );
-            let pub_ms = ep.published.unwrap_or(now_sec) * 1000;
+            let pub_ms = ep.published.map(normalize_ts_ms).unwrap_or(0);
             let progress = match (ep.duration, ep.progress) {
                 (Some(d), p) if d > 0.0 => (p as f64 / d).clamp(0.0, 1.0),
                 _ => 0.0,
             };
             candidates.push(Candidate {
+                link: ep.link.clone(),
                 item: RecommendedItem {
                     id: ep.id.clone(),
                     kind: "media".into(),
@@ -491,8 +212,8 @@ pub fn recommend_for_you(
                     duration_sec: ep.duration.map(|d| d.round() as i64),
                     progress,
                     has_rewrite: ep.deep,
-                    has_translation: ep.has_transcript,
-                    is_bookmarked: false,
+                    has_translation: false,
+                    is_bookmarked: favorite,
                     score: 0.0,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
@@ -501,7 +222,8 @@ pub fn recommend_for_you(
                     action_kind: None,
                     action_url: None,
                 },
-                tokens: tokenize(&text),
+                has_transcript: ep.has_transcript,
+                tokens: tokenize_with_concepts(&text),
                 length_chars: 1800,
                 is_qiaomu_curated: false,
                 base_score: 0.0,
@@ -513,26 +235,43 @@ pub fn recommend_for_you(
 
     if allow_book {
         for bk in &books {
-            if excluded_items.contains(&bk.id) || bk.status == "finished" {
+            if profile.excludes("book", &bk.id) || bk.status == "finished" {
                 continue;
             }
             let summary = if !bk.current_chapter.is_empty() {
-                format!("上次读到：{} · {}%", bk.current_chapter, (bk.progress_fraction * 100.0).round() as i64)
+                format!(
+                    "上次读到：{} · {}%",
+                    bk.current_chapter,
+                    (bk.progress_fraction * 100.0).round() as i64
+                )
             } else {
-                format!("{} · {} 格式电子书，随时沉浸精读", if bk.author.is_empty() { "书架藏书" } else { &bk.author }, bk.format.to_uppercase())
+                format!(
+                    "{} · {} 格式电子书，随时沉浸精读",
+                    if bk.author.is_empty() {
+                        "书架藏书"
+                    } else {
+                        &bk.author
+                    },
+                    bk.format.to_uppercase()
+                )
             };
             let text = format!("{} {} {}", bk.title, bk.author, bk.current_chapter);
             candidates.push(Candidate {
+                link: None,
                 item: RecommendedItem {
                     id: bk.id.clone(),
                     kind: "book".into(),
                     source_id: format!("book:{}", bk.id),
-                    source_name: if bk.author.is_empty() { "书架".into() } else { bk.author.clone() },
+                    source_name: if bk.author.is_empty() {
+                        "书架".into()
+                    } else {
+                        bk.author.clone()
+                    },
                     title: bk.title.clone(),
                     title_zh: None,
                     summary,
                     cover: bk.cover_path.clone(),
-                    published_ts: bk.last_read_at.max(bk.added_at),
+                    published_ts: normalize_ts_ms(bk.last_read_at.max(bk.added_at)),
                     duration_sec: None,
                     progress: bk.progress_fraction,
                     has_rewrite: false,
@@ -546,7 +285,8 @@ pub fn recommend_for_you(
                     action_kind: None,
                     action_url: None,
                 },
-                tokens: tokenize(&text),
+                has_transcript: false,
+                tokens: tokenize_with_concepts(&text),
                 length_chars: 3000,
                 is_qiaomu_curated: false,
                 base_score: 0.0,
@@ -566,11 +306,12 @@ pub fn recommend_for_you(
         exclude_ids,
     );
     for ext in external_cands {
-        if excluded_items.contains(&ext.id) {
+        if profile.excludes(&ext.kind, &ext.id) {
             continue;
         }
         let seen_flag = exclude_ids.contains(&ext.id);
         candidates.push(Candidate {
+            link: Some(ext.action_url.clone()),
             item: RecommendedItem {
                 id: ext.id,
                 kind: ext.kind,
@@ -594,7 +335,8 @@ pub fn recommend_for_you(
                 action_kind: Some(ext.action_kind),
                 action_url: Some(ext.action_url),
             },
-            tokens: tokenize(&ext.corpus_text),
+            tokens: tokenize_with_concepts(&ext.corpus_text),
+            has_transcript: false,
             length_chars: 1400,
             is_qiaomu_curated: false,
             base_score: 0.0,
@@ -633,17 +375,20 @@ pub fn recommend_for_you(
 
     // 5. Score every candidate
     for c in &mut candidates {
-        let pos = source_pos.get(&c.item.source_id).copied().unwrap_or(0.0);
-        let neg = source_neg.get(&c.item.source_id).copied().unwrap_or(0.0);
+        let pos = profile
+            .source_pos
+            .get(&c.item.source_id)
+            .copied()
+            .unwrap_or(0.0);
         let prior = if c.is_qiaomu_curated { 0.62 } else { 0.55 };
         // Bayesian smoothed source affinity
-        let w_source = ((prior * 3.0 + pos) / (3.0 + pos + neg * 1.4)).clamp(0.08, 1.0);
+        let w_source = ((prior * 3.0 + pos) / (3.0 + pos)).clamp(0.08, 1.0);
 
         let sim_topic = if cold_start && user_profile.is_empty() {
             0.45
         } else {
             // Boost cosine slightly so meaningful overlap (0.15-0.45) maps cleanly to [0.35, 1.0]
-            (cosine_sim(&c.tokens, &user_profile) * 2.4).clamp(0.0, 1.0)
+            (cosine_sim(&c.tokens, user_profile) * 2.4).clamp(0.0, 1.0)
         };
 
         // Preferred length score (sweet spot: 400..4000 chars)
@@ -656,51 +401,60 @@ pub fn recommend_for_you(
         };
 
         // Media kind preference
-        let w_kind = (kind_counts.get(c.item.kind.as_str()).copied().unwrap_or(1.0) / total_kind * 1.8)
+        let w_kind = (profile
+            .kind_counts
+            .get(c.item.kind.as_str())
+            .copied()
+            .unwrap_or(1.0)
+            / total_kind
+            * 1.8)
             .clamp(0.45, 1.0);
 
         // Frequency dampening for hyper-active sources
-        let week_n = source_week_freq.get(&c.item.source_id).copied().unwrap_or(1) as f64;
+        let week_n = source_week_freq
+            .get(&c.item.source_id)
+            .copied()
+            .unwrap_or(1) as f64;
         let w_novelty = (1.0 / (1.0 + (week_n - 5.0).max(0.0) * 0.08)).clamp(0.58, 1.0);
 
         let age_hours = ((now_ms - c.item.published_ts).max(0) as f64) / 3_600_000.0;
         let decay = match c.item.kind.as_str() {
             "article" => (-0.029 * age_hours.min(240.0)).exp().max(0.18),
             "media" => (-0.014 * age_hours.min(360.0)).exp().max(0.25),
-            "book" => if c.item.progress > 0.01 { 0.96 } else { 0.84 },
+            "book" => {
+                if c.item.progress > 0.01 {
+                    0.96
+                } else {
+                    0.84
+                }
+            }
             _ => 0.7,
         };
 
-        let penalty = if penalized_sources_hard.contains(&c.item.source_id) {
+        let penalty = if profile.muted_sources.contains(&c.item.source_id) {
             0.15
-        } else if penalized_sources_soft.contains(&c.item.source_id) {
-            0.45
+        } else {
+            1.
+        };
+        let quality_bonus = if c.item.has_rewrite || c.item.has_translation {
+            1.08
         } else {
             1.0
         };
-
-        let quality_bonus = if c.item.has_rewrite || c.item.has_translation { 1.08 } else { 1.0 };
-
-        let mem_pos_sim = if memory_pos_vec.is_empty() {
-            0.0
-        } else {
-            cosine_sim(&c.tokens, &memory_pos_vec)
-        };
-        let mem_neg_sim = if memory_neg_vec.is_empty() {
-            0.0
-        } else {
-            cosine_sim(&c.tokens, &memory_neg_vec)
-        };
-        let memory_factor = (1.0 + (mem_pos_sim * 0.55).min(0.45))
-            * (1.0 - (mem_neg_sim * 0.85).min(0.75));
-
+        let topic = profile.match_topic(&c.item.id, &c.tokens);
         let raw = if c.item.is_external {
             let ext_base = 0.52 * c.ext_prior + 0.34 * sim_topic + 0.14 * w_kind;
             ext_base * 0.88
         } else if cold_start {
-            (0.45 * w_source + 0.20 * sim_topic + 0.20 * w_novelty + 0.15 * w_kind) * (0.45 + 0.55 * decay)
+            (0.45 * w_source + 0.20 * sim_topic + 0.20 * w_novelty + 0.15 * w_kind)
+                * (0.45 + 0.55 * decay)
         } else {
-            (0.32 * w_source + 0.33 * sim_topic + 0.15 * w_length + 0.10 * w_kind + 0.10 * w_novelty) * (0.35 + 0.65 * decay)
+            (0.32 * w_source
+                + 0.33 * sim_topic
+                + 0.15 * w_length
+                + 0.10 * w_kind
+                + 0.10 * w_novelty)
+                * (0.35 + 0.65 * decay)
         };
 
         // Deterministic per-batch exploration jitter when user clicks "换一批"
@@ -710,161 +464,69 @@ pub fn recommend_for_you(
             0.0
         };
 
-        c.base_score = raw * penalty * quality_bonus * memory_factor + seed_boost;
+        c.base_score = (raw * quality_bonus + seed_boost) * penalty * topic.factor;
         c.item.score = (c.base_score * 100.0).round() / 100.0;
 
-        if c.item.is_external {
+        if topic.liked {
+            c.item.reason_tag = "你想多看的主题".into();
+            c.item.reason_detail = "与你选过「多看这类」的内容主题相近".into();
+        } else if let Some(title) = topic.saved_title {
+            c.item.reason_tag = "延伸阅读".into();
+            c.item.reason_detail = format!(
+                "与你收藏的《{}》主题相近",
+                title.chars().take(52).collect::<String>()
+            );
+        } else if topic.memory >= 0.14 {
+            c.item.reason_tag = "关注领域".into();
+            c.item.reason_detail = "与阅读记忆中列出的关注领域相符".into();
+        } else if c.item.is_external {
+            // 保留发现目录提供的来源、试读或试听说明。
             continue;
-        }
-
-        // Explainable local reason tag
-        let matched_book = if c.item.kind != "book" {
-            reading_book_titles
-                .iter()
-                .find(|(_, toks)| cosine_sim(&c.tokens, toks) >= 0.16)
-                .map(|(t, _)| t.clone())
-        } else {
-            None
-        };
-
-        if let Some(bt) = matched_book {
-            c.item.reason_tag = format!("与《{bt}》呼应");
-            c.item.reason_detail = format!("和你在读的《{bt}》存在主题共鸣");
-        } else if mem_pos_sim >= 0.14 {
-            c.item.reason_tag = "契合阅读记忆".into();
-            c.item.reason_detail = "与你在 MEMORY.md 中定义的关注方向高度契合".into();
         } else if c.item.kind == "book" && c.item.progress > 0.01 {
-            c.item.reason_tag = "继续精读".into();
-            c.item.reason_detail = "书架中正在阅读的好书".into();
+            c.item.reason_tag = "继续阅读".into();
+            c.item.reason_detail = format!("上次读到 {:.0}%，可从原处继续", c.item.progress * 100.);
         } else if c.item.kind == "book" {
-            c.item.reason_tag = "书架好书".into();
-            c.item.reason_detail = "沉淀已久的深度长读".into();
-        } else if source_has_hl.contains(&c.item.source_id) {
+            c.item.reason_tag = "来自书架".into();
+            c.item.reason_detail = "从书架中尚未读完的书里选出".into();
+        } else if let Some((title, _)) = profile
+            .reading_book_titles
+            .iter()
+            .find(|(_, terms)| cosine_sim(&c.tokens, terms) >= 0.16)
+        {
+            c.item.reason_tag = "在读延伸".into();
+            c.item.reason_detail = format!("与你在读的《{title}》主题相近");
+        } else if profile.source_has_hl.contains(&c.item.source_id) {
             c.item.reason_tag = "曾有划线".into();
-            c.item.reason_detail = format!("你曾在「{}」留下过金句划线", c.item.source_name);
-        } else if sim_topic >= 0.42 && !cold_start {
-            c.item.reason_tag = "话题高度契合".into();
-            c.item.reason_detail = "与你近期深度阅读和收藏的主题一致".into();
-        } else if w_source >= 0.72 && !cold_start {
-            c.item.reason_tag = "你常读的来源".into();
-            c.item.reason_detail = format!("你经常完整阅读「{}」", c.item.source_name);
-        } else if c.item.kind == "media" && c.item.has_translation {
-            c.item.reason_tag = "已备双语字幕".into();
-            c.item.reason_detail = "可直接精听与对照阅读".into();
+            c.item.reason_detail = format!("你曾在「{}」的文章中划线", c.item.source_name);
+        } else if sim_topic >= 0.42 && !user_profile.is_empty() {
+            c.item.reason_tag = "话题相近".into();
+            c.item.reason_detail = "与近期阅读记录中的主题相近".into();
+        } else if c.has_transcript {
+            c.item.reason_tag = "已有字幕".into();
+            c.item.reason_detail = "播放时可对照字幕阅读".into();
         } else if c.item.has_rewrite {
-            c.item.reason_tag = "精选深读".into();
-            c.item.reason_detail = "已附中文精编改写".into();
-        } else {
-            c.item.reason_tag = "新鲜高质".into();
-            c.item.reason_detail = "近期发布且来源口碑稳定".into();
-        }
-    }
-
-    // 6. Session Exclusion + MMR Diversity Reranking (max 2/source) + Balanced External Discovery Mix
-    let fresh_count = candidates.iter().filter(|c| !c.seen_in_session).count();
-    let cycled = !exclude_ids.is_empty() && fresh_count < limit;
-
-    let mut remaining: Vec<usize> = if fresh_count >= limit {
-        (0..candidates.len())
-            .filter(|&i| !candidates[i].seen_in_session)
-            .collect()
-    } else {
-        // Prioritize remaining unseen items first, then fill with newly shuffled seen items
-        for c in &mut candidates {
-            if c.seen_in_session {
-                c.base_score *= 0.62;
-            }
-        }
-        (0..candidates.len()).collect()
-    };
-
-    let local_avail = remaining
-        .iter()
-        .filter(|&&i| !candidates[i].item.is_external)
-        .count();
-    let max_external_in_batch = if local_avail >= limit {
-        (limit / 3).max(4)
-    } else {
-        // When local items run thin (e.g. few books or feeds), let external discovery fill the rest seamlessly
-        limit
-    };
-
-    remaining.sort_by(|&a, &b| {
-        candidates[b]
-            .base_score
-            .partial_cmp(&candidates[a].base_score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    let mut selected_indices: Vec<usize> = Vec::with_capacity(limit);
-    let mut source_picked: HashMap<String, usize> = HashMap::new();
-    let mut external_picked: usize = 0;
-    let alpha = 0.72;
-
-    while selected_indices.len() < limit && !remaining.is_empty() {
-        let slot = selected_indices.len();
-        let is_serendipity_slot = slot >= 3 && slot % 4 == 3;
-        let prefer_external_slot =
-            external_picked < max_external_in_batch && slot >= 2 && slot % 3 == 2;
-
-        let mut best_pos: Option<usize> = None;
-        let mut best_val = f64::NEG_INFINITY;
-
-        for (pos, &idx) in remaining.iter().enumerate() {
-            let cand = &candidates[idx];
-            if source_picked.get(&cand.item.source_id).copied().unwrap_or(0) >= 2 {
-                continue;
-            }
-            if cand.item.is_external
-                && external_picked >= max_external_in_batch
-                && remaining.iter().any(|&r| !candidates[r].item.is_external && source_picked.get(&candidates[r].item.source_id).copied().unwrap_or(0) < 2)
-            {
-                continue;
-            }
-            let max_sim = selected_indices
-                .iter()
-                .map(|&s| cosine_sim(&cand.tokens, &candidates[s].tokens))
-                .fold(0.0_f64, f64::max);
-
-            let mut mmr_val = if is_serendipity_slot {
-                0.45 * cand.base_score + 0.55 * (1.0 - max_sim)
+            c.item.reason_tag = "附有精读".into();
+            c.item.reason_detail = "可打开精读查看要点".into();
+        } else if c.item.kind == "media" {
+            c.item.reason_tag = if c.item.progress > 0. {
+                "继续播放"
             } else {
-                alpha * cand.base_score - (1.0 - alpha) * max_sim
-            };
-            if prefer_external_slot && cand.item.is_external {
-                mmr_val += 0.28;
+                "尚未播放"
             }
-
-            if mmr_val > best_val {
-                best_val = mmr_val;
-                best_pos = Some(pos);
+            .into();
+            c.item.reason_detail = c.item.source_name.clone();
+        } else {
+            c.item.reason_tag = if age_hours <= 24. {
+                "最近更新"
+            } else {
+                "未读文章"
             }
+            .into();
+            c.item.reason_detail = format!("来自「{}」的未读文章", c.item.source_name);
         }
-
-        let Some(pos) = best_pos else {
-            break;
-        };
-        let chosen_idx = remaining.remove(pos);
-        if candidates[chosen_idx].item.is_external {
-            external_picked += 1;
-        } else if is_serendipity_slot {
-            candidates[chosen_idx].item.serendipity = true;
-            if candidates[chosen_idx].item.kind != "book" {
-                candidates[chosen_idx].item.reason_tag = "换个口味看看".into();
-                candidates[chosen_idx].item.reason_detail = "探索槽位 · 打破信息茧房的优质内容".into();
-            }
-        }
-        *source_picked
-            .entry(candidates[chosen_idx].item.source_id.clone())
-            .or_insert(0) += 1;
-        selected_indices.push(chosen_idx);
     }
 
-    let items: Vec<RecommendedItem> = selected_indices
-        .into_iter()
-        .map(|i| candidates[i].item.clone())
-        .collect();
-
+    let (items, cycled) = select_batch(candidates, limit, exclude_ids);
     Ok(json!({
         "items": items,
         "coldStart": cold_start,
@@ -876,78 +538,97 @@ pub fn recommend_for_you(
     }))
 }
 
-fn is_negative_memory_heading(line: &str) -> bool {
-    let lower = line.to_lowercase();
-    lower.contains("不想看")
-        || lower.contains("降权")
-        || lower.contains("排除")
-        || lower.contains("屏蔽")
-        || lower.contains("避开")
-        || lower.contains("avoid")
-        || lower.contains("exclude")
-        || lower.contains("mute")
+// 同一长标题跨源转载只留一条。短标题（如「周报」）按实际链接区分。
+fn title_key(item: &RecommendedItem) -> Option<(String, String)> {
+    let text: String = item
+        .title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    (text.chars().count() >= 8).then(|| (item.kind.clone(), text))
 }
 
-/// Parses user-authored Markdown reading memory into positive interest tokens and negative dampen tokens.
-pub fn parse_memory_vectors(markdown: &str) -> (HashMap<String, f64>, HashMap<String, f64>) {
-    if markdown.trim().is_empty() {
-        return (HashMap::new(), HashMap::new());
+fn select_batch(
+    mut candidates: Vec<Candidate>,
+    limit: usize,
+    exclude_ids: &HashSet<String>,
+) -> (Vec<RecommendedItem>, bool) {
+    candidates.sort_by(|a, b| {
+        a.seen_in_session
+            .cmp(&b.seen_in_session)
+            .then_with(|| a.item.is_external.cmp(&b.item.is_external))
+            .then_with(|| b.base_score.total_cmp(&a.base_score))
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
+    let mut titles = HashSet::new();
+    let mut urls = HashSet::new();
+    candidates.retain(|c| {
+        if let Some(url) = c
+            .link
+            .as_deref()
+            .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+        {
+            if !urls.insert(url.to_owned()) {
+                return false;
+            }
+        }
+        title_key(&c.item).is_none_or(|key| titles.insert(key))
+    });
+    let fresh = candidates.iter().take_while(|c| !c.seen_in_session).count();
+    let cycled = !exclude_ids.is_empty() && fresh < limit;
+    let mut remaining: Vec<_> = (0..if cycled { candidates.len() } else { fresh }).collect();
+    let mut items = Vec::with_capacity(limit);
+    let mut picked: HashMap<&str, usize> = HashMap::new();
+    let mut outside = 0;
+    let mut similarity = vec![0.0_f64; candidates.len()];
+
+    // 每轮只增量比较刚入选的一篇。单一来源时允许补位，避免用目录挤掉未读订阅。
+    while items.len() < limit && !remaining.is_empty() {
+        let slot = items.len();
+        let local = remaining
+            .iter()
+            .any(|&i| !candidates[i].item.is_external && !candidates[i].seen_in_session);
+        let require_local = local && (slot == 0 || outside >= limit / 3);
+        let explore = slot % 6 == 5;
+        let mut best = None;
+        let mut best_score = f64::NEG_INFINITY;
+        for (pos, &i) in remaining.iter().enumerate() {
+            let c = &candidates[i];
+            if require_local && c.item.is_external {
+                continue;
+            }
+            let count = picked
+                .get(c.item.source_id.as_str())
+                .copied()
+                .unwrap_or_default();
+            let diversity = if explore { 0.48 } else { 0.22 };
+            let repeat = if c.seen_in_session { 1.5 } else { 0. };
+            let score =
+                c.base_score - diversity * similarity[i] - (count as f64 * 0.08).min(0.32) - repeat;
+            if score > best_score {
+                best_score = score;
+                best = Some(pos);
+            }
+        }
+        let Some(pos) = best else {
+            break;
+        };
+        let i = remaining.swap_remove(pos);
+        let chosen = &candidates[i];
+        let mut item = chosen.item.clone();
+        if item.is_external {
+            outside += 1;
+        }
+        item.serendipity |= explore;
+        *picked.entry(&chosen.item.source_id).or_default() += 1;
+        items.push(item);
+        if items.len() < limit {
+            for &j in &remaining {
+                similarity[j] =
+                    similarity[j].max(cosine_sim(&chosen.tokens, &candidates[j].tokens));
+            }
+        }
     }
-    let mut pos_buf = String::new();
-    let mut neg_buf = String::new();
-    let mut in_negative = false;
-    let mut in_style_only = false;
-
-    for raw_line in markdown.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with("<!--") {
-            continue;
-        }
-        if line.starts_with('#') {
-            in_negative = is_negative_memory_heading(line);
-            let lower = line.to_lowercase();
-            in_style_only = !in_negative
-                && (lower.contains("伴读")
-                    || lower.contains("回答风格")
-                    || lower.contains("翻译")
-                    || lower.contains("生词"));
-            continue;
-        }
-        if in_style_only {
-            continue;
-        }
-        if in_negative {
-            neg_buf.push(' ');
-            neg_buf.push_str(line);
-        } else {
-            pos_buf.push(' ');
-            pos_buf.push_str(line);
-        }
-    }
-
-    (tokenize(&pos_buf), tokenize(&neg_buf))
-}
-
-#[cfg(test)]
-mod memory_tests {
-    use super::*;
-
-    #[test]
-    fn parse_memory_vectors_splits_positive_negative_and_ignores_style_sections() {
-        let md = r#"
-# 我的阅读记忆
-## 关注领域
-- AI Agent 工程实践、Rust 原生开发
-## 不想看 / 降权方向
-- 标题党情绪宣泄、低密度软文
-## 伴读与回答风格
-- 先给结论再给证据
-"#;
-        let (pos, neg) = parse_memory_vectors(md);
-        assert!(pos.contains_key("agent"));
-        assert!(pos.contains_key("rust"));
-        assert!(!pos.contains_key("结论"));
-        assert!(neg.contains_key("软文") || neg.contains_key("宣泄"));
-        assert!(!neg.contains_key("rust"));
-    }
+    (items, cycled)
 }

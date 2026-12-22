@@ -1,7 +1,7 @@
 # docs/
 > L2 | Parent: ../AGENTS.md
 
-RELEASING.md: Sip 发布、Apple 公证与 Windows 成品验证手册。说明三端并行构建、候选包预备、公证与差分缓存验收、续跑和官网同步。
+RELEASING.md: Sip 发布、Apple 公证与 Windows 成品验证手册。说明四语更新日志、三端并行构建、候选包预备、公证与差分缓存验收、续跑和官网同步。
 UX_REVIEW_RUBRIC.md: Sip 屏幕与交互 UX 审查清单（按耗时分层反馈、静默退场、折叠箭头居左、Modal×Toast 层级、文案零夸大与直达补齐）。
 images/hero-workspace.webp: README 主图，三栏双语精读 + AI 对话内嵌可缩放思维导图 Artifact（2400×1543）。
 images/daily-briefing.webp: 「今日细品」每日 3+10 杂志简报截图（2400×1543）。

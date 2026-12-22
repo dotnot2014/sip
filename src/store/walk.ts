@@ -1,13 +1,14 @@
 /**
- * [INPUT]: 热门划线复用原生缓存。sipApi 提供推荐、单集、生词、热门榜。appStore 与 bookStore 提供订阅、书摘和书目。
- * [OUTPUT]: 漫步生词与查词卡共用收藏状态。walk 保留原题与译题，提供 cursor 游标与 canPrevious/canForward 双向历史漫游。书摘先抽书再抽句，回避最近的书。旧响应不覆盖新筛选。
+ * [INPUT]: aiMemoryPrompt 提供主题评分。format 判断收听完成状态。热门划线复用原生缓存。sipApi 提供推荐、单集、生词、热门榜。appStore 与 bookStore 提供订阅、书摘和书目。
+ * [OUTPUT]: 文章与播客过滤已读和已听完项，优先抽未遇内容，按记忆加权。漫步生词与查词卡共用收藏状态。walk 保留原题与译题，提供 cursor 游标与 canPrevious/canForward 双向历史漫游。书摘先抽书再抽句，回避最近的书。旧响应不覆盖新筛选。
  * [POS]: 只保存当前会话的浏览记录。选择内容不触发播放、已读或复习评分。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import { sipApi } from "../api/client";
 import { highlights, mediaShows, sipSettings, vocabBook } from "./appStore";
-import { scoreTextByMemory } from "../utils/aiMemoryPrompt";
+import { compileMemoryScorer } from "../utils/aiMemoryPrompt";
+import { isEpisodeWatched } from "../utils/format";
 import { books, reloadWeReadStatus, weReadStatus } from "./bookStore";
 import type { BookItem, HighlightItem, MediaEpisode, VocabWord, WeReadBook, WeReadPopularItem } from "../types";
 
@@ -109,20 +110,11 @@ async function candidates(kind: Kind, previousBook?: string): Promise<Encounter[
       const shows = shuffled(mediaShows().filter((show) => show.kind !== "youtube" && show.kind !== "single"));
       const sources = [...shows.slice(0, 3).map((show) => show.id), undefined];
       for (const showId of sources) {
-        const { episodes } = await sipApi.listEpisodes(showId, 200);
-        const audio = episodes.filter((ep) => ep.audioUrl && !ep.videoId);
-        if (audio.length) {
-          const mem = sipSettings().aiMemoryMarkdown ?? "";
-          const ordered = mem.trim()
-            ? [...audio].sort(
-                (a, b) =>
-                  scoreTextByMemory(`${b.title} ${b.showTitle ?? ""}`, mem) -
-                  scoreTextByMemory(`${a.title} ${a.showTitle ?? ""}`, mem) +
-                  (Math.random() - 0.5) * 1.5,
-              )
-            : audio;
-          return ordered.map((episode) => ({ kind, id: "podcast:" + episode.id, episode }));
-        }
+        const { episodes } = await sipApi.listEpisodes(showId, 200, 0, undefined, undefined, undefined, {
+          playbackFilter: "unread",
+        });
+        const audio = episodes.filter(ep => ep.audioUrl && !ep.videoId && !isEpisodeWatched(ep));
+        if (audio.length) return audio.map(episode => ({ kind, id: "podcast:" + episode.id, episode }));
       }
       return [];
     }
@@ -132,8 +124,9 @@ async function candidates(kind: Kind, previousBook?: string): Promise<Encounter[
         limit: 40,
         seed: Math.floor(Math.random() * 1000000),
       });
-      const local = feed.items.filter((it) => it.kind === "article" && !it.isExternal);
-      const items = local.length ? local : (await sipApi.listArticles({ limit: 80 })).articles;
+      const local = feed.items.filter(it => it.kind === "article" && !it.isExternal && (it.progress ?? 0) < 1);
+      const items = local.length ? local
+        : (await sipApi.listArticles({ limit: 80, onlyUnread: true })).articles.filter(a => !a.isRead);
       return items.map((a) => ({
         kind,
         id: "article:" + a.id,
@@ -147,7 +140,28 @@ async function candidates(kind: Kind, previousBook?: string): Promise<Encounter[
   }
 }
 
-export function createWalk(load = candidates) {
+const memoryScorer = computed(() => compileMemoryScorer(sipSettings().aiMemoryMarkdown));
+
+// 先去重，再抽一次。普通候选权重为 1，限制在 1/4 至 4 倍，保留偶遇机会。
+function drawEncounter(pool: Encounter[], roll: number) {
+  const kind = pool[0]?.kind;
+  const score = kind === "podcast" || kind === "article" ? memoryScorer() : undefined;
+  if (!score || pool.length <= 1) return pool[Math.floor(roll * pool.length)];
+  let total = 0;
+  const cumulative = pool.map(item => {
+    const value = item.kind === "podcast"
+      ? score(`${item.episode.title} ${item.episode.showTitle ?? ""}`)
+      : item.kind === "article"
+        ? score(`${item.title} ${item.titleZh ?? ""} ${item.summary?.slice(0, 240) ?? ""}`)
+        : 0;
+    total += 2 ** Math.max(-2, Math.min(2, value));
+    return total;
+  });
+  const target = roll * total;
+  return pool[cumulative.findIndex(limit => target < limit)];
+}
+
+export function createWalk(load = candidates, random = Math.random) {
   const filter = signal<Filter>("all");
   const trail = signal<Encounter[]>([]);
   const cursor = signal(-1);
@@ -187,23 +201,28 @@ export function createWalk(load = candidates) {
       .forEach((item, index) => last.set(item.kind, index));
     const order =
       mode === "all" ? shuffled(kinds).sort((a, b) => (last.get(a) ?? -1) - (last.get(b) ?? -1)) : [mode];
-    let fallback: Encounter | undefined;
+    const prior = [...past].reverse().find(it => it.kind === "quote");
+    let fallback: Encounter[] | undefined;
     let unavailable = false;
-    let match: Encounter | undefined;
+    let fresh: Encounter[] = [];
     for (const kind of order) {
       try {
-        const prior = [...past].reverse().find(it => it.kind === "quote");
-        const pool = shuffled(await load(kind, prior?.kind === "quote" ? bookKey(prior.book) : undefined));
+        const pool = await load(kind, prior?.kind === "quote" ? bookKey(prior.book) : undefined);
         if (request !== ticket) return;
-        match = pool.find((x) => !recent.has(x.id));
-        if (match) break;
-        fallback ??= pool.find((x) => x.id !== current()?.id) ?? pool[0];
+        if (!pool.length) continue;
+        fresh = pool.filter(item => !recent.has(item.id));
+        if (fresh.length) break;
+        if (!fallback) {
+          const other = pool.filter(item => item.id !== current()?.id);
+          fallback = other.length ? other : pool;
+        }
       } catch {
         if (request !== ticket) return;
         unavailable = true;
       }
     }
-    const chosen = match ?? fallback;
+    const choices = fresh.length ? fresh : fallback;
+    const chosen = choices ? drawEncounter(choices, random()) : undefined;
     if (chosen?.kind === "podcast" && !chosen.episode.notes) {
       // 列表省略简介。只补当前一期，历史里不保存字幕、问答等大字段。
       const detail = await sipApi.getEpisodeDetail(chosen.episode.id).catch(() => null);

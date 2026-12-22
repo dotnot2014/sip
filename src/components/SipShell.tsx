@@ -26,6 +26,7 @@ import {
   articleVersion,
   bootstrapApp,
   cardDeckNavTick,
+  clipArrival,
   closeAiArtifactModal,
   closeImageLightbox,
   closeStreamSearch,
@@ -40,6 +41,7 @@ import {
   mediaPanelVisible,
   isEffectiveMediaView,
   lastClipsTab,
+  linkPlatformFilter,
   initSavedAppearance,
   initSavedUiLanguage,
   lightboxActionTick,
@@ -51,6 +53,10 @@ import {
   notify,
   obsidianSources,
   onboardingOpen,
+  openArticle,
+  openClipsHub,
+  openEpisode,
+  openHighlightFromCommand,
   openSettingsPage,
   openSingleUrlInReader,
   pauseToastTimer,
@@ -60,6 +66,7 @@ import {
   posterDraft,
   readerReturnStack,
   registerDialogEpochReader,
+  reloadFilteredStream,
   resumeToastTimer,
   previewSession,
   returnFromPreview,
@@ -126,6 +133,7 @@ import { ReadAloudMiniBar } from "./ReadAloudMiniBar";
 import { BriefingPictorialDialog } from "./BriefingPictorialDialog";
 import { openActivityCenter } from "../store/activity";
 import {
+  initGlobalClipNotifications,
   triggerGlobalClipboardClip,
   triggerGlobalClipboardOpen,
 } from "../utils/globalClipper";
@@ -197,11 +205,13 @@ export function SipShell(props: PosterOptions = {}) {
   let lastMagicClipUrl = "";
   let magicClipTimer: ReturnType<typeof setTimeout> | null = null;
   let prevLifecycle = lifecycle();
+  const stopClipNoticeListener = initGlobalClipNotifications();
   cleanup(() => {
     if (magicClipTimer) {
       clearTimeout(magicClipTimer);
       magicClipTimer = null;
     }
+    stopClipNoticeListener();
     unregisterAllGlobalShortcuts();
   });
 
@@ -211,6 +221,15 @@ export function SipShell(props: PosterOptions = {}) {
     } catch {
       // ignore in headless or unsupported environments
     }
+  }
+
+  function revealMainWindowForClip() {
+    dismissToast();
+    commandOpen.set(false);
+    if (lightboxActive()) {
+      closeImageLightbox();
+    }
+    focusMainWindow();
   }
 
   function toggleMainWindowVisibility() {
@@ -247,7 +266,7 @@ export function SipShell(props: PosterOptions = {}) {
         void triggerGlobalClipboardClip({
           notify,
           saveSnippet: async (text: string) => {
-            await saveHighlight(
+            const created = await saveHighlight(
               {
                 sourceKind: "web_clip",
                 sourceId: `clip-${Date.now()}`,
@@ -259,17 +278,25 @@ export function SipShell(props: PosterOptions = {}) {
                 note: "",
                 color: "amber",
               },
-              "已收入随手闪念到金句本"
+              ""
             );
+            if (!created) {
+              throw new Error("保存闪念失败");
+            }
+            return { id: created.id, quoteOrig: created.quoteOrig };
           },
           subscribeMediaUrl: async (url: string) => {
-            await subscribeSmart(url, "media", undefined, false);
+            const res = await subscribeSmart(url, "media", undefined, false, true);
             const ch = activeChannel();
             if (ch.mode === "clips" || (ch.mode === "media" && (ch.collection === "imported" || ch.collection === "link"))) {
               void loadCurrentStream(false);
             } else if (!isClipsHubChannel(ch)) {
               lastClipsTab.set({ kind: "all" });
             }
+            if (res?.kind === "media") {
+              return { showId: res.showId, episodeId: res.episodeId, title: res.title };
+            }
+            return null;
           },
           onClippedResult: (res) => {
             if (res.sources) obsidianSources.set(res.sources);
@@ -294,6 +321,53 @@ export function SipShell(props: PosterOptions = {}) {
           },
           onClippedFolderReady: async () => {
             await sipApi.listObsidianSources().catch(() => {});
+          },
+          onOpenClippedArticle: async (res) => {
+            revealMainWindowForClip();
+            clipArrival.set(null);
+            if (res.source?.id) {
+              await selectChannel({
+                mode: "obsidian",
+                sourceId: res.source.id,
+                label: res.source.name,
+              });
+            } else {
+              await openClipsHub({ kind: "all" });
+            }
+            if (res.article?.id) {
+              await openArticle(res.article.id);
+            }
+          },
+          onOpenClippedMedia: async (res) => {
+            revealMainWindowForClip();
+            if (res?.episodeId) {
+              if (activeChannel().mode === "clips") {
+                await loadCurrentStream(false, res.episodeId);
+              } else {
+                await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+                linkPlatformFilter.set("all");
+                await reloadFilteredStream();
+              }
+              await openEpisode(res.episodeId);
+              return;
+            }
+            if (res?.showId) {
+              await selectChannel({
+                mode: "media",
+                showId: res.showId,
+                label: res.title || "音视频",
+              });
+              return;
+            }
+            await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+          },
+          onOpenClippedSnippet: async (res) => {
+            revealMainWindowForClip();
+            if (res?.id) {
+              await openHighlightFromCommand(res.id);
+              return;
+            }
+            await selectChannel({ mode: "highlights", label: "金句与海报" });
           },
         });
       },

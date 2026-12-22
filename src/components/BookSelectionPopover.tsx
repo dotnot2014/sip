@@ -1,19 +1,18 @@
 /**
- * [INPUT]: depends on nsh primitives (Clipboard, computed, effect, Scroll, signal, Text, View), sipApi, appStore (notify, saveHighlight, vocabBook), selection (Passage, wordSource), WordCard (englishTerm, openWordCard), Icons, SipSpinner
- * [OUTPUT]: exports BookSelectionPopover (inline non-blocking lookup card with 1-click vocab save & deep WordCard expansion, plus inline contextual translation card that saves English words/short phrases to vocab and longer passages as bilingual highlights)
- * [POS]: Lightweight anchored popover inside BookReaderWorkspace preserving reading flow without full-screen modal interruption
+ * [INPUT]: 阅读器提供选文、目标语言和本次标签。选文存储提供快译与 AI 的偏好。
+ * [OUTPUT]: 原地显示离线词典或译文。只将当前请求的结果用于生词和双语划线。
+ * [POS]: 与书页选区对齐。显式切换时保存偏好。过期请求不更新浮卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify, saveHighlight, vocabBook } from "../store/appStore";
-import { wordSource, type Passage } from "../store/selection";
+import { bookPopoverPreference, wordSource, type BookPopoverMode, type Passage } from "../store/selection";
+import { t } from "../utils/i18n";
 import type { BookLookupResponse } from "../types";
 import { BookOpen, Check, Copy, Highlighter, Ico, Languages, Plus, RefreshCw, X } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { englishTerm, openWordCard } from "./WordCard";
-
-export type BookPopoverMode = "lookup" | "translate";
 
 interface BookSelectionPopoverProps {
   mode: () => BookPopoverMode;
@@ -23,16 +22,11 @@ interface BookSelectionPopoverProps {
 }
 
 export function BookSelectionPopover(props: BookSelectionPopoverProps) {
-  const lookupData = signal<BookLookupResponse | null>(null);
-  const lookupLoading = signal(false);
   const savingVocab = signal(false);
-
-  const transText = signal("");
-  const transLoading = signal(false);
-  const transEngine = signal<"auto" | "ai">("auto");
   const savingHighlight = signal(false);
-
-  let reqSeq = 0;
+  const transEngine = () => bookPopoverPreference.get().engine;
+  let disposed = false;
+  cleanup(() => { disposed = true; });
 
   const isWordLikeSelection = computed(() => {
     const raw = props.passage().quote.quoteOrig.trim().replace(/^["'“”‘’(\[\s]+|["'“”‘’)\]\s]+$/g, "");
@@ -52,71 +46,70 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
     return (vocabBook()?.words ?? []).some((item) => item.word.trim().toLowerCase() === w);
   });
 
-  async function runLookup() {
-    const seq = ++reqSeq;
+  const request = computed<Parameters<typeof sipApi.bookLookup>[0]>(() => {
     const p = props.passage();
-    lookupLoading.set(true);
-    lookupData.set(null);
-    try {
-      const res = await sipApi.bookLookup({
-        text: term(),
-        sentence: p.sentence,
-        passage: p.sentence,
-        bookTitle: p.quote.sourceTitle,
-        target: "zh-CN",
-        engine: "auto",
-        translateOnly: false,
-      });
-      if (seq === reqSeq) lookupData.set(res);
-    } catch {
-      // silent fallback
-    } finally {
-      if (seq === reqSeq) lookupLoading.set(false);
-    }
-  }
-
-  async function runTranslate(engineOverride?: "auto" | "ai") {
-    const eng = engineOverride ?? transEngine();
-    const seq = ++reqSeq;
-    const p = props.passage();
-    transLoading.set(true);
-    transText.set("");
-    try {
-      const res = await sipApi.bookLookup({
-        text: p.quote.quoteOrig,
-        sentence: p.sentence,
-        passage: p.sentence,
-        bookTitle: p.quote.sourceTitle,
-        target: "zh-CN",
-        engine: eng,
-        translateOnly: true,
-      });
-      if (seq === reqSeq) {
-        transText.set((res.translation || res.meaning || "").trim());
-      }
-    } catch {
-      if (seq === reqSeq) transText.set("翻译暂不可用，请切换引擎或重试");
-    } finally {
-      if (seq === reqSeq) transLoading.set(false);
-    }
-  }
-
-  effect(() => {
-    const m = props.mode();
-    const _text = props.passage().quote.quoteOrig;
-    void _text;
-    if (m === "lookup") {
-      void runLookup();
-    } else {
-      void runTranslate();
-    }
+    if (props.mode() === "lookup") return { text: term(), offlineOnly: true };
+    return {
+      text: p.quote.quoteOrig,
+      sentence: p.sentence,
+      passage: p.sentence,
+      bookTitle: p.quote.sourceTitle,
+      target: p.target || "zh-CN",
+      engine: transEngine(),
+      translateOnly: true,
+    };
+  });
+  const requestKey = computed(() => JSON.stringify([props.passage().quote.sourceUrl, request()]));
+  const requests = new Map<string, Promise<BookLookupResponse>>();
+  const revision = signal(0);
+  const result = signal<{ key: string; revision: number; data?: BookLookupResponse; failed?: boolean } | undefined>();
+  const currentResult = computed(() => {
+    const item = result();
+    return item?.key === requestKey() && item.revision === revision() ? item : undefined;
+  });
+  const loading = () => !currentResult();
+  const lookupData = () => props.mode() === "lookup" ? currentResult()?.data : undefined;
+  const transText = computed(() => {
+    if (props.mode() !== "translate") return "";
+    const data = currentResult()?.data;
+    return (data?.translation?.trim() || data?.meaning?.trim() || "");
   });
 
+  effect(() => {
+    const key = requestKey();
+    const attempt = revision();
+    let pending = requests.get(key);
+    if (!pending) {
+      pending = sipApi.bookLookup(untracked(request));
+      requests.set(key, pending);
+    }
+    let current = true;
+    void pending.then(data => {
+      if (current) result.set({ key, revision: attempt, data });
+    }, () => {
+      if (requests.get(key) === pending) requests.delete(key);
+      if (current) result.set({ key, revision: attempt, failed: true });
+    });
+    return () => { current = false; };
+  });
+
+  function retryTranslation() {
+    if (loading()) return;
+    requests.delete(requestKey());
+    revision.update(n => n + 1);
+  }
+
+  function changeMode(mode: BookPopoverMode) {
+    bookPopoverPreference.set({ mode });
+    props.onModeChange(mode);
+  }
+
   async function handleSaveVocab() {
-    if (savingVocab() || alreadyInVocab()) return;
+    if (savingVocab() || alreadyInVocab() || loading() || currentResult()?.failed) return;
+    if (props.mode() === "translate" && !transText()) return;
     const p = props.passage();
     const d = lookupData();
-    const meaning = (d?.meaning || d?.translation || transText() || "").trim() || "待补充释义";
+    const meaning = d?.meaning?.trim() || d?.translation?.trim() || transText() || t("bookSelection.missingDefinition");
     const src = wordSource(p);
     savingVocab.set(true);
     try {
@@ -132,32 +125,33 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
         showTitle: src.showTitle,
       });
       vocabBook.set(nextBook);
-      notify(`已收藏单词「${savedWord}」到生词本`);
+      notify(t("bookSelection.wordSaved", { word: savedWord }));
     } catch (e) {
-      notify(`收藏失败：${String(e)}`, "error");
+      notify(t("bookSelection.wordSaveError", { error: String(e) }), "error");
     } finally {
       savingVocab.set(false);
     }
   }
 
   async function handleSaveBilingualHighlight() {
-    if (savingHighlight()) return;
+    const zh = transText();
+    if (savingHighlight() || !zh) return;
     const p = props.passage();
-    const zh = transText().trim();
+    const key = requestKey();
     savingHighlight.set(true);
     try {
       const item = await saveHighlight(
         {
           ...p.quote,
-          quoteZh: zh || p.quote.quoteZh,
+          quoteZh: zh,
           color: "amber",
           tags: ["双语摘录"],
         },
-        "已存为双语划线",
+        t("bookSelection.highlightSaved"),
       );
       if (item) {
         p.onSaved?.();
-        props.onClose();
+        if (!disposed && requestKey() === key) props.onClose();
       }
     } finally {
       savingHighlight.set(false);
@@ -179,7 +173,8 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
       <View class="flex-row items-center justify-between px-3.5 py-2.5 border-b border-border/70 bg-secondary/40">
         <View class="flex-row items-center gap-1.5">
           <View
-            onPress={() => props.onModeChange("lookup")}
+            onPress={() => changeMode("lookup")}
+            testID="book-popover-lookup"
             role="button"
             style={{ cursor: "pointer" }}
             class={
@@ -190,11 +185,12 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
           >
             <Ico icon={BookOpen} size={11.5} class="text-foreground" />
             <Text class={props.mode() === "lookup" ? "text-[11.5px] font-medium text-foreground" : "text-[11.5px] text-muted-foreground"}>
-              查词
+              {t("selection.lookup")}
             </Text>
           </View>
           <View
-            onPress={() => props.onModeChange("translate")}
+            onPress={() => changeMode("translate")}
+            testID="book-popover-translate"
             role="button"
             style={{ cursor: "pointer" }}
             class={
@@ -205,7 +201,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
           >
             <Ico icon={Languages} size={11.5} class="text-foreground" />
             <Text class={props.mode() === "translate" ? "text-[11.5px] font-medium text-foreground" : "text-[11.5px] text-muted-foreground"}>
-              翻译
+              {t("selection.translate")}
             </Text>
           </View>
         </View>
@@ -213,7 +209,8 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
         <View
           onPress={props.onClose}
           role="button"
-          accessibilityLabel="关闭浮卡"
+          accessibilityLabel={t("bookSelection.close")}
+          testID="book-popover-close"
           style={{ cursor: "pointer" }}
           class="rounded-md p-1 hover:bg-secondary active:opacity-75"
         >
@@ -239,17 +236,17 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
           </View>
 
           <If
-            when={!lookupLoading()}
+            when={!loading()}
             else={
               <View class="flex-row items-center gap-2 py-2">
                 <SipSpinner size={12} />
-                <Text class="text-[12px] text-muted-foreground">正在查询离线词典…</Text>
+                <Text class="text-[12px] text-muted-foreground">{t("bookSelection.lookupLoading")}</Text>
               </View>
             }
           >
             <Scroll style={{ maxHeight: 112 }}>
               <Text class="text-[12.5px] leading-[19.5px] text-foreground/90">
-                {(lookupData()?.meaning || lookupData()?.translation || "未查到词条，可点下方「翻译」或「深度词卡」").trim()}
+                {lookupData()?.meaning?.trim() || t("bookSelection.lookupMissing")}
               </Text>
             </Scroll>
           </If>
@@ -261,7 +258,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
               style={{ cursor: "pointer" }}
               class="rounded-lg px-2 py-1 hover:bg-secondary active:opacity-75"
             >
-              <Text class="text-[11.5px] text-muted-foreground">深度词卡 · 发音/Anki</Text>
+              <Text class="text-[11.5px] text-muted-foreground">{t("bookSelection.deepCard")}</Text>
             </View>
 
             <View
@@ -293,7 +290,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
                     : "text-[11.5px] font-medium text-primary-foreground"
                 }
               >
-                {alreadyInVocab() ? "已在生词本" : savingVocab() ? "收录中…" : "收藏单词"}
+                {alreadyInVocab() ? t("bookSelection.wordExists") : savingVocab() ? t("bookSelection.wordSaving") : t("selection.addVocab")}
               </Text>
             </View>
           </View>
@@ -307,15 +304,13 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
             <View class="flex-row items-center gap-1 rounded-md bg-secondary p-0.5">
               {(
                 [
-                  ["auto", "极速"],
-                  ["ai", "AI 语境"],
+                  ["auto", "bookSelection.quick"],
+                  ["ai", "bookSelection.context"],
                 ] as const
               ).map(([id, label]) => (
                 <View
-                  onPress={() => {
-                    transEngine.set(id);
-                    void runTranslate(id);
-                  }}
+                  onPress={() => bookPopoverPreference.set({ engine: id })}
+                  testID={`book-popover-engine-${id}`}
                   role="button"
                   style={{ cursor: "pointer" }}
                   class={
@@ -331,16 +326,17 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
                         : "text-[10.5px] text-muted-foreground"
                     }
                   >
-                    {label}
+                    {t(label)}
                   </Text>
                 </View>
               ))}
             </View>
 
             <View
-              onPress={() => void runTranslate()}
+              onPress={retryTranslation}
               role="button"
-              accessibilityLabel="重新翻译"
+              accessibilityLabel={t("selection.retry")}
+              testID="book-popover-retry"
               style={{ cursor: "pointer" }}
               class="rounded-md p-1 hover:bg-secondary active:opacity-75"
             >
@@ -349,17 +345,17 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
           </View>
 
           <If
-            when={!transLoading()}
+            when={!loading()}
             else={
               <View class="flex-row items-center gap-2 py-2">
                 <SipSpinner size={12} />
-                <Text class="text-[12px] text-muted-foreground">正在翻译选文…</Text>
+                <Text class="text-[12px] text-muted-foreground">{t("selection.translating")}</Text>
               </View>
             }
           >
             <Scroll style={{ maxHeight: 150 }}>
               <Text class="text-[13px] leading-[21px] text-foreground">
-                {transText() || "暂无译文"}
+                {transText() || t("bookSelection.translationMissing")}
               </Text>
             </Scroll>
           </If>
@@ -368,14 +364,14 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
             <View
               onPress={() => {
                 if (!transText().trim()) return;
-                void Clipboard.write({ text: transText().trim() }).then(() => notify("已复制译文"));
+                void Clipboard.write({ text: transText().trim() }).then(() => notify(t("bookSelection.translationCopied")));
               }}
               role="button"
               style={{ cursor: "pointer" }}
               class="flex-row items-center gap-1 rounded-lg px-2 py-1 hover:bg-secondary active:opacity-75"
             >
               <Ico icon={Copy} size={11.5} class="text-muted-foreground" />
-              <Text class="text-[11.5px] text-muted-foreground">复制译文</Text>
+              <Text class="text-[11.5px] text-muted-foreground">{t("selection.copyTranslation")}</Text>
             </View>
 
             <If
@@ -383,6 +379,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
               else={
                 <View
                   onPress={() => void handleSaveBilingualHighlight()}
+                  testID="book-popover-save-highlight"
                   role="button"
                   style={{ cursor: "pointer" }}
                   class="flex-row items-center gap-1 rounded-lg bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-75"
@@ -391,13 +388,14 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
                     <SipSpinner size={11} />
                   </If>
                   <Text class="text-[11.5px] font-medium text-primary-foreground">
-                    {savingHighlight() ? "保存中…" : "存为双语划线"}
+                    {savingHighlight() ? t("bookSelection.highlightSaving") : t("bookSelection.saveHighlight")}
                   </Text>
                 </View>
               }
             >
               <View
                 onPress={() => void handleSaveVocab()}
+                testID="book-popover-save-word"
                 role="button"
                 style={{ cursor: alreadyInVocab() ? "default" : "pointer" }}
                 class={
@@ -425,7 +423,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
                       : "text-[11.5px] font-medium text-primary-foreground"
                   }
                 >
-                  {alreadyInVocab() ? "已在生词本" : savingVocab() ? "收录中…" : "收藏生词"}
+                  {alreadyInVocab() ? t("bookSelection.wordExists") : savingVocab() ? t("bookSelection.wordSaving") : t("selection.addVocab")}
                 </Text>
               </View>
             </If>

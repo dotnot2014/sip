@@ -225,24 +225,27 @@ export function LocalShelfPanel(p: {
             else={
               <SipEmptyState
                 kind="books"
-                title="书架还是空的"
-                hint="拖入文件或从下方导入，支持 EPUB / PDF / MOBI / Markdown"
+                title="书架为空"
+                hint="拖入或导入 EPUB、PDF、MOBI、Markdown"
               >
                 <SipButton
-                  label="导入本地书籍"
+                  label="导入书籍"
                   icon={Upload}
+                  size="sm"
                   variant="primary"
                   onPress={() => void p.handleImportPicker()}
                 />
                 <SipButton
-                  label="恢复示例书"
+                  label="恢复示例"
                   icon={RefreshCw}
+                  size="sm"
                   variant="secondary"
                   onPress={() => void restoreStarterLibrary()}
                 />
                 <SipButton
                   label="发现好书"
                   icon={Compass}
+                  size="sm"
                   variant="secondary"
                   onPress={p.onDiscover}
                 />
@@ -251,11 +254,12 @@ export function LocalShelfPanel(p: {
           >
             <SipEmptyState
               kind="books"
-              title="没有符合筛选的书籍"
-              hint="换个关键词或清除格式筛选"
+              title="没有匹配书籍"
+              hint="换个关键词或清除筛选"
             >
               <SipButton
                 testID="shelf-reset" label={t("bookshelf.reset")}
+                size="sm"
                 variant="secondary"
                 onPress={() => {
                   p.onClearQuery?.();

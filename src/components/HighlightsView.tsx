@@ -1,6 +1,6 @@
 /**
- * [INPUT]: openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
- * [OUTPUT]: 支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
+ * [INPUT]: openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。MarkdownNoteView 渲染多行 Markdown 批注。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
+ * [OUTPUT]: 支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开、多行 Markdown 笔记录入/渲染及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "highlights"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -33,6 +33,7 @@ import { openBookFromDeepLink } from "../store/bookStore";
 import { parseHighlightColor, stripHighlightColorTag } from "../utils/textHighlights";
 import { isDocNoteHighlight } from "../utils/tagSuggestions";
 import { formatRelativeTime } from "../utils/format";
+import { MarkdownNoteView } from "./MarkdownNoteView";
 import {
   BookMarked,
   ChevronDown,
@@ -508,20 +509,22 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                 />
               </View>
             </View>
+            <View class="rounded-lg border border-border/75 bg-card px-3 py-2">
+              <Input
+                value={newNote()}
+                multiline
+                placeholder={t("highlights.notePlaceholder")}
+                onChange={(e) => newNote.set(e.value)}
+                style={{ height: 60, lineHeight: 19 }}
+                class="w-full text-[12.5px] text-foreground"
+              />
+            </View>
             <View class="flex-row items-center gap-2.5">
               <View class="flex-1 rounded-lg border border-border/75 bg-card px-3 py-1.5">
                 <Input
                   value={newSource()}
                   placeholder={t("highlights.sourcePlaceholder")}
                   onChange={(e) => newSource.set(e.value)}
-                  class="text-[12px] text-foreground"
-                />
-              </View>
-              <View class="flex-1 rounded-lg border border-border/75 bg-card px-3 py-1.5">
-                <Input
-                  value={newNote()}
-                  placeholder={t("highlights.notePlaceholder")}
-                  onChange={(e) => newNote.set(e.value)}
                   class="text-[12px] text-foreground"
                 />
               </View>
@@ -570,21 +573,19 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                     title={highlightsLoading() ? "正在加载…" : t("highlights.emptyTitle")}
                     hint={t("highlights.emptyHint")}
                   >
-                    <View
+                    <SipButton
+                      label={t("highlights.refresh")}
+                      size="sm"
+                      variant="secondary"
                       onPress={() => void loadHighlights()}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class="rounded-lg border border-border hover:bg-muted/60 active:opacity-75 px-3.5 py-1.5"
-                    >
-                      <Text class="text-[12px] text-muted-foreground">{t("highlights.refresh")}</Text>
-                    </View>
+                    />
                   </SipEmptyState>
                 }
               >
                 <SipEmptyState
                   kind="quotes"
-                  title="没有匹配的摘录"
-                  hint="当前搜索或来源筛选下暂无金句"
+                  title="没有匹配笔记"
+                  hint="换个关键词或清除筛选"
                 >
                   <SipButton
                     label="清除筛选"
@@ -744,10 +745,14 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                           </View>
 
                           <If when={cleanNote() !== ""}>
-                            <View class="rounded-lg bg-muted/45 px-3 py-2">
-                              <Text class="text-[12.5px] leading-[20px] text-muted-foreground">
-                                想法：{cleanNote()}
-                              </Text>
+                            <View class="rounded-lg bg-muted/45 px-3.5 py-2.5 gap-1">
+                              <Text class="text-[11px] font-medium text-muted-foreground">笔记</Text>
+                              <MarkdownNoteView
+                                markdown={cleanNote}
+                                selectable
+                                fontSize={() => 13.5}
+                                fontFamily={activeFontFamily}
+                              />
                             </View>
                           </If>
                         </View>

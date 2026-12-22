@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: release.sh 的正式版文件、固定提交和两个已通过的候选任务。
-[OUTPUT]: 本机并发上传唯一文件并逐项核对草稿。云端只复制四个桌面文件和两个镜像别名。
+[OUTPUT]: 本机上传 AppImage 与校验文件。本机并发上传唯一文件并逐项核对草稿。云端只复制四个桌面文件和两个镜像别名。
 [POS]: 本机独占正式发布。云端只写入指定草稿，不收签名密钥。audit 只读。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -16,8 +16,8 @@ import sys
 import tempfile
 import time
 
-from desktop_release import check_run, collect, git, receipt
-from release_api import DESKTOP_ARCHIVES, REPO, ROOT, github, read_github, require
+from desktop_release import check_run, collect, git, receipt, verify_appimage_receipt
+from release_api import DESKTOP_ARCHIVES, REPO, ROOT, appimage_names, github, read_github, require
 
 RECORDS = ROOT / ".nsh/release-drafts"
 WORKFLOW = "copy-release-assets.yml"
@@ -260,15 +260,16 @@ def publish(tag, build, source, commit, body, *paths):
     ensure_main(tag, commit)
     version = tag[1:]
     files = {Path(p).name: Path(p) for p in paths}
-    require(len(files) == len(paths) and (copies(version) | MANIFESTS) <= files.keys(), "正式文件不全")
+    required = copies(version) | MANIFESTS | set(appimage_names(version))
+    require(len(files) == len(paths) and required <= files.keys(), "正式文件不全")
     expected = {name: signature(p) for name, p in files.items()}
     first = [f"Sip-{version}-macos-{a}.dmg" for a in MAC]
     for arch, name in zip(MAC, first):
         require(expected[name] == expected[f"Sip-macos-{arch}.dmg"], "镜像别名与版本文件不同")
-    runs = {}
-    for platform in DESKTOP_ARCHIVES:
-        run_id = receipt(source, f"{version}+{build}", platform).read_text().strip()
-        runs[platform] = [run_id, verified_run(platform, source, run_id)]
+    candidate = f"{version}+{build}"
+    linux_run = verify_appimage_receipt(source, candidate, files[appimage_names(version)[0]].parent)
+    win_run = receipt(source, candidate, "win").read_text().strip()
+    runs = dict(win=[win_run, verified_run("win", source, win_run)], linux=list(linux_run))
     notes = Path(body).read_text(encoding="utf-8")
     require("<!-- sip:desktop-bundled -->" in notes, "缺少桌面端标记")
     require(not any(r["tag_name"] == tag for r in github("releases?per_page=100")),

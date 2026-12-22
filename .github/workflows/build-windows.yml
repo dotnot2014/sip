@@ -1,5 +1,5 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
+# [OUTPUT]: 独立构建原生测试窗口，实测剪藏窄栏并留图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
@@ -40,9 +40,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [check, package]
+        task: [check, package, layout]
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.task == 'layout' && 65 || 45 }}
 
     steps:
       - name: Checkout repository
@@ -62,7 +62,7 @@ jobs:
           python-version: "3.12"
 
       - name: Identify native inputs
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag == ''
+        if: matrix.task != 'layout' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag == ''
         id: identity
         run: python -B scripts/check-build-cache.py key package
       - name: Restore verified NSH executables
@@ -82,7 +82,7 @@ jobs:
         id: rust
         uses: Swatinem/rust-cache@v2
         with:
-          key: nsh-${{ env.NSH_VERSION }}-${{ matrix.task == 'package' && 'runner16' || 'check' }}-${{ hashFiles('nsh.lock') }}
+          key: nsh-${{ env.NSH_VERSION }}-${{ matrix.task == 'package' && 'runner16' || matrix.task }}-${{ hashFiles('nsh.lock') }}
           save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
           # Cargo 从 ext 读取依赖。NSH 另在仓库根目录编译 describe 和 runner。
           cache-directories: target
@@ -112,7 +112,7 @@ jobs:
         run: python -B scripts/desktop_release.py stage
 
       - name: Measure restored Rust libraries
-        if: inputs.release_tag == ''
+        if: matrix.task != 'layout' && inputs.release_tag == ''
         env:
           CACHE_HIT: ${{ steps.rust.outputs.cache-hit }}
           NATIVE_CACHE_HIT: ${{ steps.native.outputs.cache-hit == 'true' || steps.checkedNative.outputs.cache-hit == 'true' }}
@@ -164,6 +164,44 @@ jobs:
 
           cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test windows_agent -- --ignored --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Windows npm agent test failed" }
+
+      - name: Check narrow imports in a native Windows window
+        if: matrix.task == 'layout'
+        timeout-minutes: 58
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: ${{ runner.temp }}\llvm18\bin
+          SIP_DATA_DIR: ${{ runner.temp }}\clip-layout-data
+          SUBCAST_DATA_DIR: ${{ runner.temp }}\clip-layout-media
+          SIP_USE_KEYCHAIN: 'false'
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          # NSH 默认优化全部开发依赖。仅给独立的测试主机降编译成本。
+          # 此任务不写入打包工作区及其缓存。保留实际原生扩展和窗口输入。
+          New-Item -ItemType Directory -Force .cargo | Out-Null
+          if (Test-Path .cargo/config.toml) { throw 'Unexpected Cargo overrides in a clean checkout' }
+          @'
+          [profile.dev.package."*"]
+          opt-level = 0
+          debug = 0
+
+          [profile.dev.package.sip-native]
+          debug = 0
+          '@ | Set-Content -Encoding utf8NoBOM .cargo/config.toml
+          nsh test --target windows -v --filter 'Windows clips 250' tests/ClipsNarrow.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/clips-narrow.png)) {
+            throw 'Native Windows import layout or screenshot failed'
+          }
+
+      - name: Keep the narrow Windows layout separate from the release
+        if: always() && matrix.task == 'layout' && hashFiles('.nsh/clips-narrow.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sip-Windows-clips
+          path: .nsh/clips-narrow.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Test Windows desktop features, A4 and video export
         if: matrix.task == 'check'
@@ -318,7 +356,7 @@ jobs:
           }
 
       - name: Measure Rust libraries after build
-        if: inputs.release_tag == ''
+        if: matrix.task != 'layout' && inputs.release_tag == ''
         env:
           NATIVE_CACHE_HIT: ${{ steps.native.outputs.cache-hit == 'true' || steps.checkedNative.outputs.cache-hit == 'true' }}
           NATIVE_CHECK: ${{ matrix.task == 'package' && steps.identity.outputs.key || '' }}

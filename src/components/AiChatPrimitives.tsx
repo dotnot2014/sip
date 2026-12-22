@@ -1,12 +1,29 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, appStore.notify
- * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。回答操作栏可用当前音色朗读并停止回答，离开视图后继续后台播放。exports AiThinkingPill, AiQuestionNavRail, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
+ * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。移除 Q1/Q2/Q3 AiQuestionNavRail，升级 createChatAutoScroll 为方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊 AiScrollToBottomPill + 按需礼貌跟底」，AiSelectableMessageRow 支持 rowRef/onLayout，新增微信式多选消息行与底部操作栏，升级 AiAnswerActionBar 为「存笔记 | ▾」分体按钮并可用当前音色朗读（离开视图后继续后台播放），AiUnifiedComposer 支持 /笔记 斜杠指令与多选入口。exports AiThinkingPill, AiScrollToBottomPill, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSelectableMessageRow, AiMultiSelectActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT } from "../utils/tokens";
-import { cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View, type ScrollEvent, type ViewRef } from "nsh";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  keymap,
+  Overlay,
+  Scroll,
+  signal,
+  Text,
+  View,
+  type Bounds,
+  type Point,
+  type ScrollEvent,
+  type ScrollRef,
+  type ViewRef,
+  type WheelEvent,
+} from "nsh";
 import { Input } from "nsh/base";
 import { escapeDismissTick, notify } from "../store/appStore";
 import {
@@ -17,6 +34,8 @@ import {
   Clapperboard,
   Copy,
   Download,
+  Feather,
+  FileText,
   ImageIcon,
   Layers,
   MessageSquare,
@@ -36,11 +55,20 @@ import { resolveActiveTtsProfile } from "../utils/ttsCatalog";
 import { extractAnswerSpeechSentences } from "../utils/ttsText";
 import { setInlineTtsHost } from "../store/readAloud";
 import { ChatModelPicker } from "./ChatModelPicker";
-import { Popup, popupAnchor } from "./Popup";
+import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
-import { SipSpinner } from "./SipArt";
+import { SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
-import { summarizeBuiltInPrompt } from "./AiUserMessageBubble";
+import {
+  computeAnchorSpacerHeight,
+  createProgrammaticScrollGuard,
+  extractWheelDelta,
+  shouldRepinOnWheel,
+  shouldShowJumpToBottomPill,
+  shouldUnpinOnWheel,
+  TOP_ANCHOR_PADDING_PX,
+} from "../utils/scrollFollowIntent";
+import type { AiNoteSaveMode } from "../utils/aiChatNotes";
 import {
   extractImageRatioFromText,
   IMAGE_ASPECT_RATIOS,
@@ -442,92 +470,60 @@ export function AiThinkingPill(props: {
   );
 }
 
-export interface AiNavQuestionItem {
-  index: number;
-  label: string;
-}
-
-/**
- * Compact multi-turn Question Navigation Rail inspired by Cindy's MessageNavRail:
- * appears unobtrusively when a Q&A session has >= 2 user turns, allowing instant jump to any question.
- */
-export function AiQuestionNavRail(props: {
-  items: () => AiNavQuestionItem[];
-  activeIndex?: () => number | null;
-  onJump: (turnIndex: number) => void;
-}) {
-  return (
-    <If when={props.items().length >= 2}>
-      <View
-        testID="ai-question-nav-rail"
-        class="flex-row items-center gap-1.5 px-3 py-1.5 border-b border-border/60 bg-sidebar/40 shrink-0"
-      >
-        <Text class="text-[10.5px] font-medium text-muted-foreground shrink-0">
-          提问导航
-        </Text>
-        <Scroll horizontal class="flex-1" contentClass="flex-row items-center gap-1">
-          <Each of={props.items()}>
-            {(item, pos) => {
-              const active = () => props.activeIndex?.() === item().index;
-              const preview = () => {
-                const raw = item().label;
-                const preset = summarizeBuiltInPrompt(raw);
-                const clean = (preset ? preset.label : raw).replace(/\s+/g, " ").trim();
-                return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
-              };
-              return (
-                <View
-                  role="button"
-                  onPress={() => props.onJump(item().index)}
-                  style={{ cursor: "pointer" }}
-                  class={
-                    active()
-                      ? "h-5 px-2 rounded-full bg-sip-dot/12 border border-sip-dot/25 items-center justify-center active:opacity-75"
-                      : "h-5 px-2 rounded-full bg-muted/70 border border-transparent hover:bg-accent items-center justify-center active:opacity-75"
-                  }
-                >
-                  <SipTooltip label={() => `Q${pos() + 1} · ${preview()}`} placement="bottom" />
-                  <Text
-                    class={
-                      active()
-                        ? "text-[10.5px] font-semibold text-sip-accent"
-                        : "text-[10.5px] font-medium text-muted-foreground"
-                    }
-                    style={{ fontVariant: ["tabular-nums"] }}
-                  >
-                    Q{pos() + 1}
-                  </Text>
-                </View>
-              );
-            }}
-          </Each>
-        </Scroll>
-      </View>
-    </If>
-  );
-}
-
 export interface ChatAutoScrollController {
+  scrollRef: (r: ScrollRef | null) => void;
+  anchorRef: (r: ViewRef | null) => void;
   bottomRef: (r: ViewRef | null) => void;
+  onViewportLayout: (e: { bounds: Bounds }) => void;
+  onAnchorLayout: (e: { bounds: Bounds }) => void;
+  onBottomLayout: (e: { bounds: Bounds }) => void;
   onScroll: (e: ScrollEvent) => void;
   onScrollDragStart: () => void;
+  onWheel: (e: WheelEvent) => void;
+  spacerHeight: () => number;
+  showJumpPill: () => boolean;
+  resetToBottom: () => void;
+  anchorNewTurn: () => void;
+  jumpToBottom: (animated?: boolean) => void;
+  /** Backwards-compatible alias for resetToBottom */
   scrollToBottom: (animated?: boolean, settle?: boolean) => void;
+  /** Backwards-compatible no-op/guarded helper (no longer force-scrolls during streaming) */
   followIfPinned: (animated?: boolean) => void;
   pauseForJump: () => void;
   dispose: () => void;
 }
 
 /**
- * Keeps an AI chat `<Scroll>` pinned to its latest message at the bottom when
- * opening the drawer, switching sessions, asking about a selection, or streaming,
- * while immediately yielding control when the user scrolls up or jumps via Q1..Qn.
+ * Top-anchored AI chat scroll controller (Scheme A):
+ * - Opening/switching a session snaps to the bottom of history.
+ * - Submitting a new user question pins it cleanly to the top of the viewport with
+ *   a shrinking bottom spacer so screen-1 streaming never twitches.
+ * - Once content overflows below the fold, viewport stays still while new text
+ *   streams silently off-screen and a floating pill invites jumping to the bottom.
+ * - Clicking the pill (or wheeling down to the bottom of an overflowing stream)
+ *   opts into polite height-driven bottom-follow; any upward wheel or drag unpins immediately.
  */
-export function createChatAutoScroll(): ChatAutoScrollController {
+export function createChatAutoScroll(options?: {
+  isStreaming?: () => boolean;
+}): ChatAutoScrollController {
+  const spacerHeightSig = signal(0);
+  const showJumpPillSig = signal(false);
+
+  let scrollEl: ScrollRef | null = null;
+  let anchorEl: ViewRef | null = null;
   let bottomEl: ViewRef | null = null;
+  let viewportH = 0;
+  let scrollY = 0;
+  let anchorY = -1;
+  let contentEndY = 0;
+  let anchorActive = false;
+  let pendingAnchorScroll = false;
+  let userTouchedSinceAnchor = false;
+  let followBottom = false;
   let settleTimer1: ReturnType<typeof setTimeout> | null = null;
   let settleTimer2: ReturnType<typeof setTimeout> | null = null;
-  let pinned = true;
-  let ignoreScrollUntil = 0;
+  // Short grace only for synthetic onScroll events; never blocks onWheel or onScrollDragStart.
+  const programmaticGuard = createProgrammaticScrollGuard(120);
 
   function clearTimers() {
     if (settleTimer1) {
@@ -540,55 +536,311 @@ export function createChatAutoScroll(): ChatAutoScrollController {
     }
   }
 
-  function revealBottom(animated: boolean) {
+  function isStreamingNow(): boolean {
+    return Boolean(options?.isStreaming?.());
+  }
+
+  function effectiveRealEndY(scrollContentHeight?: number): number {
+    if (contentEndY > 0) return contentEndY;
+    return Math.max(0, (scrollContentHeight ?? 0) - spacerHeightSig());
+  }
+
+  function updateJumpPill(scrollContentHeight?: number) {
+    const realEnd = effectiveRealEndY(scrollContentHeight);
+    const dist = viewportH > 0 ? Math.max(0, realEnd - (scrollY + viewportH)) : 0;
+    const next = shouldShowJumpToBottomPill({
+      distanceFromRealBottom: dist,
+      isStreaming: isStreamingNow(),
+      currentlyVisible: showJumpPillSig(),
+    });
+    if (next !== showJumpPillSig()) {
+      showJumpPillSig.set(next);
+    }
+  }
+
+  function recomputeSpacer() {
+    if (!anchorActive) {
+      if (spacerHeightSig() !== 0) spacerHeightSig.set(0);
+      return;
+    }
+    if (anchorY < 0 || viewportH <= 0) return;
+    const next = computeAnchorSpacerHeight({
+      anchorActive: true,
+      anchorY,
+      contentEndY: Math.max(contentEndY, anchorY),
+      viewportHeight: viewportH,
+      topPadding: TOP_ANCHOR_PADDING_PX,
+    });
+    if (next !== spacerHeightSig()) {
+      spacerHeightSig.set(next);
+    }
+  }
+
+  function scrollToY(y: number, animated: boolean) {
+    const target = Math.max(0, y);
+    programmaticGuard.markProgrammatic();
+    if (scrollEl) {
+      scrollEl.scrollTo({ y: target, animated });
+    }
+    scrollY = target;
+  }
+
+  function revealEnd(animated: boolean) {
+    if (scrollEl && viewportH > 0 && contentEndY > 0) {
+      scrollToY(Math.max(0, contentEndY - viewportH), animated);
+      return;
+    }
     if (!bottomEl) return;
-    ignoreScrollUntil = Date.now() + (animated ? 220 : 120);
+    programmaticGuard.markProgrammatic();
     bottomEl.reveal({ vertical: "end", animated });
   }
 
-  function scrollToBottom(animated = false, settle = false) {
-    pinned = true;
+  function scrollToAnchorTop(animated: boolean) {
+    if (anchorY < 0) {
+      pendingAnchorScroll = true;
+      return;
+    }
+    pendingAnchorScroll = false;
+    if (anchorY <= TOP_ANCHOR_PADDING_PX + 8) return;
+    const targetY = Math.max(0, anchorY - TOP_ANCHOR_PADDING_PX);
+    if (scrollEl) {
+      scrollToY(targetY, animated);
+    } else if (anchorEl) {
+      programmaticGuard.markProgrammatic();
+      anchorEl.reveal({ vertical: "start", animated });
+    }
+  }
+
+  function resetToBottom() {
     clearTimers();
-    revealBottom(animated);
-    if (settle) {
-      settleTimer1 = setTimeout(() => {
-        settleTimer1 = null;
-        if (pinned) revealBottom(false);
-      }, 90);
-      settleTimer2 = setTimeout(() => {
-        settleTimer2 = null;
-        if (pinned) revealBottom(false);
-      }, 240);
+    anchorActive = false;
+    followBottom = false;
+    pendingAnchorScroll = false;
+    userTouchedSinceAnchor = false;
+    anchorEl = null;
+    anchorY = -1;
+    if (spacerHeightSig() !== 0) spacerHeightSig.set(0);
+    if (showJumpPillSig()) showJumpPillSig.set(false);
+    revealEnd(false);
+    settleTimer1 = setTimeout(() => {
+      settleTimer1 = null;
+      if (!anchorActive && !userTouchedSinceAnchor) revealEnd(false);
+    }, 90);
+    settleTimer2 = setTimeout(() => {
+      settleTimer2 = null;
+      if (!anchorActive && !userTouchedSinceAnchor) revealEnd(false);
+    }, 220);
+  }
+
+  function anchorNewTurn() {
+    clearTimers();
+    anchorActive = true;
+    followBottom = false;
+    pendingAnchorScroll = true;
+    userTouchedSinceAnchor = false;
+    anchorEl = null;
+    anchorY = -1;
+    if (showJumpPillSig()) showJumpPillSig.set(false);
+    // Pre-seed runway so the upcoming anchor scroll has space immediately.
+    if (contentEndY > 40 && viewportH > 0) {
+      const seed = Math.max(0, Math.round(viewportH - 120));
+      if (seed !== spacerHeightSig()) spacerHeightSig.set(seed);
+    }
+    settleTimer1 = setTimeout(() => {
+      settleTimer1 = null;
+      if (pendingAnchorScroll && anchorY >= 0 && !userTouchedSinceAnchor) {
+        scrollToAnchorTop(true);
+      }
+    }, 90);
+  }
+
+  function jumpToBottom(animated = true) {
+    clearTimers();
+    pendingAnchorScroll = false;
+    userTouchedSinceAnchor = true;
+    const streamingNow = isStreamingNow();
+    if (!streamingNow) {
+      anchorActive = false;
+      if (spacerHeightSig() !== 0) spacerHeightSig.set(0);
+    }
+    followBottom = streamingNow;
+    if (showJumpPillSig()) showJumpPillSig.set(false);
+    if (scrollEl && viewportH > 0 && contentEndY > 0) {
+      scrollToY(Math.max(0, contentEndY - viewportH), animated);
+    } else if (bottomEl) {
+      programmaticGuard.markProgrammatic();
+      bottomEl.reveal({ vertical: "end", animated });
     }
   }
 
   return {
+    scrollRef(r) {
+      scrollEl = r;
+    },
+    anchorRef(r) {
+      anchorEl = r;
+    },
     bottomRef(r) {
       bottomEl = r;
-      if (r) scrollToBottom(false, true);
+      if (r && !anchorActive && !pendingAnchorScroll) {
+        revealEnd(false);
+      }
+    },
+    onViewportLayout(e) {
+      if (e.bounds.size.height > 0) {
+        viewportH = e.bounds.size.height;
+      }
+      recomputeSpacer();
+      updateJumpPill();
+    },
+    onAnchorLayout(e) {
+      anchorY = e.bounds.origin.y;
+      recomputeSpacer();
+      if (pendingAnchorScroll && !userTouchedSinceAnchor) {
+        clearTimers();
+        settleTimer1 = setTimeout(() => {
+          settleTimer1 = null;
+          if (pendingAnchorScroll && !userTouchedSinceAnchor) {
+            scrollToAnchorTop(true);
+          }
+        }, 16);
+        settleTimer2 = setTimeout(() => {
+          settleTimer2 = null;
+          if (
+            anchorActive &&
+            !followBottom &&
+            !userTouchedSinceAnchor &&
+            anchorY > TOP_ANCHOR_PADDING_PX + 8
+          ) {
+            scrollToAnchorTop(false);
+          }
+        }, 110);
+      }
+    },
+    onBottomLayout(e) {
+      const prevEnd = contentEndY;
+      contentEndY = e.bounds.origin.y;
+      recomputeSpacer();
+      if (followBottom && isStreamingNow() && viewportH > 0 && contentEndY > prevEnd + 1) {
+        const target = Math.max(0, contentEndY - viewportH);
+        if (target > scrollY + 1) {
+          scrollToY(target, false);
+        }
+      }
+      updateJumpPill();
     },
     onScroll(e) {
-      if (Date.now() < ignoreScrollUntil) return;
-      const dist = e.contentSize.height - (e.offset.y + e.size.height);
-      pinned = dist <= 72;
+      scrollY = e.offset.y;
+      if (e.size.height > 0) viewportH = e.size.height;
+      updateJumpPill(e.contentSize.height);
+      if (!programmaticGuard.isProgrammatic() && followBottom) {
+        const realEnd = effectiveRealEndY(e.contentSize.height);
+        const dist = Math.max(0, realEnd - (scrollY + viewportH));
+        if (dist > 28) {
+          followBottom = false;
+        }
+      }
     },
     onScrollDragStart() {
       clearTimers();
-      ignoreScrollUntil = 0;
+      programmaticGuard.clear();
+      pendingAnchorScroll = false;
+      userTouchedSinceAnchor = true;
+      followBottom = false;
     },
-    scrollToBottom,
-    followIfPinned(animated = false) {
-      if (pinned) revealBottom(animated);
+    onWheel(e) {
+      const { deltaX, deltaY } = extractWheelDelta(e);
+      if (
+        shouldUnpinOnWheel({
+          deltaX,
+          deltaY,
+          scrollHeight: Math.max(contentEndY, viewportH + 10),
+          clientHeight: viewportH,
+        })
+      ) {
+        clearTimers();
+        programmaticGuard.clear();
+        pendingAnchorScroll = false;
+        userTouchedSinceAnchor = true;
+        followBottom = false;
+        return;
+      }
+      if (isStreamingNow() && spacerHeightSig() === 0 && viewportH > 0) {
+        const dist = Math.max(0, contentEndY - (scrollY + viewportH));
+        if (shouldRepinOnWheel({ deltaX, deltaY, distanceFromBottom: dist })) {
+          followBottom = true;
+          if (showJumpPillSig()) showJumpPillSig.set(false);
+        }
+      }
+    },
+    spacerHeight: () => spacerHeightSig(),
+    showJumpPill: () => showJumpPillSig(),
+    resetToBottom,
+    anchorNewTurn,
+    jumpToBottom,
+    scrollToBottom(animated = false) {
+      if (animated) jumpToBottom(true);
+      else resetToBottom();
+    },
+    followIfPinned() {
+      // Scheme A keeps the reading viewport stationary during streaming;
+      // polite opt-in following is driven solely by onBottomLayout when followBottom === true.
     },
     pauseForJump() {
-      pinned = false;
       clearTimers();
+      pendingAnchorScroll = false;
+      userTouchedSinceAnchor = true;
+      followBottom = false;
     },
     dispose() {
       clearTimers();
+      programmaticGuard.clear();
+      scrollEl = null;
+      anchorEl = null;
       bottomEl = null;
     },
   };
+}
+
+/** Floating bottom-center pill shown when streaming overflows the viewport or user scrolls far above bottom. */
+export function AiScrollToBottomPill(props: {
+  visible: () => boolean;
+  streaming: () => boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return (
+    <If when={props.visible()}>
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 12,
+          alignItems: "center",
+          pointerEvents: "box-none",
+        }}
+      >
+        <View
+          testID={props.testID}
+          role="button"
+          accessibilityLabel={props.streaming() ? "正在生成，跳到底部" : "回到底部"}
+          onPress={props.onPress}
+          activeStyle={sipPressStyle(false, 0.96)}
+          style={{ cursor: "pointer", pointerEvents: "auto", ...sipButtonTransition() }}
+          class="flex-row items-center gap-1.5 rounded-full border border-border bg-popover/95 hover:bg-accent px-3 py-1.5 shadow-sm"
+        >
+          <If when={props.streaming()}>
+            <SipWorkingDot size={7} />
+          </If>
+          <Text class="text-[11.5px] font-medium text-foreground">
+            {props.streaming() ? "正在生成" : "回到底部"}
+          </Text>
+          <Ico icon={ChevronDown} size={12} class="text-muted-foreground" />
+        </View>
+      </View>
+    </If>
+  );
 }
 
 /** Collapsible Trace panel for `<think>` reasoning process (expanded while thinking, auto-folded once answer lands). */
@@ -691,7 +943,7 @@ export function AiSourceStack(props: {
   );
 }
 
-/** Designme.dev-style unified Answer Action Bar (Copy, Draw Diagram, Regenerate, Save Note). */
+/** Designme.dev-style unified Answer Action Bar (Copy, Draw Diagram, Regenerate, Split Save Note). */
 let answerTtsSeq = 0;
 
 export function AiAnswerActionBar(props: {
@@ -704,11 +956,18 @@ export function AiAnswerActionBar(props: {
   suggestVideo?: () => boolean;
   onGenerateVideo?: () => void;
   onRegenerate?: () => void;
+  saved?: () => boolean;
   onSaveNote?: () => void;
+  onSaveAnswerOnly?: () => void;
+  onAppendDocNote?: () => void;
+  onEnterMultiSelect?: () => void;
+  onSaveAllChat?: () => void;
 }) {
   const copied = signal(false);
   const ratioAnchor = popupAnchor();
   const ratioMenuOpen = signal(false);
+  const noteAnchor = popupAnchor();
+  const noteMenuOpen = signal(false);
   let lastEscBar = escapeDismissTick();
 
   effect(() => {
@@ -716,6 +975,7 @@ export function AiAnswerActionBar(props: {
     if (t !== lastEscBar) {
       lastEscBar = t;
       ratioMenuOpen.set(false);
+      noteMenuOpen.set(false);
     }
   });
 
@@ -749,6 +1009,15 @@ export function AiAnswerActionBar(props: {
     }
     sipTts.start({ ownerId: ttsOwner, items: sentences.map((text) => ({ text })), profile });
   }
+
+  const hasNoteDropdown = computed(() =>
+    Boolean(
+      props.onSaveAnswerOnly ||
+        props.onAppendDocNote ||
+        props.onEnterMultiSelect ||
+        props.onSaveAllChat
+    )
+  );
 
   function handleCopy() {
     void Clipboard.write({ text: props.content() });
@@ -911,14 +1180,130 @@ export function AiAnswerActionBar(props: {
         </If>
 
         <If when={Boolean(props.onSaveNote)}>
-          <View
-            onPress={() => props.onSaveNote?.()}
-            role="button"
-            style={{ cursor: "pointer" }}
-            class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent active:opacity-75"
-          >
-            <Ico icon={BookMarked} size={10} class="text-muted-foreground" />
-            <Text class="text-[10px] text-muted-foreground">存笔记</Text>
+          <View class="flex-row items-center">
+            <View
+              testID="ai-save-note-btn"
+              onPress={() => props.onSaveNote?.()}
+              role="button"
+              style={{ cursor: "pointer" }}
+              class={
+                hasNoteDropdown()
+                  ? "flex-row items-center gap-1 rounded-l px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+                  : "flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+              }
+            >
+              <Ico
+                icon={props.saved?.() ? Check : BookMarked}
+                size={10}
+                class={
+                  props.saved?.()
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-muted-foreground"
+                }
+              />
+              <Text
+                class={
+                  props.saved?.()
+                    ? "text-[10px] text-emerald-600 dark:text-emerald-400"
+                    : "text-[10px] text-muted-foreground"
+                }
+              >
+                {props.saved?.() ? "已存" : "存笔记"}
+              </Text>
+            </View>
+            <If when={hasNoteDropdown()}>
+              <View class="relative">
+                <View
+                  ref={noteAnchor.ref}
+                  testID="ai-save-note-more"
+                  onPress={() => noteMenuOpen.update((v) => !v)}
+                  role="button"
+                  accessibilityLabel="更多存笔记方式"
+                  style={{ cursor: "pointer" }}
+                  class="rounded-r px-1 py-0.5 hover:bg-accent active:opacity-75 items-center justify-center"
+                >
+                  <SipTooltip label="更多存笔记方式" />
+                  <Ico icon={ChevronDown} size={9.5} class="text-muted-foreground" />
+                </View>
+                <If when={noteMenuOpen()}>
+                  <Popup anchor={noteAnchor} close={() => noteMenuOpen.set(false)} above align="end">
+                    <SipPopoverCard class="p-1.5 gap-0.5" style={{ width: 186 }}>
+                      <View
+                        role="button"
+                        style={{ cursor: "pointer" }}
+                        onPress={() => {
+                          noteMenuOpen.set(false);
+                          props.onSaveNote?.();
+                        }}
+                        class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                      >
+                        <Ico icon={BookMarked} size={12} class="text-muted-foreground" />
+                        <Text class="text-[11.5px] text-foreground">存本轮问答</Text>
+                      </View>
+                      <If when={Boolean(props.onSaveAnswerOnly)}>
+                        <View
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          onPress={() => {
+                            noteMenuOpen.set(false);
+                            props.onSaveAnswerOnly?.();
+                          }}
+                          class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        >
+                          <Ico icon={FileText} size={12} class="text-muted-foreground" />
+                          <Text class="text-[11.5px] text-foreground">仅存本条回答</Text>
+                        </View>
+                      </If>
+                      <If when={Boolean(props.onAppendDocNote)}>
+                        <View
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          onPress={() => {
+                            noteMenuOpen.set(false);
+                            props.onAppendDocNote?.();
+                          }}
+                          class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        >
+                          <Ico icon={PenLine} size={12} class="text-muted-foreground" />
+                          <Text class="text-[11.5px] text-foreground">追加到本篇笔记</Text>
+                        </View>
+                      </If>
+                      <If when={Boolean(props.onEnterMultiSelect || props.onSaveAllChat)}>
+                        <View class="my-1 border-t border-border" />
+                      </If>
+                      <If when={Boolean(props.onEnterMultiSelect)}>
+                        <View
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          onPress={() => {
+                            noteMenuOpen.set(false);
+                            props.onEnterMultiSelect?.();
+                          }}
+                          class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        >
+                          <Ico icon={Check} size={12} class={SIP_ACCENT.icon} />
+                          <Text class="text-[11.5px] text-foreground">多选存为笔记…</Text>
+                        </View>
+                      </If>
+                      <If when={Boolean(props.onSaveAllChat)}>
+                        <View
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          onPress={() => {
+                            noteMenuOpen.set(false);
+                            props.onSaveAllChat?.();
+                          }}
+                          class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        >
+                          <Ico icon={Layers} size={12} class="text-muted-foreground" />
+                          <Text class="text-[11.5px] text-foreground">整理整段对话为笔记</Text>
+                        </View>
+                      </If>
+                    </SipPopoverCard>
+                  </Popup>
+                </If>
+              </View>
+            </If>
           </View>
         </If>
 
@@ -974,6 +1359,309 @@ export function AiAnswerActionBar(props: {
   );
 }
 
+/**
+ * WeChat-style selectable chat message row:
+ * - Normal mode: clean layout with right-click custom context menu (存为笔记 / 多选存笔记 / 复制内容)
+ * - Multi-select mode: circular left-gutter checkbox + soft rounded tint (no left accent bar),
+ *   click anywhere on the row to toggle, Shift+click for range select.
+ */
+export function AiSelectableMessageRow(props: {
+  selecting: () => boolean;
+  selected: () => boolean;
+  onToggle: (shift: boolean) => void;
+  onContextSaveSingle?: () => void;
+  onContextMultiSelect: () => void;
+  onContextCopy: () => void;
+  rowRef?: (r: ViewRef | null) => void;
+  onLayout?: (e: { bounds: Bounds }) => void;
+  class?: string;
+  children?: unknown;
+}) {
+  const ctxPos = signal<Point | null>(null);
+  let lastEscCtx = escapeDismissTick();
+
+  effect(() => {
+    const t = escapeDismissTick();
+    if (t !== lastEscCtx) {
+      lastEscCtx = t;
+      ctxPos.set(null);
+    }
+  });
+
+  return (
+    <If
+      when={props.selecting()}
+      else={
+        <View
+          ref={props.rowRef}
+          onLayout={props.onLayout}
+          class={props.class ?? "self-stretch"}
+          onContextMenu={(e) => {
+            ctxPos.set(e.pagePosition);
+          }}
+        >
+          {props.children as any}
+          <If when={Boolean(ctxPos())}>
+            <Overlay
+              anchor={ctxPos()}
+              placement="bottom"
+              align="start"
+              margin={10}
+              offset={2}
+              onCancel={() => ctxPos.set(null)}
+              onPressOutside={() => ctxPos.set(null)}
+            >
+              <SipPopoverCard testID="ai-message-context-menu" class="p-1.5 gap-0.5" style={{ width: 168 }}>
+                <If when={Boolean(props.onContextSaveSingle)}>
+                  <View
+                    role="button"
+                    style={{ cursor: "pointer" }}
+                    onPress={() => {
+                      ctxPos.set(null);
+                      props.onContextSaveSingle?.();
+                    }}
+                    class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                  >
+                    <Ico icon={BookMarked} size={12} class="text-muted-foreground" />
+                    <Text class="text-[12px] text-foreground">存为笔记</Text>
+                  </View>
+                </If>
+                <View
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  onPress={() => {
+                    ctxPos.set(null);
+                    props.onContextMultiSelect();
+                  }}
+                  class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                >
+                  <Ico icon={Check} size={12} class={SIP_ACCENT.icon} />
+                  <Text class="text-[12px] text-foreground">多选存笔记</Text>
+                </View>
+                <View class="my-1 border-t border-border" />
+                <View
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  onPress={() => {
+                    ctxPos.set(null);
+                    props.onContextCopy();
+                  }}
+                  class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                >
+                  <Ico icon={Copy} size={12} class="text-muted-foreground" />
+                  <Text class="text-[12px] text-foreground">复制内容</Text>
+                </View>
+              </SipPopoverCard>
+            </Overlay>
+          </If>
+        </View>
+      }
+    >
+      <View
+        ref={props.rowRef}
+        onLayout={props.onLayout}
+        testID="ai-selectable-row"
+        role="checkbox"
+        accessibilityState={{ checked: props.selected() }}
+        onPress={(e) => props.onToggle(Boolean(e.modifiers?.shift))}
+        style={{ cursor: "pointer" }}
+        class={
+          props.selected()
+            ? "self-stretch flex-row items-start gap-2 rounded-xl border border-primary/25 bg-primary/6 px-2 py-2"
+            : "self-stretch flex-row items-start gap-2 rounded-xl border border-transparent hover:bg-accent/50 px-2 py-2"
+        }
+      >
+        <View
+          class="items-center justify-center shrink-0 pt-1"
+          style={{ width: 22 }}
+        >
+          <View
+            class="items-center justify-center rounded-full"
+            style={{
+              width: 18,
+              height: 18,
+              borderWidth: props.selected() ? 0 : 1.5,
+              borderColor: "rgba(128,128,128,0.45)",
+              backgroundColor: props.selected() ? SIP_ACCENT.mark : "transparent",
+            }}
+          >
+            <If when={props.selected()}>
+              <Ico icon={Check} size={11} class="text-white" />
+            </If>
+          </View>
+        </View>
+        <View class="flex-1 min-w-0">
+          {props.children as any}
+        </View>
+      </View>
+    </If>
+  );
+}
+
+/**
+ * In-place bottom bar replacing AiUnifiedComposer while multi-selecting AI chat messages.
+ */
+export function AiMultiSelectActionBar(props: {
+  selectedCount: () => number;
+  userCount: () => number;
+  assistantCount: () => number;
+  totalCount: () => number;
+  savingMode: () => AiNoteSaveMode | null;
+  onSelectAll: () => void;
+  onSelectAnswersOnly: () => void;
+  onMergeSave: () => void;
+  onAiRefineSave: () => void;
+  onSaveEach: () => void;
+  onAppendDocNote?: () => void;
+  onClose: () => void;
+}) {
+  const busy = () => props.savingMode() !== null;
+  const disabled = () => busy() || props.selectedCount() === 0;
+  const summary = () => {
+    const n = props.selectedCount();
+    if (n === 0) return "点选上方提问或回答，支持 Shift 连选";
+    const u = props.userCount();
+    const a = props.assistantCount();
+    const parts: string[] = [];
+    if (u > 0) parts.push(`${u} 问`);
+    if (a > 0) parts.push(`${a} 答`);
+    return parts.length > 0 ? `已选 ${n} 条（${parts.join(" · ")}）` : `已选 ${n} 条`;
+  };
+
+  return (
+    <View testID="ai-multiselect-bar" class="px-3 pb-3 pt-2 bg-sidebar">
+      <View class="rounded-2xl border border-border bg-card px-3 py-2.5 gap-2 shadow-sm">
+        {/* Top info & quick filters */}
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-[11.5px] font-medium text-foreground line-clamp-1 flex-1 min-w-0">
+            {summary()}
+          </Text>
+          <View class="flex-row items-center gap-1 shrink-0">
+            <View
+              role="button"
+              onPress={() => { if (!busy()) props.onSelectAll(); }}
+              style={{ cursor: busy() ? "default" : "pointer", opacity: busy() ? 0.5 : 1 }}
+              class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+            >
+              <Text class="text-[11px] text-muted-foreground">
+                全选
+              </Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => { if (!busy()) props.onSelectAnswersOnly(); }}
+              style={{ cursor: busy() ? "default" : "pointer", opacity: busy() ? 0.5 : 1 }}
+              class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+            >
+              <Text class="text-[11px] text-muted-foreground">
+                仅选回答
+              </Text>
+            </View>
+            <View
+              role="button"
+              accessibilityLabel="退出多选"
+              onPress={() => { if (!busy()) props.onClose(); }}
+              style={{ cursor: busy() ? "default" : "pointer", opacity: busy() ? 0.5 : 1 }}
+              class="rounded-md p-1 hover:bg-accent active:opacity-75"
+            >
+              <Ico icon={X} size={13} class="text-muted-foreground" />
+            </View>
+          </View>
+        </View>
+
+        {/* Bottom save actions */}
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <View
+            testID="ai-ms-merge-save"
+            role="button"
+            onPress={() => { if (!disabled()) props.onMergeSave(); }}
+            style={{
+              cursor: disabled() ? "default" : "pointer",
+              opacity: disabled() && props.savingMode() !== "merge" ? 0.45 : 1,
+            }}
+            class="flex-row items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 active:opacity-80"
+          >
+            <If
+              when={props.savingMode() === "merge"}
+              else={<Ico icon={BookMarked} size={12} class="text-primary-foreground" />}
+            >
+              <SipSpinner size={11} color="#FFFFFF" trackColor="rgba(255,255,255,0.28)" />
+            </If>
+            <Text class="text-[11.5px] font-medium text-primary-foreground">
+              {props.savingMode() === "merge" ? "保存中…" : "合并存为 1 篇"}
+            </Text>
+          </View>
+
+          <View
+            testID="ai-ms-refine-save"
+            role="button"
+            onPress={() => { if (!disabled()) props.onAiRefineSave(); }}
+            style={{
+              cursor: disabled() ? "default" : "pointer",
+              opacity: disabled() && props.savingMode() !== "refine" ? 0.45 : 1,
+            }}
+            class="flex-row items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/8 px-2.5 py-1.5 hover:bg-primary/14 active:opacity-80"
+          >
+            <If
+              when={props.savingMode() === "refine"}
+              else={<Ico icon={Feather} size={12} class={SIP_ACCENT.icon} />}
+            >
+              <SipSpinner size={11} color={SIP_ACCENT.mark} trackColor="rgba(233,111,26,0.2)" />
+            </If>
+            <Text class="text-[11.5px] font-medium text-foreground">
+              {props.savingMode() === "refine" ? "提炼中…" : "AI 提炼成篇"}
+            </Text>
+          </View>
+
+          <View
+            testID="ai-ms-each-save"
+            role="button"
+            onPress={() => { if (!disabled()) props.onSaveEach(); }}
+            style={{
+              cursor: disabled() ? "default" : "pointer",
+              opacity: disabled() && props.savingMode() !== "each" ? 0.45 : 1,
+            }}
+            class="flex-row items-center gap-1.5 rounded-lg border border-border bg-secondary/70 px-2.5 py-1.5 hover:bg-accent active:opacity-80"
+          >
+            <If
+              when={props.savingMode() === "each"}
+              else={<Ico icon={FileText} size={12} class="text-muted-foreground" />}
+            >
+              <SipSpinner size={11} color={SIP_ACCENT.mark} />
+            </If>
+            <Text class="text-[11.5px] text-foreground">
+              {props.savingMode() === "each" ? "保存中…" : "逐条保存"}
+            </Text>
+          </View>
+
+          <If when={Boolean(props.onAppendDocNote)}>
+            <View
+              testID="ai-ms-append-save"
+              role="button"
+              onPress={() => { if (!disabled()) props.onAppendDocNote?.(); }}
+              style={{
+                cursor: disabled() ? "default" : "pointer",
+                opacity: disabled() && props.savingMode() !== "append" ? 0.45 : 1,
+              }}
+              class="flex-row items-center gap-1.5 rounded-lg border border-border bg-secondary/70 px-2.5 py-1.5 hover:bg-accent active:opacity-80"
+            >
+              <If
+                when={props.savingMode() === "append"}
+                else={<Ico icon={PenLine} size={12} class="text-muted-foreground" />}
+              >
+                <SipSpinner size={11} color={SIP_ACCENT.mark} />
+              </If>
+              <Text class="text-[11.5px] text-foreground">
+                {props.savingMode() === "append" ? "追加中…" : "追加到本篇"}
+              </Text>
+            </View>
+          </If>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export interface ComposerQuickPrompt {
   id: string;
   title: string;
@@ -1006,6 +1694,7 @@ export function AiUnifiedComposer(props: {
   onClear?: () => void;
   onExportPdf?: () => void;
   exportingPdf?: () => boolean;
+  onEnterMultiSelect?: () => void;
   onToggleVideoConfig?: () => void;
   videoConfigOpen?: () => boolean;
 }) {
@@ -1033,6 +1722,7 @@ export function AiUnifiedComposer(props: {
     return filterSlashMenuItems(q, {
       scope: props.scope ?? "all",
       hasVideoMode: Boolean(props.onToggleVideoConfig),
+      hasTurns: Boolean(props.hasTurns?.() && props.onEnterMultiSelect),
     });
   });
   const slashMenuOpen = computed(
@@ -1056,6 +1746,13 @@ export function AiUnifiedComposer(props: {
   function applySlashItem(item: SlashMenuItem, action: "execute" | "fill") {
     slashDismissedVal.set(null);
     slashSelectedIdx.set(0);
+    if (item.kind === "action") {
+      props.onChange("");
+      if (item.action === "multi_select_notes") {
+        props.onEnterMultiSelect?.();
+      }
+      return;
+    }
     if (item.kind === "mode") {
       props.onModeChange(item.mode);
       if (item.ratio) props.onRatioChange(item.ratio);
@@ -1130,16 +1827,26 @@ export function AiUnifiedComposer(props: {
             <Each of={slashItems()}>
               {(item, idx) => {
                 const isSelected = () => slashSelectedIdx() === idx();
-                const showModeHeader = () =>
-                  idx() === 0 && item().kind === "mode";
+                const showActionHeader = () =>
+                  idx() === 0 && item().kind === "action";
+                const showModeHeader = () => {
+                  if (item().kind !== "mode") return false;
+                  if (idx() === 0) return true;
+                  return slashItems()[idx() - 1]?.kind === "action";
+                };
                 const showPromptHeader = () => {
                   if (item().kind !== "prompt") return false;
                   if (idx() === 0) return true;
                   const prev = slashItems()[idx() - 1];
-                  return prev?.kind === "mode";
+                  return prev?.kind === "mode" || prev?.kind === "action";
                 };
                 return (
                   <View class="gap-0.5">
+                    <If when={showActionHeader()}>
+                      <Text class="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold text-muted-foreground">
+                        对话操作
+                      </Text>
+                    </If>
                     <If when={showModeHeader()}>
                       <Text class="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold text-muted-foreground">
                         创作模式
@@ -1171,11 +1878,13 @@ export function AiUnifiedComposer(props: {
                         >
                           <Ico
                             icon={
-                              item().kind === "mode"
-                                ? (item() as Extract<SlashMenuItem, { kind: "mode" }>).mode === "video"
-                                  ? Clapperboard
-                                  : ImageIcon
-                                : Zap
+                              item().kind === "action"
+                                ? BookMarked
+                                : item().kind === "mode"
+                                  ? (item() as Extract<SlashMenuItem, { kind: "mode" }>).mode === "video"
+                                    ? Clapperboard
+                                    : ImageIcon
+                                  : Zap
                             }
                             size={12}
                             class={isSelected() ? SIP_ACCENT.icon : "text-muted-foreground"}
@@ -1514,8 +2223,22 @@ export function AiUnifiedComposer(props: {
                         </Each>
                       </If>
 
-                      <If when={Boolean(props.hasTurns?.()) && (Boolean(props.onExportPdf) || Boolean(props.onClear))}>
+                      <If when={Boolean(props.hasTurns?.()) && (Boolean(props.onEnterMultiSelect) || Boolean(props.onExportPdf) || Boolean(props.onClear))}>
                         <View class="my-1 border-t border-border" />
+                        <If when={Boolean(props.onEnterMultiSelect)}>
+                          <View
+                            onPress={() => {
+                              plusOpen.set(false);
+                              props.onEnterMultiSelect?.();
+                            }}
+                            role="button"
+                            style={{ cursor: "pointer" }}
+                            class="flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                          >
+                            <Ico icon={BookMarked} size={13} class={SIP_ACCENT.icon} />
+                            <Text class="text-[12px] text-foreground">多选对话存为笔记</Text>
+                          </View>
+                        </If>
                         <If when={Boolean(props.onExportPdf)}>
                           <View
                             onPress={() => {

@@ -63,14 +63,14 @@ export function BookSearchState(props: {
         </View>
       </If>
       <If when={props.phase() === "failed"}>
-        <SipEmptyState compact kind="books" title="暂时无法加载书目"
-          hint={props.failureHint ?? "请检查网络连接，或稍后再试。"}
+        <SipEmptyState compact kind="books" title="书目加载失败"
+          hint={props.failureHint ?? "请检查网络后重试"}
           primaryAction={{ label: "重试", testID: "book-search-retry", onPress: props.retry }} />
       </If>
       <If when={props.phase() === "done"}>
         <View testID="book-search-empty">
-          <SipEmptyState compact kind="books" title={props.title ?? "未找到匹配的图书"}
-            hint={props.hint ?? "试试更短的书名，或改用作者名搜索。"}
+          <SipEmptyState compact kind="books" title={props.title ?? "未找到匹配图书"}
+            hint={props.hint ?? "试试更短的书名或作者名"}
             primaryAction={{ label: props.action ?? "清空搜索", testID: "book-search-reset", onPress: props.reset }} />
         </View>
       </If>
