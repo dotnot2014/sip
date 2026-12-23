@@ -1,6 +1,6 @@
 /**
  * [INPUT]: aiChatNotes 提供勾选消息类型。recommendation 写入偏好并阻止并发重复。mediaReading 分别过滤文章、音视频的无效标签。后台发现工具与用户主动检查更新分离。desktopFiles 提供文件管理器和回收站名称。saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: 文章笔记按 ID 串行写入。逐条保存返回成功消息。成功后仅更新原列表。推荐续页按已取条数前进。subscribeSmart 返回已保存条目的入口。伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [OUTPUT]: importTranscriptFile 导入字幕文件并保留上一版。文章笔记按 ID 串行写入。逐条保存返回成功消息。成功后仅更新原列表。推荐续页按已取条数前进。subscribeSmart 返回已保存条目的入口。伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 剪藏与导入支持三栏混排（`mode: "clips"` / `visibleClipItems` / `clipsActiveDetailKind` / `loadOlderClips` / `openClipMixedItem`）。启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -6271,6 +6271,21 @@ export async function fetchOfficialTranscript(episodeId: string) {
     notify(`获取字幕失败：${msg}`, "error");
   } finally {
     mediaBusyLabel.set(null);
+  }
+}
+
+/** 用用户选择的字幕文件（SRT / VTT / LRC / JSON）替换当前单集字幕，旧字幕可用「恢复上一版字幕」换回。 */
+export async function importTranscriptFile(id: string, text: string, filename?: string) {
+  try {
+    const detail = await sipApi.importTranscript(id, text, filename);
+    if (selectedEpisodeId() !== id) return false;
+    applyEpisodeStudyDetail(detail);
+    const count = detail.transcript?.segments.length ?? 0;
+    notify(`已导入字幕（${count} 句）${detail.previousTranscript ? "，可在 ··· 里恢复上一版" : ""}`);
+    return true;
+  } catch (e) {
+    notify("导入字幕失败：" + String(e).replace(/^Error:\s*/, ""), "error");
+    return false;
   }
 }
 

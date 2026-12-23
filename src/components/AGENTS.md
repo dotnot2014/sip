@@ -71,7 +71,7 @@ DiscoverBooksPanel.tsx: 切词使旧请求失效。清单为空时可返回榜�
 CalibreKindleModals.tsx: 用 metadata.db 说明 Calibre 根目录。导入和推送统一使用 SipDialog。Global desktop power-tool modals for native Rust Calibre `metadata.db` import and Kindle/KOReader wireless delivery + bidirectional progress & annotation sync (SSH `.sdr`, USB, and `My Clippings.txt`).
 SettingsBooksPanel.tsx: 书库位置显示跨平台路径提示。Standalone Settings › 书库与同步 panel with segmented sub-tabs (本地书库与云同步 / 微信读书), WebDAV cloud sync, WatchFolders auto-ingestion, copy/link storage mode, custom library folder, starter books restore, custom fonts, Calibre, and Kindle/KOReader sync.
 TranscriptionControls.tsx: 首次和重新识别共用引擎与语言选择。按任务阶段提供暂停、继续和停止。
-MediaTranscriptBody.tsx: 工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」为单层浅色玻璃胶囊。区分转写和翻译失败。长节目按小时显示时间。整句与选段共用浮条。保存校准前后的时间。原生列表按可见区加载。字幕高亮保持固定行高/边距/边框几何尺寸零抖动，播放跟随去重并平滑滚动。字幕时间码跳转，正文点词或选段。手动翻阅暂停跟随。顶栏精简为「搜索 / 章节 / 跟读 / 条件补译 / ⋯ 更多」，并将句数元信息、复制全部、导出、来源音轨、时间校准、重转与恢复收纳至自定义 `Popup` 下拉菜单避免窄栏截断。接入首次识别与重新识别，已有字幕保留到任务成功。挂载 `ShadowingBar`（云端+本机跟读打分/定时停顿）及直播/首映未开播专用提示卡（`isUpcomingOrLiveError`）。
+MediaTranscriptBody.tsx: 「⋯」菜单与空状态可导入 SRT/VTT/LRC/JSON 字幕文件，旧字幕可恢复。工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」为单层浅色玻璃胶囊。区分转写和翻译失败。长节目按小时显示时间。整句与选段共用浮条。保存校准前后的时间。原生列表按可见区加载。字幕高亮保持固定行高/边距/边框几何尺寸零抖动，播放跟随去重并平滑滚动。字幕时间码跳转，正文点词或选段。手动翻阅暂停跟随。顶栏精简为「搜索 / 章节 / 跟读 / 条件补译 / ⋯ 更多」，并将句数元信息、复制全部、导出、来源音轨、时间校准、重转与恢复收纳至自定义 `Popup` 下拉菜单避免窄栏截断。接入首次识别与重新识别，已有字幕保留到任务成功。挂载 `ShadowingBar`（云端+本机跟读打分/定时停顿）及直播/首映未开播专用提示卡（`isUpcomingOrLiveError`）。
 ShadowingBar.tsx: 行内跟读教练条，自动探测本地或云端（DeepSeek/豆包/OpenAI）ASR，提供 120ms 实时声纹音量条、停顿自动识别逐词亮绿评分与智能/定时停顿倒计时。
 SubtitleStyleEditor.tsx: 播放器浮层与设置页共用的双语视频字幕实时预览舞台，提供 3 套观影场景预设、中/原文 6 色独立配色、黑底胶囊/描边无底切换、语序与字号调节。
 ReadingTabSettings.tsx: 文章与音视频分组显示独立开关。音视频组件供设置页和播放器复用。

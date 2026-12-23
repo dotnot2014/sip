@@ -1,6 +1,6 @@
 /**
- * [INPUT]: List 回收字幕行。study 共享查找、校准、跟读与循环。restoreTranscript 交换两版字幕。TranscriptionControls 提供换引擎重转和任务操作。recognition 读取模型、语言和可用引擎。SelectionBar 显示整句与选段工具。WordCard 保存字幕原句、译文和起止时间。Popup/SipPopoverCard 提供顶栏「更多」自定义下拉菜单。SIP_ACCENT 提供品牌橙。使用 Overlay、signal、Text、View, appStore, types, utils/format, Icons, SipPixelFriend
- * [OUTPUT]: 字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
+ * [INPUT]: importTranscriptFile 用本地字幕文件替换识别字幕。Picker 选择 SRT/VTT/LRC/JSON。List 回收字幕行。study 共享查找、校准、跟读与循环。restoreTranscript 交换两版字幕。TranscriptionControls 提供换引擎重转和任务操作。recognition 读取模型、语言和可用引擎。SelectionBar 显示整句与选段工具。WordCard 保存字幕原句、译文和起止时间。Popup/SipPopoverCard 提供顶栏「更多」自定义下拉菜单。SIP_ACCENT 提供品牌橙。使用 Overlay、signal、Text、View, appStore, types, utils/format, Icons, SipPixelFriend
+ * [OUTPUT]: 「⋯」菜单与无字幕空状态提供「导入字幕文件」。字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
  * [POS]: Shared transcript view mounted inside MediaCompanionPanel (side mode) or directly below player (below mode)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,7 +14,7 @@ import { isUpcomingOrLiveError } from "../utils/subtitlePieces";
 import { ShadowingBar } from "./ShadowingBar";
 import { LookupSentence, wordCardsEnabled } from "./WordCard";
 import { activeThemePalette, SIP_ACCENT, SIP_BACKDROP } from "../utils/tokens";
-import { Clipboard, colorScheme, Overlay,type Bounds, computed, List, signal, Text, View,effect,untracked,type ListRef } from "nsh";
+import { Clipboard, colorScheme, Overlay, Picker,type Bounds, computed, List, signal, Text, View,effect,untracked,type ListRef } from "nsh";
 import {Input} from "nsh/base";
 import { playbackTime, playhead, finding, findTick, loopLine, shadowMode, matches, pane, editLine, missing } from "../store/study";
 import {Search,ChevronUp,ChevronDown,X} from "./Icons";
@@ -24,6 +24,7 @@ import {
   fetchOfficialTranscript,
   getMediaAiJob,
   restoreTranscript,
+  importTranscriptFile,
   companionPrefs,
   episodeLoading,
   notify,
@@ -62,6 +63,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Subtitles,
+  Upload,
 } from "./Icons";
 import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { SipPixelFriend } from "./SipPixelFriend";
@@ -98,6 +100,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   const retranslatingIdx = signal<number | null>(null);
   const startingTranscribe = signal(false);
   const restoring = signal(false);
+  const importing = signal(false);
   const changing = () => {
     const epId = props.detail().episode.id;
     return Boolean(
@@ -106,7 +109,8 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
       getMediaAiJob("deep", epId) ||
       getMediaAiJob("guide", epId) ||
       startingTranscribe() ||
-      restoring()
+      restoring() ||
+      importing()
     );
   };
 
@@ -120,6 +124,33 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
         excerpt.set(null);
       }
     } finally { restoring.set(false); }
+  }
+
+  /** 选择本地字幕文件并替换当前字幕；识别字幕不准时用人工字幕校正。 */
+  async function importSubtitleFile() {
+    if (changing() || transcribeTask()) return;
+    const epId = props.detail().episode.id;
+    const picked = await Picker.pickFiles({
+      multiple: false,
+      maxSize: 8 * 1024 * 1024,
+      filters: [{ name: "字幕文件", extensions: ["srt", "vtt", "lrc", "json", "txt"] }],
+    }).catch(() => []);
+    const first = picked[0];
+    if (!first) return;
+    if (first.status !== "read" || !first.file) {
+      notify("无法读取这个字幕文件（不超过 8 MB）", "error");
+      return;
+    }
+    importing.set(true);
+    try {
+      const text = await first.file.text();
+      if (await importTranscriptFile(epId, text, first.file.name)) {
+        selectedLineIdx.set(null);
+        excerpt.set(null);
+      }
+    } finally {
+      importing.set(false);
+    }
   }
 
   const activeFontFamily = computed(() => resolveFontFamily(companionPrefs().subtitleFont));
@@ -559,6 +590,17 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                         切换识别引擎
                       </Text>
                     </View>
+                    <View
+                      testID="sub-import-empty"
+                      onPress={() => void importSubtitleFile()}
+                      role="button"
+                      style={{ cursor: "pointer" }}
+                      class="rounded-md px-2 py-1 hover:bg-accent active:opacity-75"
+                    >
+                      <Text class="text-[12px] text-muted-foreground">
+                        {importing() ? "正在导入字幕…" : "导入字幕文件（SRT / VTT / LRC）"}
+                      </Text>
+                    </View>
                   </>
                 }
               >
@@ -770,6 +812,30 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                       <Ico icon={Download} size={13} class="text-muted-foreground" />
                       <Text class="text-[12px] text-foreground flex-1">导出字幕</Text>
                     </View>
+                    <If when={!transcribeTask()}>
+                      <View
+                        role="button"
+                        testID="sub-import"
+                        style={{ cursor: changing() ? "default" : "pointer" }}
+                        class={
+                          changing()
+                            ? "flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 opacity-50"
+                            : "flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        }
+                        onPress={() => {
+                          if (changing()) return;
+                          moreMenuOpen.set(false);
+                          void importSubtitleFile();
+                        }}
+                      >
+                        <If when={importing()} else={<Ico icon={Upload} size={13} class="text-muted-foreground" />}>
+                          <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                        </If>
+                        <Text class="text-[12px] text-foreground flex-1">
+                          {importing() ? "正在导入字幕…" : "导入字幕文件…"}
+                        </Text>
+                      </View>
+                    </If>
                     <View
                       role="button"
                       testID="sub-source"

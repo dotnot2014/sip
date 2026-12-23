@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Storage 提供长精读、长导读、上下分栏、换位和自选标签。 SipShell 与合成的节目、字幕、精读文章。
- * [OUTPUT]: Storage 记录实际写入的可选标签。内存设置支持跨工作区回读。校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
+ * [OUTPUT]: 模拟导入字幕并可恢复。Storage 记录实际写入的可选标签。内存设置支持跨工作区回读。校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
  * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -93,6 +93,7 @@ sipApi.listHighlights=async()=>({highlights:[]});
 sipApi.listEpisodes=async()=>({episodes:[episode],hasMore:false});
 let previous=false;
 let edited="";
+let imported:{text:string;start:number;end:number}[]|null=null;
 let offset=0;
 sipApi.study=(async(id:string,action:string,params:Record<string,unknown>={})=>{
   if(action==="tracks")return {tracks:[{language:"en",auto:false}]};
@@ -107,13 +108,19 @@ sipApi.study=(async(id:string,action:string,params:Record<string,unknown>={})=>{
   if(action==="edit")edited=String(params.text);
   return sipApi.getEpisodeDetail(id);
 }) as typeof sipApi.study;
+sipApi.importTranscript=async(id,text)=>{
+  if(id!=="v1"||!text.includes("-->"))throw Error("没有读到带时间轴的字幕");
+  imported=text.split(/\n\n+/).map(b=>b.split("\n")).filter(l=>l.length>=3).map((l,i)=>({text:l.slice(2).join(" "),start:i*3,end:i*3+2}));
+  return sipApi.getEpisodeDetail(id);
+};
 sipApi.restoreTranscript=async(id,token)=>{
+  if(imported){imported=null;return sipApi.getEpisodeDetail(id);}
   if(id!=="v1"||token!==(previous?"current":"old"))throw Error("无效版本");
   previous=!previous;
   return sipApi.getEpisodeDetail(id);
 };
 sipApi.getEpisodeDetail=async()=>({episode,study:{revision:"base",offset,chapters:[{start:14,title:"日出"}]},chat:[],isFavorite:false,previousTranscript:previous?"current":"old",
-  transcript:{episodeId:"v1",source:"native",language:"zh",segments:[{text:edited?edited:previous?"上一版的鸟鸣。":"树梢上的鸟儿醒了。",start:0,end:12},{text:"太阳升起来了。",start:14,end:22}]},
+  transcript:imported?{episodeId:"v1",source:"import",language:"zh",segments:imported}:{episodeId:"v1",source:"native",language:"zh",segments:[{text:edited?edited:previous?"上一版的鸟鸣。":"树梢上的鸟儿醒了。",start:0,end:12},{text:"太阳升起来了。",start:14,end:22}]},
   guide:await Storage.getItem("progress.long") ? "## 林间观察\n\n听清风声以后再听鸟鸣，记录远近的变化。\n\n".repeat(72) : null,
   deepArticle:"# 山间的清晨\n走进山谷，最先传来的声音是溪水轻轻拍打石头。空气里有松针和泥土的味道。\n太阳升起，林子里的光线渐渐明亮起来。"+
     (await Storage.getItem("media.long") ? "\n\n朝阳穿过松树的枝叶，溪水在岩石间缓缓流过。林子里很安静，听得见山谷另一边传来的鸟鸣。".repeat(80) : "")

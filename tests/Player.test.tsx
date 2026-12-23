@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。Player.tsx 的视频窗口及转写模型清单。
- * [OUTPUT]: 验证视频独立使用画面叠加开关。验证无译文时仅开放原文导出。验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
+ * [OUTPUT]: 验证导入 SRT 字幕替换并可恢复。验证视频独立使用画面叠加开关。验证无译文时仅开放原文导出。验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
  * [POS]: 覆盖原生播放器入口，不访问视频站点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -125,6 +125,24 @@ test("字幕可恢复上一版并再次切回",async()=>{
   await app.waitFor("id:asr-restore");
   await app.press("id:asr-restore");
   await app.waitFor("text:上一版的鸟鸣。");
+  await app.press("id:sub-more");
+  await app.waitFor("id:asr-restore");
+  await app.press("id:asr-restore");
+  await app.waitFor("text:树梢上的鸟儿醒了。");
+});
+
+test("字幕可导入 SRT 文件替换识别结果并恢复原字幕",async()=>{
+  using app=await open("./Player.tsx",{platform:"macos"});
+  await app.setViewport(1380,860);
+  const srt="1\n00:00:01,000 --> 00:00:03,000\n导入的人工字幕第一句。\n\n2\n00:00:03,500 --> 00:00:05,000\n专业术语校对后的第二句。\n";
+  app.onPick(()=>[{name:"manual.srt",data:new TextEncoder().encode(srt)}]);
+  await app.waitFor("id:sub-more");
+  await app.press("id:sub-more");
+  await app.waitFor("id:sub-import");
+  await app.press("id:sub-import");
+  await app.waitFor("text:导入的人工字幕第一句。");
+  expect(app.shows("text:专业术语校对后的第二句。")).toBe(true);
+  expect(app.picks()[0]?.kind).toBe("files");
   await app.press("id:sub-more");
   await app.waitFor("id:asr-restore");
   await app.press("id:asr-restore");
