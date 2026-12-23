@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: 读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
-# [OUTPUT]: 核对两个目录中最新 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
+# [OUTPUT]: 核对两个目录中最新 runner 后签名。等 Sip 完全退出（含退出时安装）再覆盖，复验应用和 sip-cli，再启动已安装的 Sip。
 # [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -106,6 +106,11 @@ CLI_SHA="$(shasum -a 256 "$PACKAGED_CLI" | awk '{print $1}')"
 
 echo "▶ 本机签名已验证，退出 Sip 并覆盖安装到 /Applications/Sip.app..."
 osascript -e 'quit app "Sip"' 2>/dev/null || true
+# 等 Sip 完全退出：退出时可能正在执行官方 installOnQuit，等它结束后再覆盖，确保最终是本地构建。
+for _ in $(seq 1 120); do
+  pgrep -f "/Applications/Sip.app/Contents/MacOS/Sip" >/dev/null 2>&1 || break
+  sleep 1
+done
 sleep 1
 rm -rf /Applications/Sip.app
 ditto "$APP_BUNDLE" /Applications/Sip.app

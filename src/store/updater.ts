@@ -1,7 +1,7 @@
 /**
  * [INPUT]: desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
  * [OUTPUT]: exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
- * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, silent background downloads, installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
+ * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, opt-in background downloads (local fork defaults off via localAutoDownload so official OTA never silently overwrites local builds), installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sipApi } from "../api/client";
@@ -71,6 +71,8 @@ export interface UpdaterSnapshot {
 
 interface PersistedUpdaterPrefs {
   autoDownload?: boolean;
+  /** 本地修改版专用：只有用户在本版里主动打开过，才自动后台下载官方更新。 */
+  localAutoDownload?: boolean;
   betaChannel?: boolean;
   skippedKey?: string | null;
   lastCheckedAt?: number | null;
@@ -91,7 +93,8 @@ const INITIAL_SNAPSHOT: UpdaterSnapshot = {
 };
 
 export const updaterState = signal<UpdaterSnapshot>(INITIAL_SNAPSHOT);
-export const autoDownloadUpdates = signal<boolean>(true);
+// 本地修改版默认不自动下载官方更新，避免退出时被官方包覆盖。
+export const autoDownloadUpdates = signal<boolean>(false);
 export const betaChannelEnabled = signal<boolean>(defaultBetaChannel(updaterShellInfo().version));
 export const lastUpdateCheckedAt = signal<number | null>(null);
 export const skippedUpdateKey = signal<string | null>(null);
@@ -148,6 +151,7 @@ let prefsHydrated = false;
 function persistPrefs(): void {
   const payload: PersistedUpdaterPrefs = {
     autoDownload: autoDownloadUpdates(),
+    localAutoDownload: autoDownloadUpdates(),
     ...(hasExplicitBetaPref ? { betaChannel: betaChannelEnabled() } : {}),
     skippedKey: skippedUpdateKey(),
     lastCheckedAt: lastUpdateCheckedAt(),
@@ -167,8 +171,8 @@ export async function hydrateUpdaterPrefs(): Promise<void> {
     if (!raw) return;
     const parsed = JSON.parse(raw) as PersistedUpdaterPrefs;
     if (!parsed || typeof parsed !== "object") return;
-    if (typeof parsed.autoDownload === "boolean") {
-      autoDownloadUpdates.set(parsed.autoDownload);
+    if (typeof parsed.localAutoDownload === "boolean") {
+      autoDownloadUpdates.set(parsed.localAutoDownload);
     }
     if (typeof parsed.betaChannel === "boolean") {
       hasExplicitBetaPref = true;
