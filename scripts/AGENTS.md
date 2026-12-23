@@ -5,7 +5,7 @@ prepare.sh: 核验内嵌 SubCast 与压缩词典资产，缺少书目时生成�
 assets-manifest.py: 生成与核对资源摘要。`--verify` 默认严格匹配正式快照。仅源码准备允许 `--allow-sample`。
 sample-books.json: 仅提供六条书目与统计值。不含书评与封面。
 dev.sh: 使用指定 Rust 工具链运行本地应用。
-install-local.sh: 本机安装先清理旧缓存。打包后核对 runner 摘要和 `--verify-symbol`。嵌入 CLI 后再签名。覆盖安装前后复验签名和两个程序的摘要。刷新 `~/.local/bin/sip` 与启动服务。
+install-local.sh: 本机安装先清理旧缓存。打包后核对两个目录中最新 runner 的摘要和 `--verify-symbol`。嵌入 CLI 后再签名。覆盖安装前后复验签名和两个程序的摘要。刷新 `~/.local/bin/sip` 与启动服务。
 agent-startup-probe.rs: Windows CI 使用隔离程序记录助手是否被启动。只记动作类别和控制台状态。
 check-mcp.py: 从应用清单核对 MCP 初始化返回的版本。用隔离资料目录验证 480 次本机 MCP POST。覆盖长短连接、分段、分块、读写令牌和未鉴权请求。
 prepare-linux-appimage.sh: 核对固定打包工具与运行时的公开摘要。为 NSH 提供工具包装器。
@@ -14,11 +14,11 @@ check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对�
 check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
 test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
 release_api.py: 统一包名和只读查询。核对 AppImage 线上大小与校验原文。并发核对线上文件大小及清单、签名原文。
-desktop_release.py: 统一三个平台的版本数据。按 Linux 同一次验收采集压缩包与独立 AppImage。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。
-release_transfer.py: AppImage 与校验文件走本机上传。向指定草稿复制原桌面候选包和镜像别名。按本地记录核对草稿和续传。仅本机公开。
+desktop_release.py: 统一三个平台的版本数据。本机与云端按同次 Linux 验收采集压缩包与独立 AppImage。本机以 GitHub 摘要复核原始 ZIP。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。
+release_transfer.py: 云端复验并复制安装包、校验文件和镜像别名。本机先传镜像和大文件。按本地记录核对草稿和续传。仅本机公开。
 test-agent-shutdown.py: 通过 NSH 无界面测试运行真实 App 入口，验证退出时在途的模型查询、临时文件和子进程均已清理。
-test-release-transfer.py: 模拟草稿上传。验证 AppImage 只走本机，以及旧草稿续传。覆盖远端半成品、目标变化、续传拒绝和清单顺序。
-test-appimage-release.py: 模拟 AppImage 候选、摘要、作业运行次数及线上响应。
+test-release-transfer.py: 模拟草稿上传。验证 AppImage 云端复验、上传顺序与旧草稿续传。覆盖远端半成品、目标变化、续传拒绝和清单顺序。
+test-appimage-release.py: 模拟 AppImage 候选、摘要、作业运行次数及线上响应。覆盖缓存损坏、链接替换与临时目录隔离。
 test-desktop-release.py: 用微型 ZIP 和 tar.gz 验证候选包。覆盖临时包隔离、原生缓存损坏、公证失败、源码漂移、失败中断、缓存续跑与版本不符。
 test-sync-release.py: 检查仓库 README 只含一组 AppImage 标记。覆盖完整版、热更新、缺件与中英文 AppImage 校验。测试清单原文、线上大小、完整包、热更新、查询重试、分批上传、超时和新版本抢先发布。
 sync-release.py: 从完整正式版读取 AppImage。校验文件与安装包匹配时更新官网和 README。校验各平台 GitHub 产物。仅对短暂读取错误重试。SIP_WAIT_FOR_DESKTOP=1 时等齐安装包与校验文件。并发校验官网五个入口，再提交 README。

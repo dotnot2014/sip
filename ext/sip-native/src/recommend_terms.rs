@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 文章、节目、书籍和分段后的阅读偏好文本。
- * [OUTPUT]: 中英文词频、跨语言概念和余弦相似度。反馈匹配可单独使用原词。
+ * [OUTPUT]: 报道主标题、中英文词频、跨语言概念和余弦相似度。反馈匹配可单独使用原词。
  * [POS]: 两种本机推荐和关联检索共用分词。分词不读取画像或个人数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -63,6 +63,15 @@ const STOP_ZH: &[&str] = &[
 
 fn is_cjk(c: char) -> bool {
     ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+/// 标题两端常夹有刊名或栏目。简报和推荐都用较长的一段核对报道。
+pub(crate) fn report_headline(title: &str) -> &str {
+    title
+        .split(['|', '｜'])
+        .map(str::trim)
+        .max_by_key(|part| part.chars().count())
+        .unwrap_or(title)
 }
 
 /// Fast bilingual tokenizer: lowercase ASCII words + CJK character bigrams.

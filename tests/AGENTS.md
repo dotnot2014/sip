@@ -57,8 +57,8 @@ StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作�
 CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证阅读器退出进度刷盘串行门禁、跨全频道与前后台切换阅读心跳必刷与防后台虚增、短摘要个人 RSS 非阻塞单次全文补抓、列表突破 120/200 上限的 offset 分页与 J 键按可见筛选列表预取导航、单源刷新零冗余 bootstrap、500 段长文划线 AST 纯函数注入性能、个人/动态源未读角标实时同步、中文周刊跨行 HTML 标签防双语误判、CLI Agent 路由自愈及双语对照统一单 TextView 跨段选中与译文划线。
 CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自愈、滚动跟随意图与程序滚动保护窗、对话工作节奏条分类、SipButton 4s/45s 慢网与超时解锁状态机、以及后台辅助模型健康监控与轻量思考档降级。
 Updater.test.ts: 检查 Windows ZIP 地址和防降级规则。验证原生内核优先于 TSX 热更的更新判定、错误显露（不误报最新版）、字节与百分比进度文案格式化以及 AbortError 识别。
-ReleaseNotice.tsx: 在最小桌面窗口挂载本版说明卡片，不请求网络。
-WhatsNew.test.ts: 验证四语离线说明、手动查看与关闭。覆盖静默首装、升级去重及热更缓存。
+ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.1 说明卡片，不请求网络。
+WhatsNew.test.ts: 验证相邻两版的四语离线说明、手动查看与关闭。覆盖静默首装、升级去重及热更缓存。
 AiMemory.test.ts: 验证记忆模板、表单回读与主题评分。覆盖四语标题、跨级继承和多行注释。
 Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控制首批响应。
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。
@@ -76,6 +76,7 @@ VideoSetupDialog.tsx: 预载首访与日报模块，独立挂载讲解视频配�
 VideoSetupDialog.test.tsx: 六种新拍法同时可见。逐一选择不提交，确认后保存完整提示。校验展开、改选、收起与重开时的选中项。小窗口滚动至末项再确认。验证风格全文写入和单次授权。
 VideoStudio.tsx: 预载首访与日报模块，窄栏挂载视频配置与作品卡。回显发往任务入口的风格和来源。隔离外部请求。
 videoCaptionWrapCases.mjs: 核对口播数量的起音、缺时钟回退和长数字折行。验证双行译文的专名、数量和句首断点。模拟越界和 WebKit 内联盒高度差。核对倒放、字体重载和高亮切换。
+videoStageLetteringCases.mjs: 检验移动题注遇到字幕时的整组上移、退场、试绘复查和失败回退。
 videoStageMatteCases.mjs: 核验离屏纹理的边缘、透明孔、半透阴影、原型复原和像素预算。
 videoStageFadeCases.mjs: 核验渐变白闪探测、画笔精度、合成模式、跳帧、异常复原和原型隔离。
 videoStageTraceCases.mjs: 核对静止对照曲线的共同横坐标、起音、跨引擎线宽、回放、窗口和跳过条件。验证原画路径和画笔恢复。
@@ -87,8 +88,8 @@ videoStageMarginCases.mjs: 检验下角边注的稳定留白、字幕边界与�
 videoStageEntryCases.mjs: 验证入镜错开显字、顶角交接和静止叠字复检。排除同字、数值、描边与缺帧。限制总补采次数。
 videoStagePlateCases.mjs: 验证双语留白、并排底板、跨镜入场与嵌套读数。保护画外物体、镜头运动、复杂轮廓与小字。
 videoStagePanelCases.mjs: 验证横竖屏投影的字序、曲线、边界与跳帧一致性。保护倒影、翻页、隐字和未完成的绘制。
-videoStageFixture.mjs: 用 Node 载入真实舞台脚本。按原生顺序组合图注复测。模拟画布、坐标变换和像素。检查原型复原与拼图配色。
-VideoStage.test.mjs: 验证离屏纹理裁切、渐变淡出、曲线对读、点群重绘、脚本解析、重复原话的实测起音与指定次数、跨镜速度、投影方向、标牌轨迹、字号字色互换、单位避让、倒放、取景与补画。核对整句排版、双语停顿与窄屏回退。验证彩色图例暗边、角标取色、成组图注换色、边注位移、跨镜过渡、百分比坐标与录制一致性。覆盖字幕遮挡、贴图灰底、读回上限、故障镜号与本镜重采样。
+videoStageFixture.mjs: 用 Node 载入真实舞台脚本。按原生顺序组合图注与逐字题注复测。模拟画布、坐标变换和像素。检查原型复原与拼图配色。
+VideoStage.test.mjs: 验证逐字题注、离屏纹理裁切、渐变淡出、曲线对读、点群重绘、脚本解析、重复原话的实测起音与指定次数、跨镜速度、投影方向、标牌轨迹、字号字色互换、单位避让、倒放、取景与补画。核对整句排版、双语停顿与窄屏回退。验证彩色图例暗边、角标取色、成组图注换色、边注位移、跨镜过渡、百分比坐标与录制一致性。覆盖字幕遮挡、贴图灰底、读回上限、故障镜号与本镜重采样。
 VideoStudio.test.tsx: 检查折光、铜版和粒子提示的名称与重绘。验证自由定制、预设全文与名称映射及历史兼容。重绘和改写隔离单次偏好。覆盖原文、语言、字幕、联网、配图、发布素材、单镜重做与画幅复用。
 BriefingMiniPlayer.test.ts: 验证可拖拽悬浮播控条的持久化 JSON 解析、边界与标题栏安全区钳制、自由落点锚边记忆、缩放重钳制，以及早报口播段落封面与标签透传。
 BriefingStudio.tsx: 预载首访模块，供 macOS 和无头测试使用。用两条精读与两版成片验证日报新建、重绘请求和偏好。
@@ -122,7 +123,7 @@ ArticleChatNotes.tsx: 暂停首篇笔记追加。记录两篇合成文章的保�
 aiChatNotes.test.ts: 验证历史裁剪、迟到回执、部分失败重试与切篇后的草稿隔离。
 NoteMarkdown.test.ts: 验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
 BookNoteMarkdown.tsx: 模拟 AI 伴读逐条保存延迟与失败。隔离挂载 `BookReaderInspector` 本书笔记栏，记录保存的批注内容。
-BookNoteMarkdown.test.tsx: 覆盖换书期间保存的回跳位置、部分失败重试与提炼超限。验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
+BookNoteMarkdown.test.tsx: 验证从存笔记菜单多选并合并。覆盖换书期间保存的回跳位置、部分失败重试与提炼超限。验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
 SocialWechatTab.tsx: 用合成 RPC 挂载 SettingsSocialPanel。模拟登录过期、后台频控和自然到期。
 SocialWechatTab.test.tsx: 验证登录检测边界、冷却禁发、设置页同步恢复与配置保留。
 

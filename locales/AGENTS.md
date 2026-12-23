@@ -1,7 +1,7 @@
 # locales/
 > L2 | Parent: ../AGENTS.md
 
-release050 提供 0.5.0 离线说明。whatsNew 提供卡片操作。
+release050 和 release051 分别提供 0.5.0 与 0.5.1 的离线说明。whatsNew 提供卡片操作。
 manualSignIn 提供手动登录的格式和防误存提示。
 reader 提供文章侧栏标签和保留内容的说明。
 media 提供换位、独立伴读标签、专注播放条与画面开关文案。

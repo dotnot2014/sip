@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_process 启动编码器。Windows 通过 video_windows 采样 PNG。macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。 两端复用图注对比度检查。
+ * [INPUT]: desktop_process 启动编码器。Windows 通过 video_windows 采样 PNG。macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。 两端复用图注对比度和逐字题注检查。
  * [OUTPUT]: 预检舞台。录制返回重采样帧数。SeekFailure 携带实际出错时刻。
  * [POS]: Canvas 逐帧连续绘制。确定性 DOM 动画跨窗口采样，画面不一致时单窗口重录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -19,6 +19,8 @@ const STAGE_AUDIT_SCRIPT: &str = concat!(
     include_str!("video_stage_audit.js"),
     ")(args, ",
     include_str!("video_stage_contrast.js"),
+    ", ",
+    include_str!("video_stage_lettering.js"),
     ")"
 );
 

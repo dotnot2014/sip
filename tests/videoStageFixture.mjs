@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Node 按 video_webkit 的顺序组合预检与图注脚本。用可替换的字形、矩阵和像素构建测试画布。
+ * [INPUT]: Node 按 video_webkit 的顺序组合预检、图注和逐字题注脚本。用可替换的字形、矩阵和像素构建测试画布。
  * [OUTPUT]: runtime 读取内置脚本。typeStage 和 auditCaption 分别执行绘制与预检。
  * [POS]: 只模拟同步画布和字幕边界。检查原型恢复和预检拼图配色，真实排版由 WebKit 验证。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,7 +11,7 @@ import { runInNewContext } from 'node:vm'
 export function runtime(file) {
   const script = readFileSync(new URL('../ext/sip-native/src/' + file, import.meta.url), 'utf8')
   return file === 'video_stage_audit.js'
-    ? 'args => (' + script + ')(args, ' + runtime('video_stage_contrast.js') + ')'
+    ? 'args => (' + script + ')(args, ' + runtime('video_stage_contrast.js') + ', ' + runtime('video_stage_lettering.js') + ')'
     : script
 }
 

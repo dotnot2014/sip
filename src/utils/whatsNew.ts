@@ -1,5 +1,5 @@
 /**
- * [INPUT]: i18n 按当前语言提供 0.5.0 本地说明。依赖 runningPackage and shellInfo from "nsh/updater", SIP_RELEASES_URL from "./updater"
+ * [INPUT]: i18n 按当前语言提供 0.5.0 和 0.5.1 的本地说明。依赖 runningPackage and shellInfo from "nsh/updater", SIP_RELEASES_URL from "./updater"
  * [OUTPUT]: exports CHANGELOG_ITEMS, ChangelogEntry, RuntimeVersionInfo, PendingUpdateCache, UpdateNoticePayload, normalizeVersion, buildReleaseKey, parseReleaseNotes, findBundledChangelog, resolveCurrentRuntimeVersion, evaluatePostUpdateNotice, and buildCurrentVersionNotice
  * [POS]: Single source of truth for bundled release highlights and post-update What's New decision logic shared by appStore, UpdateWhatsNewCard, and SettingsAboutPanel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,6 +15,13 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ITEMS: readonly ChangelogEntry[] = [
+  {
+    ver: "v0.5.1",
+    date: "2026-12-22",
+    get notes() {
+      return [t("release051.brief"), t("release051.feed"), t("release051.video")];
+    },
+  },
   {
     ver: "v0.5.0",
     date: "2026-12-22",

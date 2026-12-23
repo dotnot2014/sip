@@ -1,6 +1,6 @@
 /**
  * [INPUT]: BookNoteMarkdown.tsx harness and Selection.tsx harness
- * [OUTPUT]: 验证多行批注、逐条保存期间换书隔离与部分失败重试
+ * [OUTPUT]: 验证多选入口和合并保存、多行批注、逐条保存期间换书隔离与部分失败重试
  * [POS]: Regression tests for multi-line highlight notes with newlines and Unicode bullets
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -84,3 +84,28 @@ test("AI 提炼超限保留勾选且没有写入笔记", async () => {
   expect(app.shows("text:已选 2 条（1 问 · 1 答）")).toBe(true);
   expect(app.shows("text:已尝试 0 条写入")).toBe(true);
 });
+
+test("从存笔记菜单进入多选并合并问答", async () => {
+  using app = await open("./BookNoteMarkdown.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.press("id:show-ai");
+  await app.waitFor("id:ai-save-note-more");
+  await app.press("id:ai-save-note-more");
+  await app.waitFor("text:多选存为笔记…");
+  await app.press("text:多选存为笔记…");
+  await app.waitFor("text:已选 1 条（1 答）");
+  await app.press("text:全选");
+  await app.waitFor("text:已选 2 条（1 问 · 1 答）");
+  for (const action of ["merge", "refine", "each"]) {
+    expect(app.shows("id:ai-ms-" + action + "-save")).toBe(true);
+  }
+  try {
+    await app.screenshot(".nsh/book-multiselect.png");
+  } catch (error) {
+    if (!String(error).includes("a screenshot needs a real platform")) throw error;
+  }
+  await app.press("id:ai-ms-merge-save");
+  await app.waitFor("text:已尝试 1 条写入");
+  await app.press("id:release-write");
+  await app.waitFor("id:ai-save-note-btn");
+  expect(app.shows("id:ai-multiselect-bar")).toBe(false);
+}, 30000);

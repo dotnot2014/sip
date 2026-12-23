@@ -1,5 +1,5 @@
-# [INPUT]: release.sh 给出的固定提交、草稿编号、已通过的 Actions 任务和六份本地摘要。
-# [OUTPUT]: 默认只读验收。copy 只向原草稿补齐两份镜像别名和四个桌面文件。
+# [INPUT]: release.sh 给出的固定提交、草稿编号、已通过的 Actions 任务和八份本地摘要。
+# [OUTPUT]: 默认只读验收。copy 只向原草稿补齐两份镜像别名和六个桌面文件。
 # [POS]: 仓库所有者在 main 手动触发。工作流不能公开草稿，也不持有签名凭证。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Verify or copy Sip draft assets
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify an existing release or copy six verified assets to a draft
+        description: Verify an existing release or copy eight verified assets to a draft
         required: true
         type: choice
         default: audit

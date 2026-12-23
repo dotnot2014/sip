@@ -1,6 +1,6 @@
 /**
- * [INPUT]: rss_briefing 读取当前收藏和近期行为。reading_preferences 分离明确选择和来源降权。
- * [OUTPUT]: 简报与换篇共用短期、长期和回避主题。逐篇生成有本机依据的推荐理由。
+ * [INPUT]: briefing_translation 提供标题与摘要。rss_briefing 读取当前收藏和近期行为。reading_preferences 分离明确选择和来源降权。
+ * [OUTPUT]: 主标题和摘要分别归一化。简报与换篇共用短期、长期和回避主题。逐篇生成有本机依据的推荐理由。
  * [POS]: daily_briefing 的本地选文层。已读标记只控制曝光。模型只接收排序后的候选内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ use super::{best_snippet, cosine, display_title, tokenize};
 use crate::reading_preferences::{
     effective_events, is_source_mute, memory_sections, normalize_ts_ms, SOURCE_MUTE_MS,
 };
+use crate::recommend_terms::report_headline;
 use crate::rss_db::{BehaviorEvent, RssArticle};
 use crate::state::SipState;
 use anyhow::Result;
@@ -54,12 +55,24 @@ pub(super) fn article_copy_key(article: &RssArticle) -> Option<(&str, &str)> {
 }
 
 pub(super) fn article_topics(article: &RssArticle) -> Topics {
-    tokenize(&format!(
-        "{} {} {}",
-        article.title,
-        display_title(article),
-        best_snippet(article, 200)
-    ))
+    let display = display_title(article);
+    let original = report_headline(&article.title);
+    let headline = report_headline(&display);
+    let title = if original == headline {
+        tokenize(headline)
+    } else {
+        tokenize(&format!("{original} {headline}"))
+    };
+    let snippet = tokenize(&best_snippet(article, 200));
+    if title.is_empty() {
+        return snippet;
+    }
+    // 摘要含共同署名和订阅提示。分开归一化，避免文本长度压过标题。
+    // 两个无关标题即使共用整段摘要，摘要本身也不足以触发合并。
+    let mut topics = Topics::new();
+    add_topics(&mut topics, &title, 1.0);
+    add_topics(&mut topics, &snippet, 0.4);
+    topics
 }
 
 pub(super) fn add_topics(target: &mut Topics, items: &Topics, weight: f64) {
@@ -270,4 +283,59 @@ pub(super) fn briefing_events(state: &SipState, now_ms: i64) -> Result<Vec<Behav
         }
     }
     Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daily_briefing::{load_briefing, DailyBriefingPayload};
+
+    fn article(id: &str, title: &str, summary: &str) -> RssArticle {
+        RssArticle {
+            id: id.into(),
+            source_id: format!("feed-{id}"),
+            source_name: format!("刊物 {id}"),
+            origin: "personal".into(),
+            title: title.into(),
+            summary: summary.into(),
+            published_ts: chrono::Utc::now().timestamp(),
+            ..RssArticle::default()
+        }
+    }
+
+    #[test]
+    fn shared_footers_do_not_hide_unrelated_stories_or_split_syndicated_reports() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        let footer = "本文为《每周观察》原创稿件，未经许可请勿转载。点击阅读全文可查看完整图表和往期内容，欢迎订阅我们的免费电子通讯。";
+        let articles = [
+            ("birds", "河口候鸟为什么换了越冬地", "沿岸观察站用盐度和滩涂面积解释黑脸琵鹭的路线变化。"),
+            ("bach", "巴赫乐谱里的两行手写批注", "早期抄本的连线改变了大提琴家对换弓位置的判断。"),
+            ("train", "周末火车何时增开自行车车厢", "通勤者希望把自行车推上列车。"),
+            ("router", "为什么家庭路由器在夜间耗电", "实验室根据待机设备数量比较两种无线芯片的负载策略。"),
+            ("art", "铜版画颜色为什么会慢慢褪去", "美术馆将五组颜料置于不同光照中，控制库房湿度有助于保存纸张。"),
+            ("photo", "深空望远镜的第一张星云照片", "天文学家从红外信号里找到恒星诞生的尘埃区域。"),
+            ("copy", "深空望远镜发布首张星云照片", "天文学家从红外信号里找到恒星诞生的尘埃区域。"),
+        ].map(|(id, title, snippet)| article(id, &format!("每周观察｜{title}"), &format!("{snippet}{footer}")));
+        state.rss_db.lock().upsert_articles(&articles)?;
+        let value = state.rt.block_on(load_briefing(&state, true, false, None, false))?;
+        let issue: DailyBriefingPayload = serde_json::from_value(value)?;
+        let mut groups: Vec<_> = issue.briefs.into_iter().map(|mut b| {
+            b.article_ids.sort();
+            b.article_ids.join(",")
+        }).collect();
+        groups.sort();
+        assert_eq!(groups, ["art", "bach", "birds", "copy,photo", "router", "train"]);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_footer_is_not_a_reading_preference() {
+        let footer = "Get exclusive stories and insights from our editorial team. Subscribe for complete access to the entire archive and support independent journalism. ";
+        let mut saved = article("saved", "Migrating shorebirds return to the delta", &footer.repeat(2));
+        saved.is_bookmarked = true;
+        let other = article("other", "Inside a chamber orchestra rehearsal", &footer.repeat(2));
+        let profile = BriefingFeedback::from_local(&[], &[saved], "", chrono::Utc::now().timestamp_millis());
+        assert!(profile.reason(&other, &article_topics(&other), &[]).is_empty());
+    }
 }

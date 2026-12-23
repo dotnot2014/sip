@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影、同排标牌轨迹和图注配色时间窗与图例暗边。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原字号、阴影渐隐和数字间距。保留图例色相。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、移动题注、投影、同排标牌轨迹和图注配色时间窗与图例暗边。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。保留图例色相。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。逐字题注沿原镜头移动，整组淡出画框。
  * [POS]: 只在复测和命中规则的镜头观察投影及标牌。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -350,15 +350,45 @@
     }
     return {label,finish};
   }
+  // 在局部坐标里搬一次。视图变换由画稿控制。整行用同一个离场系数，防止边缘残留半个词。
+  function captionLine(ctx,args,lines,fill) {
+    const [s,x,y]=args, canvas=ctx.canvas;
+    if (!canvas.isConnected || ctx.textAlign!=='center' || ctx.textBaseline!=='middle' ||
+        ctx.globalCompositeOperation!=='source-over' || ctx.direction==='rtl' ||
+        (ctx.shadowColor && ctx.shadowColor!=='rgba(0, 0, 0, 0)') || (ctx.filter && ctx.filter!=='none')) return false;
+    for (const r of lines) {
+      if (r.W!==canvas.width || r.H!==canvas.height || ctx.font!==r.font || ctx.fillStyle!==r.from ||
+          y!==r.y || !Number.isFinite(x) || !(r.rise>0 && r.rise<=3.1*r.em && r.limit>0 && r.limit<r.H)) continue;
+      const i=Math.round((x-r.x)/r.step);
+      if (!Array.isArray(r.text) || i<0 || i>=r.text.length || r.text[i]!==s || Math.abs(r.x+i*r.step-x)>.05) continue;
+      const m=ctx.getTransform();
+      if (!(m.a>0 && m.d>0) || Math.abs(m.b/m.a-r.angle)>.05 || Math.abs(m.b+m.c)>.01*m.a ||
+          Math.abs(m.a-m.d)>.01*m.a) continue;
+      const {left:l,right:end}=r;
+      const line=y-r.rise, size=m.d*r.em;
+      const bottom=Math.max(m.b*l,m.b*end)+m.d*(line+r.foot)+m.f;
+      const side=Math.min(m.e+m.a*l+m.c*line,r.W-m.e-m.a*end-m.c*line);
+      // 横移通常比纵移快。提前约三个字宽退场，不能让最外一字截断整行。
+      const p=Math.max(0,Math.min(1,side/(size*2.8)));
+      const edge=Math.max(0,Math.min(1,(r.limit-bottom)/(size*.56)));
+      const alpha=ctx.globalAlpha;
+      ctx.globalAlpha=alpha*Math.min(edge,p*p*(3-2*p));
+      try { fill.call(ctx,s,x,line); }
+      finally { ctx.globalAlpha=alpha; }
+      return true;
+    }
+    return false;
+  }
   return t => {
     // 预检完成后才拍拼图。录制页始终用所选稿随页携带的规则。
     const rules = inks.length ? inks : window.__sipVideoSeek?.previewInks;
-    const panels = new Set(), plates = [];
+    const panels = new Set(), plates = [], lines = [];
     const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
       if (!cue || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
       if (c.panel) panels.add(c.panel);
       if (c.plate) plates.push(c.plate);
+      if (c.lettering) lines.push(c.lettering);
       if (!c.slot) return false;
       if (c.retireSec !== undefined) return Number.isFinite(c.retireSec) &&
         c.retireSec > cue.startSec && c.retireSec < cue.endSec && t > c.retireSec;
@@ -453,6 +483,7 @@
         if (numeric.test(value)) previous = bounds(this,value,x,y,max);
         else if (prior && unit.test(value)) args[1] += shift(prior,bounds(this,value,x,y,max));
       }
+      if (lines.length && args.length===3 && captionLine(this,args,lines,fill)) return;
       if (marks.length && args.length === 3) {
         const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c,x,y));
         if (rule) {

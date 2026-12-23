@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 合成 AppImage、临时 ZIP、模拟的 Actions 作业与线上响应。
-[OUTPUT]: 验证候选身份、运行次数、摘要、缺件与线上校验。
+[OUTPUT]: 验证候选身份、运行次数、缓存命中与损坏重取、摘要、缺件与线上校验。
 [POS]: AppImage 发布采集的离线回归。GitHub 调用均由测试替换。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -128,11 +128,11 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "验收记录不符"):
                 desktop.verify_appimage_receipt(SOURCE, CANDIDATE, self.root)
 
-    def stored(self, files, *, wrong_zip_hash=False):
+    def stored(self, files, *, wrong_zip_hash=False, cache=None, downloads=1):
         with io.BytesIO() as output:
             with zipfile.ZipFile(output, "w") as archive:
                 for name, data in files.items():
-                    archive.writestr(name, data)
+                    archive.writestr(zipfile.ZipInfo(name), data)
             raw = output.getvalue()
         artifact = {**self.rows[1], "size_in_bytes": len(raw),
                     "digest": "sha256:" + ("0" * 64 if wrong_zip_hash else hashlib.sha256(raw).hexdigest())}
@@ -141,8 +141,37 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(command, ["gh", "api", f"repos/{desktop.REPO}/actions/artifacts/87/zip"])
             kwargs["stdout"].write(raw)
 
-        with patch.object(desktop.subprocess, "run", side_effect=download):
-            return desktop.download_appimage(artifact, VERSION, self.root)
+        with patch.object(desktop.subprocess, "run", side_effect=download) as run:
+            paths = desktop.download_appimage(artifact, VERSION, self.root, cache=cache)
+            self.assertEqual(run.call_count, downloads)
+            return paths
+
+    def test_cache_hit_verifies_archive_and_extracts_into_a_clean_folder(self):
+        cache = self.root / "appimage-87.zip"
+        first, _ = self.stored(payload(), cache=cache)
+        first.write_bytes(b"changed after acceptance")
+        again, _ = self.stored(payload(), cache=cache, downloads=0)
+        self.assertNotEqual(first.parent, again.parent)
+        self.assertEqual(again.read_bytes(), ELF_IMAGE)
+        cache.write_bytes(b"x" * cache.stat().st_size)
+        self.stored(payload(), cache=cache)
+        self.stored(payload(), cache=cache, downloads=0)
+        with self.assertRaisesRegex(ValueError, "GitHub 摘要"):
+            self.stored(payload(), cache=cache, wrong_zip_hash=True)
+        self.stored(payload(), cache=cache, downloads=0)
+
+    def test_cache_never_follows_a_link_or_retains_a_failed_candidate(self):
+        target = self.root / "unrelated"
+        target.write_bytes(b"untouched")
+        cache = self.root / "appimage-87.zip"
+        cache.symlink_to(target)
+        self.stored(payload(), cache=cache)
+        self.assertEqual(target.read_bytes(), b"untouched")
+        self.assertFalse(cache.is_symlink())
+        cache.unlink()
+        with self.assertRaisesRegex(ValueError, "候选文件不符"):
+            self.stored(payload("1.2.4"), cache=cache)
+        self.assertFalse(cache.exists())
 
     def test_downloads_the_exact_immutable_artifact_and_restores_executable_bit(self):
         image, sha = self.stored(payload())

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 临时目录、固定候选任务和模拟的 GitHub 草稿。
-[OUTPUT]: 验证本机与云端的分工、摘要、拒绝条件及最后公开顺序。
+[OUTPUT]: 验证云端八份副本、旧版复验、本机上传顺序与公开条件。
 [POS]: 覆盖 release_transfer.py。禁止发起真实网络写入。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -134,6 +134,9 @@ class TransferTests(unittest.TestCase):
                 self.assertEqual(names, {n for n in self.remote if n.endswith(".zip")})
             else:
                 self.assertEqual(names, self.files.keys() - self.remote - transfer.MANIFESTS)
+                self.assertEqual([p.name for p in files[:2]], [f"Sip-1.2.3-macos-{a}.dmg" for a in transfer.MAC])
+                sizes = [p.stat().st_size for p in files[2:]]
+                self.assertEqual(sizes, sorted(sizes, reverse=True))
         for name in names:
             self.append(name)
         if self.mode == "signature" and "latest.json.sig" in names:
@@ -169,8 +172,8 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(self.calls, ["local", "manifests", "PATCH"])
 
     def test_new_publish_requires_both_appimage_files(self):
-        self.assertEqual(len(self.remote), 6)
-        self.assertTrue(self.remote.isdisjoint(self.appimage))
+        self.assertEqual(len(self.remote), 8)
+        self.assertTrue(self.appimage <= self.remote)
         for name in sorted(self.appimage):
             with self.subTest(missing=name):
                 path = self.files.pop(name)
@@ -178,6 +181,49 @@ class TransferTests(unittest.TestCase):
                     self.publish()
                 self.files[name] = path
         self.assertFalse(self.calls)
+
+    def test_cloud_checks_both_linux_artifacts_and_never_writes_in_audit(self):
+        self.row["draft"] = False
+        version = "1.2.3"
+        plan = dict(id=99, version=version, build=23, source=SOURCE, commit=COMMIT,
+                    runs=dict(linux=["53", 1], win=["54", 1]),
+                    files={n: transfer.signature(self.files[n]) for n in self.remote})
+        for i, arch in enumerate(transfer.MAC):
+            self.append(f"Sip-{version}-macos-{arch}.dmg")
+            self.row["assets"][-1]["id"] = i
+
+        def alias(cmd, **kwargs):
+            index = int(cmd[2].split("/")[-1])
+            kwargs["stdout"].write(f"Sip-macos-{transfer.MAC[index]}.dmg".encode())
+
+        def desktop(platform, run_id, candidate, folder):
+            suffix = transfer.DESKTOP_ARCHIVES[platform]
+            return [self.files[f"Sip-{version}-{suffix}{ext}"] for ext in ("", ".sha256")]
+
+        payload = (desktop("linux", "53", "", None), [self.files[n] for n in self.appimage], [])
+        with patch.object(transfer.subprocess, "run", side_effect=alias), \
+                patch.object(transfer, "collect", side_effect=desktop), \
+                patch.object(transfer, "linux_payload", return_value=payload) as linux:
+            transfer.receive(plan, True)
+            self.assertEqual(linux.call_args.args[:3], (SOURCE, "1.2.3+23", ("53", 1)))
+            self.assertEqual(linux.call_args.kwargs, {"reuse_local": False})
+            plan["files"][next(iter(self.appimage))] = [12, "bad"]
+            with self.assertRaisesRegex(ValueError, "云端副本"):
+                transfer.receive(plan, True)
+            for name in self.appimage:
+                del plan["files"][name]
+            linux.reset_mock()
+            transfer.receive(plan, True)
+            linux.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "只允许"):
+                transfer.receive(plan, False)
+        self.assertFalse(self.calls)
+
+    def test_uploads_larger_archives_first_after_both_disk_images(self):
+        self.add("zzz.tar.gz", "z" * 96)
+        self.add("aa.patch", "a" * 20)
+        self.publish()
+        self.assertIn("manifests", self.calls)
 
     def test_resume_legacy_draft_without_appimage(self):
         for name in self.appimage:

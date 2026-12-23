@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: release.sh 的正式版文件、固定提交和两个已通过的候选任务。
-[OUTPUT]: 本机上传 AppImage 与校验文件。本机并发上传唯一文件并逐项核对草稿。云端只复制四个桌面文件和两个镜像别名。
+[OUTPUT]: 云端复制两个镜像别名与六个桌面文件。本机优先上传镜像和大文件，核对草稿后上传签名清单。
 [POS]: 本机独占正式发布。云端只写入指定草稿，不收签名密钥。audit 只读。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from desktop_release import check_run, collect, git, receipt, verify_appimage_receipt
+from desktop_release import check_run, collect, git, linux_payload, receipt, verify_appimage_receipt
 from release_api import DESKTOP_ARCHIVES, REPO, ROOT, appimage_names, github, read_github, require
 
 RECORDS = ROOT / ".nsh/release-drafts"
@@ -27,7 +27,7 @@ MANIFESTS = {"latest.json", "latest.json.sig"}
 
 def copies(version):
     return {f"Sip-{version}-{suffix}{ext}" for suffix in DESKTOP_ARCHIVES.values()
-            for ext in ("", ".sha256")} | {f"Sip-macos-{a}.dmg" for a in MAC}
+            for ext in ("", ".sha256")} | {f"Sip-macos-{a}.dmg" for a in MAC} | set(appimage_names(version))
 
 
 def signature(path):
@@ -120,7 +120,9 @@ def receive(plan, audit):
             re.fullmatch(r"[0-9a-f]{40}", source) and
             re.fullmatch(r"[1-9][0-9]*", str(plan["build"])), "候选版本或源码提交不符")
     expected = plan["files"]
-    require(set(expected) == copies(version), "只允许复制两个镜像别名和四个桌面文件")
+    # 旧版计划没有 AppImage。只读复验仍按当时的六份摘要进行。
+    legacy_audit = audit and set(expected) == copies(version) - set(appimage_names(version))
+    require(legacy_audit or set(expected) == copies(version), "只允许复制两个镜像别名和六个桌面文件")
     if not audit:
         require(os.environ.get("GITHUB_REPOSITORY") == REPO and
                 os.environ.get("GITHUB_REF") == "refs/heads/main" and
@@ -136,8 +138,12 @@ def receive(plan, audit):
 
     def desktop(platform):
         run_id, attempt = plan["runs"][platform]
+        candidate = f"{version}+{plan['build']}"
+        if platform == "linux" and not legacy_audit:
+            linux, image, _ = linux_payload(source, candidate, (run_id, attempt), folder, reuse_local=False)
+            return (*linux, *image)
         verified_run(platform, source, run_id, attempt)
-        return collect(platform, run_id, f"{version}+{plan['build']}", folder)
+        return collect(platform, run_id, candidate, folder)
 
     def images():
         # 版本镜像由本机直接上传。只等待这两份文件，其他文件可同时传输。
@@ -260,7 +266,7 @@ def publish(tag, build, source, commit, body, *paths):
     ensure_main(tag, commit)
     version = tag[1:]
     files = {Path(p).name: Path(p) for p in paths}
-    required = copies(version) | MANIFESTS | set(appimage_names(version))
+    required = copies(version) | MANIFESTS
     require(len(files) == len(paths) and required <= files.keys(), "正式文件不全")
     expected = {name: signature(p) for name, p in files.items()}
     first = [f"Sip-{version}-macos-{a}.dmg" for a in MAC]
@@ -290,7 +296,9 @@ def publish(tag, build, source, commit, body, *paths):
     tmp = saved.with_suffix(".tmp")
     tmp.write_text(json.dumps(dict(proof, job=job)), encoding="utf-8")
     tmp.replace(saved)
-    others = sorted(files.keys() - copies(version) - MANIFESTS - set(first))
+    # 镜像先行以便云端生成别名。其余大文件先传，避免最后只剩一个归档占用上行。
+    others = sorted(files.keys() - copies(version) - MANIFESTS - set(first),
+                    key=lambda name: (-expected[name][0], name))
     upload(tag, [files[name] for name in first + others])
     wait_for_copy(plan, job)
     finish(plan, files, expected)

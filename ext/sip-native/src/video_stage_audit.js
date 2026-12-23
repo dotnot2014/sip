@@ -1,10 +1,10 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复查图注。video_stage_trace 复查静止对照曲线。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按口播核对行名。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复查图注。video_stage_lettering 复测移动题注。video_stage_trace 复查静止对照曲线。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按口播核对行名。按实测字幕复核移动题注、单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
  * [POS]: 顶角优先借用原片字色。图注共用剩余取色次数。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-({ times, width, height, safe }, contrast) => {
+({ times, width, height, safe }, contrast, lettering) => {
   const issues = [], labels = [], failed = [], inks = [];
   let fatal = false;
   const result = () => JSON.stringify({ fatal, issues: issues.slice(0, 8), failed, labels, inks });
@@ -39,8 +39,6 @@
   const proto = window.CanvasRenderingContext2D?.prototype;
   const originals = new Map();
   let ink, boxes, tiles;
-  const covered = new Map();
-  const unit = Math.min(width, height);
 
   // 物体用透明贴图缓存。未裁切的混合纹理会把整块透明底染成等透明度的灰色噪点。
   // 仅预检时读缩略图，保留渲染原样。读不到像素时跳过。
@@ -101,6 +99,7 @@
     if (Array.isArray(list) && list.length > 1 && list.length + 1 >= times.length &&
         list.every((c, i) => c.startSec <= times[i] && times[i] < c.endSec)) cues = list;
   } catch {}
+  const lines = lettering({times,width,height,safe},cues);
   const corners = [], notes = [], legends = [], maxSamples = 64;
   const entrances = [], anchors = [], collisions = [], mirrored = [], plates = [];
   let tracking = false, reflected = false;
@@ -188,6 +187,7 @@
       w: m.a * w, h: m.d * h,
     };
     boxes.get(canvas).push(box);
+    if (!tracking && !scan && !checking) lines.mark(ctx,args,m,box,glyph);
     if (scan) {
       scan(ctx, args, m, box);
       return;
@@ -215,20 +215,6 @@
         box.anchor = {...box.slot,x:x*m.a+m.e,y:y*m.d+m.f};
         box.key = JSON.stringify(box.anchor);
       }
-    }
-  }
-
-  // 字形中心须落在当前字幕内。同一帧的描边和重影只算一次。
-  function checkLabels(canvas, r, pill, index) {
-    const sx = r.width / canvas.width, sy = r.height / canvas.height;
-    for (const box of boxes.get(canvas) || []) {
-      const w = box.w * sx, h = box.h * sy;
-      const x = r.left + box.x * sx, y = r.top + box.y * sy;
-      if (!(h >= unit * 0.015 && h < unit * 0.11 && w <= pill.width * 1.5 &&
-          x > pill.left && x < pill.right && y > pill.top && y < pill.bottom)) continue;
-      const hit = covered.get(box.text);
-      if (!hit) covered.set(box.text, {first: index, repeated: false});
-      else if (times[hit.first] !== times[index]) hit.repeated = true;
     }
   }
 
@@ -704,9 +690,10 @@
         if (visible(el) < 0.35) continue;
         if (tag === "canvas") {
           for (const text of ink.get(el) || []) if (text) words.add(text);
-          if (subtitle && visible(el) >= 0.55) checkLabels(el, r, subtitle, i);
-          if (i < cues.length && visible(el) === 1 && Math.abs(r.left) <= 1 && Math.abs(r.top) <= 1 &&
-              Math.abs(r.width-width) <= 1 && Math.abs(r.height-height) <= 1) {
+          const full = i < cues.length && visible(el) === 1 && Math.abs(r.left) <= 1 && Math.abs(r.top) <= 1 &&
+            Math.abs(r.width-width) <= 1 && Math.abs(r.height-height) <= 1;
+          if (subtitle && visible(el) >= .55) lines.observe(el,r,subtitle,i,boxes.get(el)||[],strokes.get(el),full);
+          if (full) {
             for (const a of fixedLabels(el)) (a.edge ? notes : corners).push({...a, canvas:el, shot:i});
             // 短镜不压缩读字时间。全是角标的镜头沿用原来的取色与留白检查。
             const marks = boxes.get(el) || [];
@@ -781,17 +768,21 @@
       try { inks.push(...window.__sipVideoSeek.inspectTraces(legends, safeTop, inks, maxSamples-samples)); }
       catch {} // 读线失败保留原画和已核对的所有规则。
     }
+    if (!fatal && safe) lines.confirm(inks,(shot,canvas,rules)=>{
+      const seek=window.__sipVideoSeek;
+      startFrame();
+      seek.previewInks=inks.concat(rules);
+      try {
+        seek(times[shot]);
+        return !window.__sipLastSeekError && canvas.isConnected ? boxes.get(canvas) || [] : [];
+      } finally { delete seek.previewInks; window.__sipLastSeekError=""; }
+    },maxSamples-samples);
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
     for (const [name, original] of originals) proto[name] = original;
   }
-  // 单次经过字幕区不足以请求改稿。按第一次画出的顺序报告逐字排版。
-  const hits = [...covered].filter(([, hit]) => hit.repeated);
-  if (hits.length) {
-    const sample = hits.slice(0, 6).map(([text]) => text.slice(0, 28)).join("、");
-    const at = times[hits[0][1].first].toFixed(1);
-    issues.push(at + "s 等处，字幕多次盖住画布标注中的「" + sample + "」。请让整组标注离开底部 " + safe + "px 字幕区，保留原字幕位置");
-  }
+  const blocked = lines.warning();
+  if (blocked) issues.push(blocked);
   if (matteAt !== undefined) {
     issues.push(matteAt.toFixed(1) + "s 等处，离屏贴图边缘多次出现半透明灰色纹理矩形。检查透明底的材质叠加，让纹理裁在物体轮廓内，保留透明边缘和有意设计的背景");
   }

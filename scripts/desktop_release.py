@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: main 上的已验证提交、候选版本与构建号、两条只读 CI 构建任务。
-[OUTPUT]: 同次 Linux 候选的 AppImage 供本机发布。在 .nsh 下保存任务编号和校验通过的候选包。按任务的运行次数隔离重跑结果。
+[OUTPUT]: 本机和云端共用同次 Linux 压缩包与 AppImage 的核验流程。本机按产物编号缓存 AppImage 原始 ZIP。每次复核 GitHub 摘要并重新解包。
 [POS]: Windows 打包后先临时下载。检查通过且来源复核一致后才接收文件。此模块不发布 Release。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -285,7 +285,7 @@ def linux_artifacts(source, candidate, task):
     return tuple(artifacts)
 
 
-def download_appimage(artifact, version, dest):
+def download_appimage(artifact, version, dest, *, cache=None):
     artifact_id = int(artifact["id"])
     expected = artifact.get("digest") or ""
     require(bool(re.fullmatch(r"sha256:[0-9a-f]{64}", expected)), "AppImage 候选缺少 GitHub 摘要")
@@ -297,9 +297,23 @@ def download_appimage(artifact, version, dest):
             subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"],
                            cwd=ROOT, stdout=out, stderr=subprocess.PIPE, check=True, timeout=360)
 
-    read_github(download)
-    require(package.stat().st_size == artifact["size_in_bytes"] and
-            "sha256:" + file_digest(package) == expected, "AppImage 候选 ZIP 与 GitHub 摘要不符")
+    def matches():
+        return package.stat().st_size == artifact["size_in_bytes"] and "sha256:" + file_digest(package) == expected
+
+    # 只复用传输字节。每次都在空目录中校验、解压，并重新检查可执行文件。
+    hit = False
+    if cache and not cache.is_symlink() and cache.is_file():
+        try:
+            if cache.stat().st_size == artifact["size_in_bytes"]:
+                shutil.copyfile(cache, package)
+                hit = matches()
+        except OSError:
+            pass
+    if hit:
+        print(f"复验通过，复用 AppImage 产物 {artifact_id} 原始 ZIP", flush=True)
+    else:
+        read_github(download)
+        require(matches(), "AppImage 候选 ZIP 与 GitHub 摘要不符")
     with zipfile.ZipFile(package) as archive:
         names = appimage_names(version)
         members = archive.infolist()
@@ -311,6 +325,12 @@ def download_appimage(artifact, version, dest):
                 shutil.copyfileobj(src, dst)
     paths = verify_appimage(folder, version)
     paths[0].chmod(0o755)
+    if cache and not hit:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+            prepared = Path(tmp) / "verified.zip"
+            shutil.copyfile(package, prepared)
+            prepared.replace(cache)
     return paths
 
 
@@ -322,14 +342,25 @@ def artifact_identity(artifacts):
     return [[artifact["id"], artifact["digest"]] for artifact in artifacts]
 
 
-def checked_linux_candidate(source, candidate, task, dest):
+def linux_payload(source, candidate, task, dest, *, reuse_local):
     successful_linux_run(source, task)
     artifacts = linux_artifacts(source, candidate, task)
-    linux = checked_candidate("linux", source, candidate, task, dest)
-    image = download_appimage(artifacts[1], candidate.split("+")[0], dest)
+    if reuse_local:
+        linux = checked_candidate("linux", source, candidate, task, dest)
+    else:
+        linux = collect("linux", task[0], candidate, dest)
+    cache = None
+    if reuse_local:
+        cache = appimage_receipt(source, candidate).with_name(f"appimage-{int(artifacts[1]['id'])}.zip")
+    image = download_appimage(artifacts[1], candidate.split("+")[0], dest, cache=cache)
     successful_linux_run(source, task)
     require(linux_artifacts(source, candidate, task) == artifacts, "下载期间 Linux 候选产物已改变")
 
+    return linux, image, artifacts
+
+
+def checked_linux_candidate(source, candidate, task, dest):
+    linux, image, artifacts = linux_payload(source, candidate, task, dest, reuse_local=True)
     record = appimage_receipt(source, candidate)
     evidence = dict(run=task[0], attempt=task[1], artifacts=artifact_identity(artifacts),
                     tar_sha=linux[1].read_text().split()[0], appimage_sha=image[1].read_text().split()[0])

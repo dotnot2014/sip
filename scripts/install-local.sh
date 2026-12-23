@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: 读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
-# [OUTPUT]: 核对原始 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
+# [OUTPUT]: 核对两个目录中最新 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
 # [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -32,7 +32,7 @@ done
 
 echo "▶ 清理可能陈旧的本地 runner 缓存与旧产物..."
 rm -f target/runner/nsh-app-*-macos-app
-rm -f .nsh/rust-describe/.built/*macos-app*profile-runner.json
+rm -f .nsh/rust-describe/.built/*macos-app*profile-runner*.json
 rm -rf .nsh/out/Sip.app
 
 echo "▶ 执行 Release 打包（nsh package --target macos）..."
@@ -47,14 +47,17 @@ fi
 
 BUILT_RUNNER=""
 shopt -s nullglob
-describe_runners=( "$ROOT_DIR"/.nsh/rust-describe/target/runner/nsh-app-*-macos-app )
-fallback_runners=( "$ROOT_DIR"/target/runner/nsh-app-*-macos-app )
+# -- NSH 在两个目录间切换。旧目录存在不代表它提供了本次产物。 --
+candidate_runners=(
+  "$ROOT_DIR"/target/runner/nsh-app-*-macos-app
+  "$ROOT_DIR"/.nsh/rust-describe/target/runner/nsh-app-*-macos-app
+)
 shopt -u nullglob
-if [[ ${#describe_runners[@]} -gt 0 ]]; then
-  BUILT_RUNNER="${describe_runners[0]}"
-elif [[ ${#fallback_runners[@]} -gt 0 ]]; then
-  BUILT_RUNNER="${fallback_runners[0]}"
-fi
+for runner in ${candidate_runners[@]+"${candidate_runners[@]}"}; do
+  if [[ -z "$BUILT_RUNNER" || "$runner" -nt "$BUILT_RUNNER" ]]; then
+    BUILT_RUNNER="$runner"
+  fi
+done
 
 if [[ -z "$BUILT_RUNNER" || ! -f "$BUILT_RUNNER" ]]; then
   echo "❌ 未找到刚编译出的 macOS runner 二进制，无法校验新鲜度" >&2

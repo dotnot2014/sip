@@ -1,5 +1,5 @@
 //! [INPUT]: test_state 的三个临时库和合成文章，固定排序种子。
-//! [OUTPUT]: 验证短暂打开不改变权重。对照订阅推荐与跨媒体推荐的分数、理由、分组及再次反馈。
+//! [OUTPUT]: 核对订阅推荐和跨媒体推荐的反馈。保留独立连载。核对短摘要转载和换批去重。
 //! [POS]: 从真实 SQLite 反馈写入走到推荐结果。测试完全离线。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -162,6 +162,192 @@ fn local_reading_survives_discovery_with_only_one_active_subscription() {
     assert!(items.iter().filter(|r| r["isExternal"] == false).count() >= 6);
     assert!(items.iter().filter(|r| r["title"] == titles[0]).count() <= 1);
     assert_eq!(items[0]["isExternal"], false);
+}
+
+#[test]
+fn short_identical_leads_match_only_the_same_headline_and_not_a_new_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_test_state(dir.path());
+    let ts = chrono::Utc::now().timestamp_millis();
+    let intro = "A coastal field journal with notes from the restoration team.";
+    let title = "Restoring the old tidal clock at the bay";
+    let rows = [
+        ("first", title, intro),
+        (
+            "copy",
+            "Wire | Restoring the old tidal clock at the bay",
+            intro,
+        ),
+        (
+            "other",
+            "Wire | A first look at the eastern floodgates",
+            intro,
+        ),
+        (
+            "next",
+            "Wire | Restoring the old tidal clock at the bay, Part 2",
+            intro,
+        ),
+        (
+            "different",
+            "Journal | Restoring the old tidal clock at the bay",
+            "An interview with a local historian about the original design.",
+        ),
+    ]
+    .map(|(id, headline, summary)| RssArticle {
+        summary: summary.into(),
+        ..story(id, id, headline, ts)
+    });
+    state.rss_db.lock().upsert_articles(&rows).unwrap();
+    let items = feed(&state);
+    let ids: HashSet<_> = items
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains("other") && ids.contains("next") && ids.contains("different"));
+    assert_ne!(ids.contains("first"), ids.contains("copy"));
+
+    let seen = HashSet::from(["first".to_owned()]);
+    let next = recommender::recommend_for_you(&state, 12, Some("article"), &seen, 1).unwrap();
+    assert!(!next["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == "copy"));
+}
+
+#[test]
+fn numbered_installments_with_the_same_intro_survive_syndication_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_test_state(dir.path());
+    let ts = chrono::Utc::now().timestamp_millis();
+    let series = [
+        ("wet-one", "湿地保护与河口修复观察日记第1篇"),
+        ("wet-two", "湿地保护与河口修复观察日记第2篇"),
+        ("wet-copy", "读本｜湿地保护与河口修复观察日记第1篇"),
+        ("field-a", "Birdwatching field journal, Part 3"),
+        ("field-b", "Birdwatching field journal, Part 4"),
+    ];
+    let rows = series.map(|(id, title)| RssArticle {
+        summary: "一线记录与研究方法。湿地保护与河口修复，比较过去十年的变化及可能的影响。".into(),
+        ..story(id, "one", title, ts)
+    });
+    state.rss_db.lock().upsert_articles(&rows).unwrap();
+    let local = feed(&state);
+    let ids: HashSet<_> = local
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains("wet-two") && ids.contains("field-a") && ids.contains("field-b"));
+    assert_ne!(ids.contains("wet-one"), ids.contains("wet-copy"));
+}
+
+#[test]
+fn liked_story_does_not_repeat_across_batches_or_hide_other_topics() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_test_state(dir.path());
+    let ts = chrono::Utc::now().timestamp_millis();
+    let anchor = "城市切面｜青禾河石桥因桥脚沉降临时封闭";
+    let bulletin = "青禾河石桥的桥脚出现沉降。六月十七日，市政部门封闭行人通道，测绘人员在北岸安装观测点，行人请改走南堤。";
+    let reports = [
+        (anchor, bulletin),
+        ("本地新闻｜青禾河石桥桥脚沉降，行人改走南堤", bulletin),
+        ("青禾河石桥停止通行：桥脚沉降引发新一轮测绘", bulletin),
+        (
+            "青禾河石桥桥脚沉降，北岸架设观测点",
+            "市政部门六月十七日封闭青禾河石桥行人通道。测绘人员在北岸安装观测点，跟踪桥脚沉降的变化。行人请改走南堤。",
+        ),
+        (anchor, ""),
+    ];
+    let mut rows: Vec<_> = reports
+        .iter()
+        .enumerate()
+        .map(|(i, (title, summary))| RssArticle {
+            summary: (*summary).into(),
+            ..story(&format!("report-{i}"), &format!("outlet-{i}"), title, ts)
+        })
+        .collect();
+
+    // 同一栏目和页脚下的不同报道都应保留。
+    let series = [
+        (
+            "related",
+            "城市切面｜雨后复查三座石桥的桥脚沉降记录",
+            "新港石桥、兴安石桥与铜陵石桥分设水位标尺。三年的雷达数据揭示了桥脚沉降速度随抽水季节改变的规律。",
+        ),
+        (
+            "cinema",
+            "城市切面｜保留潮信电影院的石阶与水磨石",
+            "工人将松动的石阶逐块编号，先修好排水沟，再铺回售票厅的蓝灰色水磨石。",
+        ),
+        (
+            "station",
+            "城市切面｜老电车站的风塔怎样降温",
+            "从旧工厂调来的风塔利用压差换气。叶轮转动后，候车区顶部和台阶的温差下降了四度。",
+        ),
+        (
+            "print",
+            "城市切面｜木版年画的靛蓝为什么容易褪色",
+            "纸本修复师用三种照明记录印层的颜色差异，通过纤维样本判断作坊改用粗棉纸的年份。",
+        ),
+    ];
+    let footer = "订阅城市切面周报，每周与街道居民合作记录公共空间的发展历程。欢迎在通讯主页查阅原始访谈及图片资料，查找往期报道请登录城市档案馆。";
+    rows.extend(series.iter().map(|(id, title, intro)| RssArticle {
+        summary: format!("{intro} {footer}"),
+        ..story(id, "series", title, ts)
+    }));
+    rows.push(story(
+        "astronomy",
+        "observatory",
+        "深空望远镜寻找系外行星",
+        ts,
+    ));
+    state.rss_db.lock().upsert_articles(&rows).unwrap();
+    recommender::record_event(
+        &state,
+        "report-0",
+        "article",
+        "outlet-0",
+        "more_like",
+        1.,
+        anchor,
+    )
+    .unwrap();
+
+    let first =
+        recommender::recommend_for_you(&state, 6, Some("article"), &HashSet::new(), 8).unwrap();
+    let first = first["items"].as_array().unwrap();
+    let seen: HashSet<_> = first
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    let selected_report: Vec<_> = seen.iter().filter(|id| id.starts_with("report-")).collect();
+    assert_eq!(selected_report.len(), 1, "{seen:?}");
+    assert_ne!(
+        selected_report[0], "report-4",
+        "retain the copy with an actual summary"
+    );
+    assert!(seen.contains("related"), "{seen:?}");
+    assert!(first.iter().any(|item| item["serendipity"] == true));
+    state
+        .rss_db
+        .lock()
+        .set_read(selected_report[0], true)
+        .unwrap();
+
+    let second = recommender::recommend_for_you(&state, 6, Some("article"), &seen, 9).unwrap();
+    assert_eq!(second["cycled"], false);
+    let next: HashSet<_> = second["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(next.is_disjoint(&seen));
+    assert!(next.iter().all(|id| !id.starts_with("report-")));
+    for (id, _, _) in series {
+        assert!(seen.contains(id) || next.contains(id), "missing {id}");
+    }
 }
 
 #[test]

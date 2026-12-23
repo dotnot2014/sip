@@ -12,6 +12,11 @@
     "confirm": "Got it",
     "unavailable": "View the full release notes for details about this version."
   },
+  "release051": {
+    "brief": "Today’s Sip keeps distinct stories in the same column separate, even when they share a newsletter footer.",
+    "feed": "Refresh For You to see fewer copies of stories you just read. Different installments of a series can still appear separately.",
+    "video": "In generated videos, labels that move with the camera now shift together to leave room for subtitles."
+  },
   "release050": {
     "brief": "Choose “More like this” or “Show less” in your daily brief to tune your picks. Marking items as read in bulk no longer counts as a like.",
     "imports": "See the full title and all three import buttons in narrow panes, including on Windows.",

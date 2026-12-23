@@ -1,5 +1,5 @@
 /**
- * [INPUT]: release.sh 指定发布版本。常规构建读取 nsh.json。macOS 的 Cookie、PDF、WebKit 视频捕获、原生分镜及图层头文件。
+ * [INPUT]: release.sh 指定发布版本。仅在缺少覆盖值时跟踪并读取 nsh.json。macOS 的 Cookie、PDF、WebKit 视频捕获、原生分镜及图层头文件。
  * [OUTPUT]: 为各端提供 SIP_APP_VERSION。编译 libsip_macos_cookies.a，链接系统框架。
  * [POS]: 只在 macOS 目标编译 Objective-C。Rust 通过 C ABI 调用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,10 +11,12 @@ use std::process::Command;
 fn main() {
     // 预备发布只改临时清单。安装和独立编译则跟随仓库中的应用版本。
     println!("cargo:rerun-if-env-changed=SIP_RELEASE_APP_VERSION");
-    println!("cargo:rerun-if-changed=../../nsh.json");
     let version = env::var("SIP_RELEASE_APP_VERSION").unwrap_or_else(|_| {
+        // 发布版本已由环境指定。只在本地构建时监听清单，避免版本落盘后重编两种架构。
+        println!("cargo:rerun-if-changed=../../nsh.json");
+        let config = std::fs::read("../../nsh.json").expect("读取 Sip 应用配置");
         let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../nsh.json")).expect("读取 Sip 应用配置");
+            serde_json::from_slice(&config).expect("解析 Sip 应用配置");
         manifest["version"]
             .as_str()
             .expect("缺少应用版本")

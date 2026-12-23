@@ -3,7 +3,7 @@
 
 Member list
 Cargo.toml: macOS 用 objc2-app-kit 读取 NSEvent。macOS 用 read-fonts 解析打印字体。lopdf 与 unicode-normalization 修正系统字体检索。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
-build.rs: 取发布目标版本或 nsh.json 的应用版本。仅在 macOS 编译 Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
+build.rs: 优先读取发布目标版本。仅在未指定时跟踪 nsh.json 中的版本。仅在 macOS 编译 Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
 assets/starter-books/covers/catalog.json: 记录六张封面的来源、许可与哈希。
 src/hackerbooks.rs: 离线读取精简目录与榜单；单本详情（`fetch_detail`）与封面（`fetch_cover`）首次浏览按需拉取并永久缓存本地磁盘。
@@ -60,17 +60,18 @@ src/video_stage_matte.js: 只在画稿初始化时复核离屏图案铺色。出
 src/video_stage_fade.js: 独立画布试绘近透明渐变。只在复现白闪的引擎临时校正画笔。保护擦除蒙版与实色。主画面不取色。
 src/video_stage_seek.js: 只在录制出错时试绘同镜前后时刻。两侧都成功才在一帧内重采样。
 src/video_stage_media.js: 对要求全图的本地图片校正取景和推近边界。其他镜头恢复原样。
-src/video_stage_text.js: 成组彩色图例保留原色，在字下按画布像素绘制柔和暗边。在独立画布检测填字与描边的渐隐。只对受影响画笔修正模糊阴影下的实色透明度。给明确字体族前的两位裸字号补 px。复原误填的宽度和成对写反的字号与字色。同帧相邻同字阴影共用复原字号。单位按字形共同高度避让斜切数字。拼图和录制按时间窗、位置和原色匹配角标。将边注位移换算成绘制坐标。逐镜控制移动标注淡入和顶角旧字退场。按独立保存区间识别多行投影。排除正字的倒影和纯翻页缩放。围绕局部中线同步转正图表和文字。图注按实测交接点平滑恢复原色。只对不透明细字补偿笔画。按底板路径、底色和横坐标匹配标牌。压缩纵向行程，整组等比收远。绘制结束后还原画布原型。
+src/video_stage_text.js: 逐字题注共用局部位移。整组按画框与字幕边界淡出。成组彩色图例保留原色，在字下按画布像素绘制柔和暗边。在独立画布检测填字与描边的渐隐。只对受影响画笔修正模糊阴影下的实色透明度。给明确字体族前的两位裸字号补 px。复原误填的宽度和成对写反的字号与字色。同帧相邻同字阴影共用复原字号。单位按字形共同高度避让斜切数字。拼图和录制按时间窗、位置和原色匹配角标。将边注位移换算成绘制坐标。逐镜控制移动标注淡入和顶角旧字退场。按独立保存区间识别多行投影。排除正字的倒影和纯翻页缩放。围绕局部中线同步转正图表和文字。图注按实测交接点平滑恢复原色。只对不透明细字补偿笔画。按底板路径、底色和横坐标匹配标牌。压缩纵向行程，整组等比收远。绘制结束后还原画布原型。
 src/video_stage_materials.js: 透镜在独立画布上按焦点采样。印版对透明轮廓附加弧线或网点。各版按作者的顺序叠色。
 src/video_stage_particles.js: 作者给定两端位置、颜色和曲线控制点。按绝对进度投影三维粒子。按景深分配亮度。共用离屏图层。无 WebGL2 时，先按固定编号分层抽样，再剔除画外点。
 src/video_stage_trace.js: 从预检中的同列行名定位成对曲线。复核口播起音、静止画面和共用横轴。用单精度对齐浏览器返回的线宽。录制时核对本帧路径，在同一横坐标沿原线移动。只在预检缩读画面。
 src/video_stage_clock.js: `shot` 定位当前镜，原话默认取首次。`time` 优先使用指定次数。重复词未指定次数时，按镜内进度选择最近实测起音。缺实测保留首次。`track` 用保形三次插值维持跨镜速度。
 src/video_storyboard.js: 用分镜和本地插图补画指定镜头。其余镜头保持原时间轴。无可用舞台时绘制全片。
 src/video_caption_hud.js: 自由舞台逐帧绘制字幕和进度。主字幕按首字起音整组点亮口播比例、小数和带单位数量。长数词跨行共用同一高亮时段。缺完整起音时保留估时分词。未配对的长单句先试排整句。超限时按两种语言共有的唯一停顿和实测起音试排。译文超过两行或合排超高时保留原分段。双行拉丁字母译文按实测词宽保护专名和数量。仅在原框内调换断行点。字体加载后重测。译文退场时保留主字幕基线。
-src/video_stage_audit.js: 原有预检优先。用剩余取色预算核对静止双曲线。按画笔和字色的合成透明度采集文字。时间轴未载入时只解析内联脚本。区分语法错误和浏览器名称遮蔽。预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。顶角配色经三帧核对，跨镜时复核转场。下角独立边注用剩余预算补采至多 12 帧。五帧确认同一处留白才平移。每次预检最多读 12 次贴图和 64 次局部底色。跨镜图注与彩色图例共用剩余取色次数。标注、投影和标牌复测不取色，共限 36 帧。复核两次停靠和一次真实字幕遮挡。实测双语留白。仅同步且分离的标牌可成对调整。底板与文字共用变换才调整轨迹。三次命中同组镜像读数才校正投影。顶角交接至多占 12 帧。独立短注在三帧原位叠印才报修。移动标注离开固定短注后才显字。
+src/video_stage_lettering.js: 按原局部坐标识别跨镜等距题注。字幕多次遮挡时试绘同一位移。核对底色、边界和相邻文字。失败保留告警。
+src/video_stage_audit.js: 实测字幕并为逐字题注提供复画。原有预检优先。用剩余取色预算核对静止双曲线。按画笔和字色的合成透明度采集文字。时间轴未载入时只解析内联脚本。区分语法错误和浏览器名称遮蔽。预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。顶角配色经三帧核对，跨镜时复核转场。下角独立边注用剩余预算补采至多 12 帧。五帧确认同一处留白才平移。每次预检最多读 12 次贴图和 64 次局部底色。跨镜图注与彩色图例共用剩余取色次数。标注、投影和标牌复测不取色，共限 36 帧。复核两次停靠和一次真实字幕遮挡。实测双语留白。仅同步且分离的标牌可成对调整。底板与文字共用变换才调整轨迹。三次命中同组镜像读数才校正投影。顶角交接至多占 12 帧。独立短注在三帧原位叠印才报修。移动标注离开固定短注后才显字。
 src/video_stage_contrast.js: 复测失去反差的跨镜图注。另验亮色图例和同列说明的字位及底色。按行缩取落笔前的底图。三帧核实字位。底色跨越明暗时复绘交接点。先按输出像素限制加粗幅度。两类检查各自每镜最多合读四次。图例先为整批补采留足预算。
 src/video_windows.rs: WebView2 在离线目录按时间轴预检和录制。隐藏系统滚动条。逐帧校验像素尺寸。PNG 直接送入 FFmpeg。
-src/video_webkit.rs: 为 macOS 和 Windows 组装同一份预检与图注脚本。共享 FFmpeg 编码器与脚本错误。macOS 多窗口录制。Canvas 单窗口绘制。按实际写入帧统计重采样。
+src/video_webkit.rs: 为 macOS 和 Windows 组装同一份预检、图注和逐字题注脚本。共享 FFmpeg 编码器与脚本错误。macOS 多窗口录制。Canvas 单窗口绘制。按实际写入帧统计重采样。
 src/video_frame_pipe.rs: 后台按序写入 FFmpeg。跨窗口逐字节比对首尾帧与整秒帧。核对总帧数。
 src/macos_video_render.m: WKWebView 等待换镜图片解码。按进帧判断停滞，逐帧限制重载次数。编码排队时保留窗口。后台提交 RGBA 帧与重采样标记。
 src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰值。`deliver` 将单片 DESIGN.md、script.md、封面、字幕、旁白、分镜、来源、文案和检查结果写入 `kit/`。
@@ -122,7 +123,7 @@ src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
 src/briefing_catalog.rs: 为 48 个公开 HTTPS 来源标注中英主题。每日轮换三席。跳过已降权来源。
 src/briefing_pool.rs: 复用 RSS 容量上限。每个来源按日期取近两周内的四篇。缓存保留往期原文入口。手动联网测试核验目录。
-src/briefing_feedback.rs: 区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
+src/briefing_feedback.rs: 分开计算主标题和摘要权重。过滤共用栏目名和页脚的干扰。区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
 src/daily_briefing.rs: 往期按当前已读记录统计略过来源。每期每个来源至多计一次。在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
@@ -133,7 +134,7 @@ src/book_db.rs: 恢复缺失文件时保留书籍 ID、进度和批注。自定�
 src/webdav_client.rs: 统一同步传输层（SyncTransport），封装纯 Rust RFC 4918 WebDAV 客户端（含并发限流与坚果云 429 退避）、零配置本机云盘文件夹驱动（LocalSyncClient 原子写入）与 macOS / Windows 跨平台云盘目录自动探测（iCloud/坚果云本地盘/OneDrive/Dropbox/Google Drive）。
 src/app_sync.rs: 同步音频随听字幕开关。同步退订以本机源 ID 记录远端删除时间。全站多端数据同步引擎（`_sip/sync/*.json`），基于 `SyncTransport` 实现订阅源与分组、播客/视频节目（`subcast-core`）、文章已读/收藏/元数据、跨模态金句划线、生词本 FSRS + 已认识词、AI 阅读记忆（`MEMORY.md`）与白名单安全设置（`settings.json`）的语义级无冲突合并、墓碑防复活与每域 ETag 快路径。
 src/book_webdav.rs: 全站与书籍云同步统一编排引擎（同时支持本机云盘文件夹与 WebDAV 且数据格式 100% 互通），按 `AppSyncScopes` 调度书籍原件/进度/书签/划线/伴读与 `app_sync` 六大域同步，并以 `index.json` 的 `app_revision` 保持闲置态 1 次 `HEAD` 请求零传输快路径；状态查询默认关闭本机云盘目录探测（仅在用户打开云同步设置页时按需探测），避免启动阶段触发 macOS TCC 权限弹窗。
-src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题选择、来源降权与本地选文比例。
+src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、连载期号、短摘要转载和本地选文比例。
 src/test_state.rs: 隔离标题快照。在独立目录初始化运行时、书籍库、订阅库和媒体库。仅供测试。
 src/media_request_tests.rs: 本机模型记录播客请求。核对模型覆盖、个人偏好和长文片段还原。
 src/webdav_tests.rs: 本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
@@ -152,9 +153,9 @@ src/book_import_tests.rs: 比对离线脚本、压缩副本与样式摘要。Web
 src/book_discovery.rs: 通过 book_import 保存下载。Three-source book discovery client for personal Hacker Books lists, Project Gutenberg OPDS search & EPUB import, and Qiaomu Ebook Library (`ebook-mcp.qiaomu.ai`) with 0600 refresh token & SHA-256 verification.
 src/book_tools.rs: 将本地书籍导入交给 book_import。按固件标记识别 Kindle。朗读使用当前系统音色，兼容旧 macos 引擎名。Local book/cover importers, native read-only `rusqlite` Calibre `metadata.db` searcher/importer, wireless Kindle delivery (KOReader & Native with USB pairing & offline EPUB→AZW3 conversion), and macOS native `say` + unified TTS synthesis.
 src/reading_profile.rs: 仅打开不表示喜欢。合并阅读记忆、当前收藏、划线和近期操作。匹配主题时保留可核对的推荐理由。
-src/recommend_terms.rs: 共享中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
+src/recommend_terms.rs: 共享主标题提取、中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
 src/reading_preferences.rs: 忽略多行注释。子级标题继承所属偏好。按内容种类与编号保留最后一次明确偏好。来源降权单独计时。按记忆段落分离关注与回避。统一发布时间单位。
-src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。合并重复内容。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
+src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。短导语和主标题都相同时识别转载。长导语另按词频与时间判断。保留同一连载的不同期号。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
 src/stream_ranker.rs: 使用本机阅读画像。综合 BM25、余弦相似度、来源分散和曝光衰减。翻页沿用会话快照。
 src/stream_ranker_tests.rs: 隔离验证订阅排序中的曝光、来源、多语主题与共识。
 

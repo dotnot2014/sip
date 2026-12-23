@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 界面语言、内置版本说明、appStore 和 UpdateWhatsNewCard。
- * [OUTPUT]: 在最小桌面窗口里呈现本地更新卡片。
+ * [OUTPUT]: 在最小桌面窗口里呈现 0.5.1 离线说明。
  * [POS]: 隔离网络和实际安装版本。只走手动查看及关闭路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,7 +15,7 @@ import { buildCurrentVersionNotice } from "../src/utils/whatsNew";
 
 applySipUiLanguage(locale());
 postUpdateNotice.set(buildCurrentVersionNotice({
-  version: "0.5.0", build: 31, releaseKey: "0.5.0#31", kind: "pkg",
+  version: "0.5.1", build: 32, releaseKey: "0.5.1#32", kind: "pkg",
 }));
 
 mount(() => <Window id="main" title="版本说明" defaultSize={{ width: 1080, height: 680 }}>

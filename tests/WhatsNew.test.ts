@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ReleaseNotice 窗口、nsh/test、i18n 界面语言和 whatsNew 版本决策。
- * [OUTPUT]: 验证四语卡片的操作位置和关闭、静默首装、更新去重、同版本增量与离线安装。
+ * [OUTPUT]: 验证连续版本的四语说明隔离、卡片操作和关闭、静默首装、更新去重、同版本增量与离线安装。
  * [POS]: Automated regression suite guarding Sip's bottom-right post-update What's New workflow
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -139,6 +139,30 @@ test("0.5.0 离线安装和手动查看共用当前语言的本版说明", () =>
       expect(notice.notes[4]).toContain("AppImage");
       expect(notice.notes.join("\n")).toBe(update.payload?.notes.join("\n"));
       expect(notice.releaseUrl).toBe("https://github.com/joeseesun/sip/releases/tag/v0.5.0");
+    }
+  } finally {
+    applySipUiLanguage(previous);
+  }
+});
+
+test("0.5.1 的四语离线说明只列出本次的速览、推荐和题注改动", () => {
+  const previous = currentUiLanguage();
+  const current = { version: "0.5.1", build: 32, kind: "app" as const, releaseKey: "0.5.1#32" };
+  try {
+    for (const [lang, brief, feed, labels] of [
+      ["zh-CN", "今日细品", "连载", "字幕"], ["en", "Today’s Sip", "installments", "subtitles"],
+      ["zh-TW", "今日細品", "連載", "字幕"], ["ja", "今日のSip", "おすすめ", "字幕"],
+    ] as const) {
+      applySipUiLanguage(lang);
+      const update = evaluatePostUpdateNotice({ current, lastSeenKey: "0.5.0#31", pending: null });
+      const notice = buildCurrentVersionNotice(current);
+      expect(update.payload?.source).toBe("bundled");
+      expect(notice.notes.length).toBe(3);
+      expect(notice.notes[0]).toContain(brief);
+      expect(notice.notes[1]).toContain(feed);
+      expect(notice.notes[2]).toContain(labels);
+      expect(notice.notes.join("\n")).toBe(update.payload?.notes.join("\n"));
+      expect(notice.releaseUrl).toBe("https://github.com/joeseesun/sip/releases/tag/v0.5.1");
     }
   } finally {
     applySipUiLanguage(previous);
