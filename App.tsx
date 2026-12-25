@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 使用 nsh 的 mount、effect、桌面窗口、显示器列表与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。用 windowPlacementGuard 守护窗口位置。
+ * [INPUT]: 使用 nsh 的 mount、effect、桌面窗口、显示器列表与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。用 windowPlacementGuard 守护窗口位置，事件经 sipApi 记到数据目录 logs/window-placement.log。
  * [OUTPUT]: 挂载主窗口。macOS 关窗时隐藏，收到重开事件时聚焦原窗口。显示器休眠唤醒或短暂断开后，把被系统挪动或改尺寸的窗口放回原处。退出应用时清理本机 Agent。
  * [POS]: Application entry module referenced by nsh.json
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -24,7 +24,23 @@ if (isMac) {
 // half the screen comes back wider and covers its neighbour. Remember where
 // the user left it per display setup and put it back once the setup returns.
 const placementGuard = createPlacementGuard();
+// Last placement events, kept in the data dir's logs/window-placement.log to diagnose display wake issues.
+const placementTrace: string[] = [];
+let traceWrite: ReturnType<typeof setTimeout> | undefined;
+const tracePlacement = (line: string) => {
+  if (!isMac) return;
+  placementTrace.push(`${new Date().toISOString()} ${line}`);
+  if (placementTrace.length > 300) placementTrace.splice(0, placementTrace.length - 300);
+  if (traceWrite) return;
+  traceWrite = setTimeout(() => {
+    traceWrite = undefined;
+    sipApi.writeWindowPlacementLog(`${placementTrace.join("\n")}\n`).catch(() => {});
+  }, 1000);
+};
+const rectText = (r: Rect | null) => (r ? `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` : "none");
 let placementTimer: ReturnType<typeof setTimeout> | undefined;
+let commitTimer: ReturnType<typeof setTimeout> | undefined;
+const PLACEMENT_COMMIT_MS = 3000;
 const currentScreensKey = () => displaysKey(displays());
 const windowRect = (): Rect | null => {
   const state = mainWindow?.state();
@@ -39,6 +55,7 @@ const schedulePlacementCheck = () => {
     const current = windowRect();
     if (!current) return;
     const target = placementGuard.restoreTarget(current, currentScreensKey());
+    tracePlacement(`check current=${rectText(current)} target=${rectText(target)}`);
     if (target) {
       mainWindow?.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
     }
@@ -46,11 +63,19 @@ const schedulePlacementCheck = () => {
 };
 const rememberPlacement = () => {
   if (placementGuard.disturbed()) {
+    tracePlacement(`bounds(disturbed) ${rectText(windowRect())}`);
     schedulePlacementCheck();
     return;
   }
   const rect = windowRect();
-  if (rect) placementGuard.onBounds(rect, currentScreensKey());
+  if (!rect) return;
+  placementGuard.onBounds(rect, currentScreensKey());
+  tracePlacement(`bounds ${rectText(rect)} screens=${currentScreensKey()}`);
+  if (commitTimer) clearTimeout(commitTimer);
+  commitTimer = setTimeout(() => {
+    commitTimer = undefined;
+    if (placementGuard.commit(currentScreensKey())) tracePlacement(`commit ${rectText(windowRect())}`);
+  }, PLACEMENT_COMMIT_MS + 100);
 };
 let lastScreensKey: string | undefined;
 effect(() => {
@@ -61,7 +86,10 @@ effect(() => {
   }
   if (key === lastScreensKey) return;
   lastScreensKey = key;
+  if (commitTimer) clearTimeout(commitTimer);
+  commitTimer = undefined;
   placementGuard.onDisplays(key);
+  tracePlacement(`displays ${key} window=${rectText(windowRect())}`);
   schedulePlacementCheck();
 });
 
@@ -74,7 +102,11 @@ Application.on("quit", async () => {
 mount(() => (
   <Window
     id="main"
-    ref={(window) => { mainWindow = window; setTimeout(rememberPlacement, 500); }}
+    ref={(window) => {
+      mainWindow = window;
+      tracePlacement("window opened");
+      setTimeout(rememberPlacement, 1500);
+    }}
     onBoundsChange={rememberPlacement}
     closeOnPress={!isMac}
     onClosePress={() => { if (isMac) mainWindow?.hide(); }}
