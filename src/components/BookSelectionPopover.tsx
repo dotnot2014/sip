@@ -1,13 +1,15 @@
 /**
- * [INPUT]: 阅读器提供选文、目标语言和本次标签。选文存储提供快译与 AI 的偏好。
- * [OUTPUT]: 原地显示离线词典或译文。只将当前请求的结果用于生词和双语划线。
+ * [INPUT]: 双语摘录沿用选文记忆色和书架线型。阅读器提供选文、目标语言和本次标签。选文存储提供快译与 AI 的偏好及划线记忆色（resolveHighlightColor）。
+ * [OUTPUT]: 原地显示离线词典或译文。只将当前请求的结果用于生词和记忆色双语划线。
  * [POS]: 与书页选区对齐。显式切换时保存偏好。过期请求不更新浮卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { bookAppearance } from "../store/bookStore";
+import { encodeHighlightColor } from "../utils/textHighlights";
 import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify, saveHighlight, vocabBook } from "../store/appStore";
-import { bookPopoverPreference, wordSource, type BookPopoverMode, type Passage } from "../store/selection";
+import { bookPopoverPreference, resolveHighlightColor, wordSource, type BookPopoverMode, type Passage } from "../store/selection";
 import { t } from "../utils/i18n";
 import type { BookLookupResponse } from "../types";
 import { BookOpen, Check, Copy, Highlighter, Ico, Languages, Plus, RefreshCw, X } from "./Icons";
@@ -140,17 +142,18 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
     const key = requestKey();
     savingHighlight.set(true);
     try {
+      const color = await resolveHighlightColor();
       const item = await saveHighlight(
         {
           ...p.quote,
           quoteZh: zh,
-          color: "amber",
+          color: encodeHighlightColor(color, bookAppearance().highlightStyle ?? "marker"),
           tags: ["双语摘录"],
         },
         t("bookSelection.highlightSaved"),
       );
       if (item) {
-        p.onSaved?.();
+        p.onSaved?.(item);
         if (!disposed && requestKey() === key) props.onClose();
       }
     } finally {

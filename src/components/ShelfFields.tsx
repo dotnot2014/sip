@@ -1,16 +1,14 @@
 /**
  * [INPUT]: shelfSession 分开记录两种书源的查询。书架面板提供当前命中与打开动作。
- * [OUTPUT]: ShelfSync 显示书库同步状态。ShelfTabs 切换书源。createShelfFinder 暴露查找、取消、方向键与回车。ShelfSearch 呈现搜索框。
+ * [OUTPUT]: ShelfTabs 切换书源。createShelfFinder 暴露查找、取消、方向键与回车。ShelfSearch 呈现搜索框。
  * [POS]: 书架顶栏与小窗第二行复用同一控制器。输入法选词优先于书籍导航。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, effect, keymap, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
-import { books, syncWebDavNow, webDavStatus, webDavSyncing, webDavModalOpen, weReadBooks } from "../store/bookStore";
+import { books, weReadBooks } from "../store/bookStore";
 import { t } from "../utils/i18n";
-import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
-import { SipSpinner } from "./SipArt";
-import { Cloud, Ico, Search, X } from "./Icons";
+import { Ico, Search, X } from "./Icons";
 import { isMacPlatform, SipTooltip } from "./SipTooltip";
 import { shelfResults, shelves, shelfSource, updateQuery, type ShelfSource } from "./shelfSession";
 
@@ -131,57 +129,6 @@ export function ShelfSearch(p: { finder: Finder }) {
         style={{ cursor: "pointer" }} class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75">
         <Ico icon={X} size={14} class="text-muted-foreground" />
       </View>
-    </View>
-  );
-}
-
-export function ShelfSync() {
-  return (
-    <View
-      testID="bookshelf-webdav-sync-btn"
-      onPress={() => {
-        if (webDavStatus()?.config.lastSyncError) {
-          webDavModalOpen.set(true);
-        } else {
-          void syncWebDavNow(true);
-        }
-      }}
-      onContextMenu={() => webDavModalOpen.set(true)}
-      role="button"
-      accessibilityLabel="书籍云同步"
-      tooltip={
-        <SipTooltip
-          label={() =>
-            webDavStatus()?.config.lastSyncError
-              ? `云同步异常：${webDavStatus()?.config.lastSyncError}（点击打开设置）`
-              : webDavSyncing()
-                ? "正在同步书库…"
-                : "点击同步书库（右键打开云同步设置）"
-          }
-        />
-      }
-      style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
-      class="items-center justify-center rounded-md relative hover:bg-accent active:opacity-75"
-    >
-      <If
-        when={webDavSyncing()}
-        else={
-          <Ico
-            icon={Cloud}
-            size={14}
-            class={
-              webDavStatus()?.config.lastSyncError
-                ? "text-red-600 dark:text-red-400"
-                : "text-muted-foreground"
-            }
-          />
-        }
-      >
-        <SipSpinner size={13} color={SIP_ACCENT.mark} />
-      </If>
-      <If when={Boolean(webDavStatus()?.config.lastSyncError) && !webDavSyncing()}>
-        <View class="w-1.5 h-1.5 rounded-full bg-red-600 dark:bg-red-400 absolute top-1 right-1" />
-      </If>
     </View>
   );
 }

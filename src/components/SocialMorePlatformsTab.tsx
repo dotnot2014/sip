@@ -28,6 +28,9 @@ const MORE_SUB_PLATFORMS = [
   "mastodon",
   "v2ex",
   "threads",
+  "telegram",
+  "medium",
+  "google_news",
   "bilibili",
 ];
 

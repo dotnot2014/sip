@@ -1,17 +1,20 @@
 /**
  * [INPUT]: ttsCatalog 提供系统音色。depends on nsh primitives (cleanup, PanResponder, signal, Text, View), appStore, ttsCatalog, ttsController, Icons, PlaybackControls, Popup, SipSpinner, SipTooltip, TtsVoicePopover
- * [OUTPUT]: 可选连播开关与随机下一篇按钮；状态提示可点击定位。 exports TtsTransportBar zero-jitter unified read-aloud bar with sentence slider (drag preview, release commit), paused seeking, permanent follow/locate control, searchable voice picker, and live rate switching
+ * [OUTPUT]: 可选连播开关与随机下一篇按钮；状态提示可点击定位。 exports TtsTransportBar zero-jitter unified read-aloud bar with sentence slider (drag preview, release commit), paused seeking, permanent follow/locate control, speech spotlight toggle, sleep timer popup (15/30/60/end-of-chapter/custom), searchable voice picker, and live rate switching
  * [POS]: Shared read-aloud transport bar mounted in BookReaderWorkspace, ArticleReader, and DeepReader
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, PanResponder, signal, Text, View } from "nsh";
-import { openSettingsPage, updateSipTypography } from "../store/appStore";
+import { Input } from "nsh/base";
+import { notify, openSettingsPage, updateSipTypography } from "../store/appStore";
 import { loadSystemVoices, systemVoices, formatTtsVoiceLabel, type TtsProfile } from "../utils/ttsCatalog";
 import { sipTts } from "../utils/ttsController";
 import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT, SIP_BACKDROP } from "../utils/tokens";
 import {
+  Clock,
   Compass,
+  Eye,
   Headphones,
   Ico,
   Pause,
@@ -52,14 +55,35 @@ export interface TtsTransportBarProps {
   onToggleAutoNext?: () => void;
   /** Optional "next item" action (skip the rest and continue with the next article) */
   onNextItem?: () => void;
+  /** Optional speech spotlight state and toggle callback */
+  spotlight?: () => boolean;
+  onToggleSpotlight?: () => void;
+}
+
+function formatCountdown(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
 export function TtsTransportBar(props: TtsTransportBarProps) {
   const voiceAnchor = popupAnchor();
+  const sleepAnchor = popupAnchor();
   const voiceOpen = signal(false);
+  const sleepOpen = signal(false);
+  const customMinutes = signal("25");
   const dragIndex = signal<number | null>(null);
   let trackWidth = 0;
   let dragStartX = 0;
+
+  const sleepBadge = () => {
+    const mode = sipTts.sleepMode();
+    if (mode === "endOfChapter") return "本章";
+    const rem = sipTts.sleepRemainingSec();
+    if (mode === "minutes" && rem !== null) return formatCountdown(rem);
+    return "";
+  };
 
   const total = () => sipTts.items().length;
   const currentIdx = () => {
@@ -132,6 +156,7 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
   cleanup(() => {
     dragIndex.set(null);
     voiceOpen.set(false);
+    sleepOpen.set(false);
   });
 
   const iconBtn =
@@ -281,8 +306,64 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
           </View>
         </If>
 
-        {/* Right Controls: Locate/Follow + Optional Read-Here + Settings + Stop */}
+        {/* Right Controls: Spotlight + Sleep Timer + Locate/Follow + Optional Read-Here + Settings + Stop */}
         <View class="flex-row items-center gap-1">
+          <If when={Boolean(props.onToggleSpotlight)}>
+            <View
+              testID="read-spotlight"
+              role="button"
+              accessibilityLabel="聚光灯听书模式"
+              tooltip={
+                <SipTooltip
+                  label={() => (props.spotlight?.() ? "关闭聚光灯模式" : "聚光灯模式（柔暗非当前段落）")}
+                />
+              }
+              style={{ cursor: "pointer" }}
+              class={
+                props.spotlight?.()
+                  ? "w-7 h-7 rounded-md items-center justify-center bg-sip-dot/12 hover:bg-sip-dot/20 active:opacity-75"
+                  : iconBtn
+              }
+              onPress={() => props.onToggleSpotlight?.()}
+            >
+              <Ico
+                icon={Eye}
+                size={14}
+                class={props.spotlight?.() ? SIP_ACCENT.icon : "text-muted-foreground"}
+              />
+            </View>
+          </If>
+
+          {/* Sleep Timer Trigger */}
+          <View
+            ref={sleepAnchor.ref}
+            testID="read-sleep"
+            role="button"
+            accessibilityLabel="睡眠定时"
+            tooltip={<SipTooltip label="睡眠定时" disabled={sleepOpen} />}
+            style={{ cursor: "pointer" }}
+            class={
+              sleepBadge()
+                ? "h-7 px-1.5 rounded-md flex-row items-center gap-1 bg-sip-dot/12 hover:bg-sip-dot/20 active:opacity-75"
+                : iconBtn
+            }
+            onPress={() => sleepOpen.update((v) => !v)}
+          >
+            <Ico
+              icon={Clock}
+              size={13.5}
+              class={sleepBadge() ? SIP_ACCENT.icon : "text-muted-foreground"}
+            />
+            <If when={Boolean(sleepBadge())}>
+              <Text
+                class={`text-[10.5px] font-medium ${SIP_ACCENT.text}`}
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {sleepBadge()}
+              </Text>
+            </If>
+          </View>
+
           {/* Permanent Follow / Locate Control (never shifts layout) */}
           <View
             testID="read-follow"
@@ -486,6 +567,87 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             close={() => voiceOpen.set(false)}
             onSelectProfile={props.onProfileChange}
           />
+        </Popup>
+      </If>
+
+      {/* Sleep Timer Popup */}
+      <If when={sleepOpen()}>
+        <Popup anchor={sleepAnchor} align="end" close={() => sleepOpen.set(false)}>
+          <View class="w-[216px] rounded-xl border border-border bg-card shadow-xl p-2 gap-1">
+            <Text class="px-2 py-1 text-[11px] font-medium text-muted-foreground">睡眠定时停止</Text>
+            {(
+              [
+                ["off", "关闭"],
+                [15, "15 分钟"],
+                [30, "30 分钟"],
+                [60, "60 分钟"],
+                ["endOfChapter", "播完本章"],
+              ] as const
+            ).map(([opt, label]) => {
+              const active = () => {
+                if (opt === "off") return sipTts.sleepMode() === "off";
+                if (opt === "endOfChapter") return sipTts.sleepMode() === "endOfChapter";
+                return false;
+              };
+              return (
+                <View
+                  role="button"
+                  testID={`read-sleep-${opt}`}
+                  style={{ cursor: "pointer" }}
+                  class={
+                    active()
+                      ? "rounded-lg px-2.5 h-8 flex-row items-center justify-between bg-sip-dot/12"
+                      : "rounded-lg px-2.5 h-8 flex-row items-center justify-between hover:bg-accent active:opacity-75"
+                  }
+                  onPress={() => {
+                    sipTts.setSleepTimer(opt, () =>
+                      notify(
+                        opt === "endOfChapter"
+                          ? "本章已朗读完毕，已按定时停止"
+                          : "已按睡眠定时停止朗读"
+                      )
+                    );
+                    sleepOpen.set(false);
+                  }}
+                >
+                  <Text
+                    class={
+                      active()
+                        ? `text-[12px] font-medium ${SIP_ACCENT.text}`
+                        : "text-[12px] text-foreground"
+                    }
+                  >
+                    {label}
+                  </Text>
+                </View>
+              );
+            })}
+            <View class="pt-1 mt-0.5 border-t border-border/60 flex-row items-center gap-1.5 px-1">
+              <Input
+                value={customMinutes()}
+                onChange={(e) => customMinutes.set(e.value.replace(/[^\d]/g, "").slice(0, 3))}
+                placeholder="分钟"
+                class="flex-1 h-7 rounded-md border border-border bg-background px-2 text-[12px] text-foreground"
+              />
+              <View
+                role="button"
+                testID="read-sleep-custom-apply"
+                style={{ cursor: "pointer" }}
+                class="h-7 px-2.5 rounded-md bg-primary items-center justify-center hover:opacity-90 active:opacity-75"
+                onPress={() => {
+                  const mins = Number(customMinutes());
+                  if (!Number.isFinite(mins) || mins < 1 || mins > 480) {
+                    notify("请输入 1–480 分钟", "error");
+                    return;
+                  }
+                  sipTts.setSleepTimer(mins, () => notify("已按睡眠定时停止朗读"));
+                  sleepOpen.set(false);
+                }}
+              >
+                <Text class="text-[11px] font-medium text-primary-foreground">定时</Text>
+              </View>
+            </View>
+          </View>
         </Popup>
       </If>
     </View>

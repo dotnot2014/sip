@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Popup/popupAnchor for root-level popover, MagpieModelPickerPanel & isNamedFreeModel from MagpieModelPicker, BrandIcon/inferBrandId from BrandIcon, normalizeModelId from ProviderModelCatalog, splitModelId from SettingsPrimitives, nsh primitives, appStore, Icons
- * [OUTPUT]: exports ChatModelPicker — yetone/magpie-inspired two-column icon-rail model & local-agent switcher with brand icons, favorites, and search for AI Q&A composers
+ * [OUTPUT]: 窄栏收起模型名称。保留模型选择和完整名称提示。exports ChatModelPicker — yetone/magpie-inspired two-column icon-rail model & local-agent switcher with brand icons, favorites, and search for AI Q&A composers
  * [POS]: Embedded directly inside ArticleReader, MediaCompanionPanel, and BookReaderInspector AI Q&A composers
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -26,6 +26,7 @@ import {
   MagpieModelPickerPanel,
   type MagpiePickerOption,
 } from "./MagpieModelPicker";
+import { SipTooltip } from "./SipTooltip";
 import { Popup, popupAnchor } from "./Popup";
 import { normalizeModelId } from "./ProviderModelCatalog";
 import { splitModelId } from "./SettingsPrimitives";
@@ -35,7 +36,7 @@ function shortModelName(m: string): string {
   return parts[parts.length - 1] || m;
 }
 
-export function ChatModelPicker() {
+export function ChatModelPicker(props: { compact?: () => boolean }) {
   const openAnchor = popupAnchor();
   const open = signal(false);
   let lastEscTick = escapeDismissTick();
@@ -233,11 +234,13 @@ export function ChatModelPicker() {
   }
 
   return (
-    <View class="flex-row items-center gap-1.5">
-      <View class="relative">
+    <View class="flex-row items-center gap-1.5 min-w-0" style={{ flexShrink: 1 }}>
+      <View class="relative min-w-0" style={{ flexShrink: 1 }}>
         {/* Magpie-Style Brand-Icon Trigger Pill inside Unified Chat Composer */}
         <View
           ref={openAnchor.ref}
+          testID="ai-composer-model" accessibilityLabel={currentLabel()}
+          tooltip={<SipTooltip label={currentLabel} />}
           onPress={() => {
             open.update((v) => !v);
             if (localAgents().length === 0) void scanLocalAgents(true);
@@ -251,10 +254,11 @@ export function ChatModelPicker() {
             modelId={currentResolvedModel()}
             size={14}
           />
-          <Text class="line-clamp-1 text-[11.5px] font-medium text-foreground max-w-[148px]">
-            {currentLabel()}
-          </Text>
-          <Ico icon={ChevronsUpDown} size={11} class="text-muted-foreground" />
+          <If when={!props.compact?.()}>
+            <Text class="min-w-0 line-clamp-1 text-[11.5px] font-medium text-foreground max-w-[148px]"
+              style={{ flexShrink: 1 }}>{currentLabel()}</Text>
+            <Ico icon={ChevronsUpDown} size={11} class="text-muted-foreground" />
+          </If>
         </View>
 
         {/* Upward Floating Magpie Two-Column Model Picker */}

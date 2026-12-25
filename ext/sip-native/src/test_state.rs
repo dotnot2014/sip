@@ -1,5 +1,5 @@
 //! [INPUT]: 独立临时目录、Tokio 和三座本地数据库。
-//! [OUTPUT]: make_test_state 提供独立的 SipState 和标题快照。
+//! [OUTPUT]: 不查询系统账户。make_test_state 提供独立的 SipState 和标题快照。
 //! [POS]: 供问答、翻译和 WebDAV 测试共用。只在测试构建中加载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{book_db::BookDb, book_server::BookAssetServer, rss_db::RssDb, state::SipState};
@@ -11,6 +11,8 @@ use std::{
 };
 
 pub(crate) fn make_test_state(dir: &Path) -> SipState {
+    // 合成数据不读取日常账户。避免系统弹窗卡住后台测试。
+    subcast_core::llm::set_no_keychain(true);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

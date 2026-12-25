@@ -2,7 +2,7 @@
 """
 [INPUT]: release.sh 的正式版文件、固定提交和两个已通过的候选任务。
 [OUTPUT]: 云端复制两个镜像别名与六个桌面文件。本机优先上传镜像和大文件，核对草稿后上传签名清单。
-[POS]: 本机独占正式发布。云端只写入指定草稿，不收签名密钥。audit 只读。
+[POS]: 本机独占正式发布。预传草稿只替换已记账的旧附件。云端只写入指定草稿，不收签名密钥。audit 只读。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -105,6 +105,55 @@ def upload(tag, files, repo=REPO, clobber=False):
             future.result()
 
 
+def prepared_row(plan):
+    require(plan.get("prepared") is True and plan["source"] == plan["commit"], "缺少预传标记")
+    row = draft(plan)
+    require(row["name"] == f"Sip · 细品 v{plan['version']} · CI 候选"
+            and row["author"]["login"] == REPO.split("/")[0], "未知草稿来源")
+    require(not MANIFESTS.intersection(a["name"] for a in row["assets"]), "预传时不应已有签名清单")
+    return row
+
+
+def put_prepared(plan, path):
+    # 只按编号修改本机登记的未公开草稿。重试前重读附件，不按标签覆盖同名文件。
+    require(path.name not in MANIFESTS and re.fullmatch(r"[A-Za-z0-9_.+-]+", path.name), "禁止预传此文件")
+    expected = signature(path)
+    endpoint = f"https://uploads.github.com/repos/{REPO}/releases/{plan['id']}/assets"
+    for attempt in range(3):
+        row = prepared_row(plan)
+        require(row["upload_url"].split("{")[0] == endpoint, "草稿上传地址不符")
+        matched = [a for a in row["assets"] if a["name"] == path.name]
+        require(len(matched) <= 1, "草稿附件重名")
+        if matched:
+            old = matched[0]
+            current = [old["size"], old["digest"]]
+            require(old["state"] == "uploaded", "草稿已有同名未完成附件")
+            if current == expected:
+                return
+            require(current == plan["previous"].get(path.name), "拒绝替换未知来源的附件")
+            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{int(old['id'])}"],
+                           check=True, timeout=45, stderr=subprocess.PIPE)
+        try:
+            response = subprocess.check_output(["gh", "api", "-X", "POST", endpoint + "?name=" + path.name,
+                "-H", "Content-Type: application/octet-stream", "-H", f"Content-Length: {expected[0]}",
+                "--input", str(path)], timeout=600, stderr=subprocess.PIPE)
+            result = json.loads(response)
+            require(result["name"] == path.name and result["state"] == "uploaded"
+                    and [result["size"], result["digest"]] == expected, "预传文件与本机摘要不同")
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            if attempt >= 2 or not _is_transient_upload_error(exc):
+                if exc.stderr:
+                    print(exc.stderr, file=sys.stderr)
+                raise
+            time.sleep(2 ** attempt)
+
+
+def fill_prepared(plan, files):
+    with ThreadPoolExecutor(max_workers=6 if os.getenv("GITHUB_ACTIONS") else 4) as pool:
+        list(pool.map(lambda path: put_prepared(plan, path), files))
+
+
 def verified_run(platform, source, run_id, attempt=None):
     row = check_run(platform, source, run_id)
     require(row["status"] == "completed" and row["conclusion"] == "success",
@@ -133,7 +182,12 @@ def receive(plan, audit):
             require(git("rev-parse", "HEAD^") == source and
                     git("diff", "--name-only", source, "HEAD") == "nsh.json", "版本提交与原始提交不符")
         config = json.loads(git("show", "HEAD:nsh.json"))
-        require((config["version"], config["build"]) == (version, plan["build"]), "版本配置不符")
+        if plan.get("prepared") is True:
+            from ci_dispatch import candidate as next_candidate
+            require(source == plan["commit"] and next_candidate(config) == f"{version}+{plan['build']}",
+                    "预传仅接受同一主干的下个候选版本")
+        else:
+            require((config["version"], config["build"]) == (version, plan["build"]), "版本配置不符")
     draft(plan, audit)
 
     def desktop(platform):
@@ -152,7 +206,10 @@ def receive(plan, audit):
         while True:
             items = {a["name"]: a for a in draft(plan, audit)["assets"] if a["state"] == "uploaded"}
             if names.keys() <= items.keys():
-                break
+                if not plan.get("prepared") or all(
+                        [items[name]["size"], items[name]["digest"]] == expected[alias]
+                        for name, alias in names.items()):
+                    break
             require(not audit and time.monotonic() < deadline, "等待双架构镜像超时")
             time.sleep(5)
         def download_alias(pair):
@@ -178,6 +235,9 @@ def receive(plan, audit):
         require({p.name: signature(p) for p in files} == expected, "云端副本与本地验收文件不符")
         print(f"已核对 {len(files)} 个副本，共 {sum(p.stat().st_size for p in files):,} 字节", flush=True)
         if not audit:
+            if plan.get("prepared") is True:
+                fill_prepared(plan, files)
+                return
             row = draft(plan)
             require(not ((MANIFESTS | set(expected)) & {a["name"] for a in row["assets"]}),
                     "草稿已有同名文件或签名清单，停止复制")
@@ -241,6 +301,7 @@ def resume(number, tag, build, out):
     require(re.fullmatch(r"[1-9][0-9]*", number), "草稿编号无效")
     record = json.loads((RECORDS/(number + ".json")).read_text(encoding="utf-8"))
     plan, expected = record["plan"], record["expected"]
+    require(not plan.get("prepared"), "预传草稿不能直接续传为正式版")
     require((str(plan["id"]), "v" + plan["version"], str(plan["build"])) == (number, tag, build),
             "本机草稿编号或版本不符")
     ensure_main(tag, plan["commit"])
@@ -305,7 +366,10 @@ def publish(tag, build, source, commit, body, *paths):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "publish":
+    if sys.argv[1] == "promote":
+        from ci_draft import promote
+        promote(*sys.argv[2:])
+    elif sys.argv[1] == "publish":
         publish(*sys.argv[2:])
     elif sys.argv[1] == "resume":
         resume(*sys.argv[2:])

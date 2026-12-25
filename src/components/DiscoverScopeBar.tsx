@@ -1,10 +1,12 @@
 /**
- * [INPUT]: depends on nsh primitives (Scroll, signal, Text, View), SocialConfigStatus, SHOW_XHS_UI_ENTRY, Popup/SipPopoverCard, DiscoverPrimitives(chunkRows), Icons, and SIP_ACCENT
- * [OUTPUT]: exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes, scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown grouping connected & public platforms with zero wrapping)
+ * [INPUT]: format 识别链接。i18n 提供 Pinterest 搜图提示。depends on nsh primitives (Scroll, signal, Text, View), SocialConfigStatus, SHOW_XHS_UI_ENTRY, Popup/SipPopoverCard, DiscoverPrimitives(chunkRows), Icons, and SIP_ACCENT
+ * [OUTPUT]: 注册 Pinterest 图片搜索与 pin: 前缀。exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes (hides EveryInfra-only scopes when unconfigured), scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown separating connected, public, and unauthenticated platforms)
  * [POS]: Mounted inline inside the left side of the unified search bar in DiscoverView to scope live account & content search without adding extra pill rows or layout jitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Scroll, signal, Text, View } from "nsh";
+import { looksLikeLink } from "../utils/format";
+import { t } from "../utils/i18n";
 import type { SocialConfigStatus } from "../types";
 import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
 import { SIP_ACCENT } from "../utils/tokens";
@@ -22,11 +24,19 @@ export type DiscoverSearchScope =
   | "bilibili"
   | "youtube"
   | "ted"
+  | "pinterest"
   | "reddit"
   | "github"
   | "hn"
   | "bluesky"
   | "xiaohongshu"
+  | "web"
+  | "news"
+  | "scholar"
+  | "telegram"
+  | "threads"
+  | "substack"
+  | "medium"
   | "blogs";
 
 export interface DiscoverScopeOption {
@@ -62,31 +72,60 @@ export const SCOPE_PREFIX_MAP: Record<string, DiscoverSearchScope> = {
   "youtube:": "youtube",
   "ted:": "ted",
   "r:": "reddit",
+  "pin:": "pinterest",
+  "pinterest:": "pinterest",
   "reddit:": "reddit",
   "gh:": "github",
   "github:": "github",
   "hn:": "hn",
   "bsky:": "bluesky",
   "bluesky:": "bluesky",
+  "xhs:": "xiaohongshu",
+  "xiaohongshu:": "xiaohongshu",
+  "小红书:": "xiaohongshu",
+  "web:": "web",
+  "全网:": "web",
+  "news:": "news",
+  "新闻:": "news",
+  "scholar:": "scholar",
+  "学术:": "scholar",
+  "论文:": "scholar",
+  "tg:": "telegram",
+  "telegram:": "telegram",
+  "threads:": "threads",
+  "substack:": "substack",
+  "medium:": "medium",
   "blog:": "blogs",
   "blogs:": "blogs",
   "博客:": "blogs",
 };
 
 /** Parse keyboard shortcut prefix such as `x: 宝玉` or `gh: claude` */
-export function parseScopePrefix(raw: string): { scope: DiscoverSearchScope; rest: string } | null {
+export function parseScopePrefix(
+  raw: string,
+  everyinfraConfigured = false,
+): { scope: DiscoverSearchScope; rest: string } | null {
   const trimmed = raw.trimStart();
   const match = trimmed.match(/^([a-zA-Z0-9\u4e00-\u9fff]+[:：])\s*(.*)$/);
   if (!match) return null;
   const key = match[1].replace("：", ":").toLowerCase();
   const scope = SCOPE_PREFIX_MAP[key];
   if (!scope) return null;
-  if (scope === "xiaohongshu" && !SHOW_XHS_UI_ENTRY) return null;
+  if (scope === "xiaohongshu" && !SHOW_XHS_UI_ENTRY && !everyinfraConfigured) return null;
   return { scope, rest: match[2] ?? "" };
 }
 
-export function scopeSupportsContent(scope: DiscoverSearchScope): boolean {
-  return (
+// -- 在 Pinterest 范围内，@用户名走作者搜索，避免被识别为 X 主页。 --
+export function isDiscoverLink(raw: string, scope: DiscoverSearchScope) {
+  if (scope === "pinterest" && raw.trimStart().startsWith("@")) return false;
+  return looksLikeLink(raw);
+}
+
+export function scopeSupportsContent(
+  scope: DiscoverSearchScope,
+  everyinfraConfigured = false,
+): boolean {
+  if (
     scope === "hn" ||
     scope === "reddit" ||
     scope === "github" ||
@@ -94,7 +133,20 @@ export function scopeSupportsContent(scope: DiscoverSearchScope): boolean {
     scope === "youtube" ||
     scope === "ted" ||
     scope === "bluesky" ||
-    scope === "wechat"
+    scope === "wechat" ||
+    scope === "web" ||
+    scope === "news" ||
+    scope === "scholar" ||
+    scope === "telegram" ||
+    scope === "threads" ||
+    scope === "substack" ||
+    scope === "medium"
+  ) {
+    return true;
+  }
+  return (
+    everyinfraConfigured &&
+    (scope === "x" || scope === "weibo" || scope === "zhihu" || scope === "xiaohongshu")
   );
 }
 
@@ -116,6 +168,8 @@ export function scopePlaceholder(scope: DiscoverSearchScope, showSocial: boolean
       return "搜 YouTube 频道或视频…";
     case "ted":
       return "搜 TED 演讲或粘贴链接…";
+    case "pinterest":
+      return t("pinterest.searchHint");
     case "reddit":
       return "搜 Reddit 社区 (r/...) 或帖子…";
     case "github":
@@ -126,6 +180,20 @@ export function scopePlaceholder(scope: DiscoverSearchScope, showSocial: boolean
       return "搜 Bluesky 账号或帖子…";
     case "xiaohongshu":
       return "搜小红书博主…";
+    case "web":
+      return "全网搜索网页与文章（EveryInfra）…";
+    case "news":
+      return "搜全球最新新闻（EveryInfra）…";
+    case "scholar":
+      return "搜学术论文与研究（EveryInfra）…";
+    case "telegram":
+      return "搜 Telegram 公开频道或消息…";
+    case "threads":
+      return "搜 Threads 账号或帖子…";
+    case "substack":
+      return "搜 Substack 专栏或文章…";
+    case "medium":
+      return "搜 Medium 作者或文章…";
     case "blogs":
       return "搜独立博客…";
     default:
@@ -140,10 +208,20 @@ export function buildOrderedScopes(opts: {
   youtubeSignedIn: boolean;
   bilibiliSignedIn: boolean;
   tedSignedIn?: boolean;
+  pinterestSignedIn?: boolean;
   showSocial: boolean;
 }): { primary: DiscoverScopeOption[]; secondary: DiscoverScopeOption[] } {
   const c = opts.socialConfig;
   const allOptions: DiscoverScopeOption[] = [
+    {
+      id: "pinterest",
+      label: "Pinterest",
+      shortPrefix: "pin:",
+      connected: Boolean(opts.pinterestSignedIn),
+      requiresAuth: false,
+      supportsContent: true,
+      isSocialPlatform: true,
+    },
     {
       id: "x",
       label: "X",
@@ -261,15 +339,82 @@ export function buildOrderedScopes(opts: {
       supportsContent: true,
       isSocialPlatform: true,
     },
-    ...(SHOW_XHS_UI_ENTRY
+    ...(Boolean(c?.everyinfraConfigured)
+      ? [
+          {
+            id: "web" as const,
+            label: "全网",
+            shortPrefix: "web:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "news" as const,
+            label: "新闻",
+            shortPrefix: "news:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "scholar" as const,
+            label: "学术",
+            shortPrefix: "scholar:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "telegram" as const,
+            label: "Telegram",
+            shortPrefix: "tg:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "threads" as const,
+            label: "Threads",
+            shortPrefix: "threads:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "substack" as const,
+            label: "Substack",
+            shortPrefix: "substack:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "medium" as const,
+            label: "Medium",
+            shortPrefix: "medium:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+        ]
+      : []),
+    ...(SHOW_XHS_UI_ENTRY || Boolean(c?.everyinfraConfigured)
       ? [
           {
             id: "xiaohongshu" as const,
             label: "小红书",
             shortPrefix: "xhs:",
-            connected: Boolean(c?.xhsCookieConfigured),
+            connected: Boolean(c?.xhsCookieConfigured || c?.everyinfraConfigured),
             requiresAuth: true,
-            supportsContent: false,
+            supportsContent: Boolean(c?.everyinfraConfigured),
             isSocialPlatform: true,
           },
         ]
@@ -299,6 +444,7 @@ export function DiscoverScopeBar(props: {
   youtubeSignedIn: () => boolean;
   bilibiliSignedIn: () => boolean;
   tedSignedIn?: () => boolean;
+  pinterestSignedIn: () => boolean;
   showSocial: () => boolean;
   onOpenSettings?: () => void;
 }) {
@@ -311,13 +457,15 @@ export function DiscoverScopeBar(props: {
       youtubeSignedIn: props.youtubeSignedIn(),
       bilibiliSignedIn: props.bilibiliSignedIn(),
       tedSignedIn: props.tedSignedIn ? props.tedSignedIn() : false,
+      pinterestSignedIn: props.pinterestSignedIn(),
       showSocial: props.showSocial(),
     });
     const all = [...primary, ...secondary];
     return {
       all,
       connected: all.filter((o) => o.connected),
-      publicList: all.filter((o) => !o.connected),
+      publicList: all.filter((o) => !o.connected && !o.requiresAuth),
+      unauthList: all.filter((o) => !o.connected && o.requiresAuth),
     };
   };
 
@@ -482,9 +630,33 @@ export function DiscoverScopeBar(props: {
                   </View>
                 </If>
 
+                <If when={grouped().unauthList.length > 0}>
+                  <View class="flex-col gap-1 pt-1">
+                    <Text class="px-2 text-[10.5px] font-medium text-muted-foreground">
+                      未登录（含精选库）
+                    </Text>
+                    <View class="flex-col gap-0.5">
+                      <Each of={chunkRows(grouped().unauthList, 2)}>
+                        {(row) => (
+                          <View class="flex-row gap-1">
+                            <Each of={row()}>
+                              {(opt) => <ScopeMenuItem opt={opt()} />}
+                            </Each>
+                            <If when={row().length < 2}>
+                              <View class="flex-1" />
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+                </If>
+
                 <View class="border-t border-border mt-1 pt-1.5 flex-col gap-1">
                   <Text class="px-2 text-[10.5px] text-muted-foreground">
-                    输入 x: / bili: / gh: 可限定范围
+                    {props.socialConfig()?.everyinfraConfigured
+                      ? "点选上方范围，或输入 web: / xhs: / x: 快捷切换"
+                      : "点选上方范围，或输入 x: / bili: / gh: 快捷切换"}
                   </Text>
                   <If when={Boolean(props.onOpenSettings)}>
                     <View

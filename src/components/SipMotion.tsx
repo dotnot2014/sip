@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on nsh (Animated, AnimatedValue, cleanup, effect, reduceMotion, signal, Text, View, type TextStyle, type ViewStyle), Icons (Check, ChevronRight, Copy, Ico, RefreshCw), SipTooltip, and motion tokens from ../utils/motion
- * [OUTPUT]: exports native Animate-UI inspired micro-interaction primitives: SipSwitch, SipChevron, SipPulseIcon, SipSpinIcon, SipCopyButton, and SipCountingNumber
- * [POS]: Shared motion building blocks delivering calm, tactile, reduceMotion-safe feedback across Sip without hover jitter
+ * [INPUT]: NSH 的动画与无障碍状态、motion 动效参数和主题颜色。图标与提示来自 Icons 和 SipTooltip。
+ * [OUTPUT]: SipSwitch 在深色开启时使用按钮前景色，关闭和浅色保持白色滑块。提供 SipChevron、SipPulseIcon、SipSpinIcon、SipCopyButton 和 SipCountingNumber。
+ * [POS]: 设置、伴读栏和海报共用开关。整行可点击时由父级接收操作，内层只显示状态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -90,7 +90,8 @@ export function SipSwitch(props: SipSwitchProps) {
       }}
     >
       <View
-        class="rounded-full bg-white shadow-sm"
+        testID={props.testID ? props.testID + "-thumb" : undefined}
+        class={isOn() ? "rounded-full bg-white dark:bg-primary-foreground shadow-sm" : "rounded-full bg-white shadow-sm"}
         style={{
           width: thumbSize,
           height: thumbSize,

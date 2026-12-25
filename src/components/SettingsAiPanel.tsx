@@ -33,7 +33,6 @@ import { MagpieEffortPicker } from "./MagpieModelPicker";
 import { normalizeModelId, ProviderModelCatalog } from "./ProviderModelCatalog";
 import { SettingsAiAgents } from "./SettingsAiAgents";
 import { SettingsAiScenarios } from "./SettingsAiScenarios";
-import { SettingsImageGenCard } from "./SettingsImageGenCard";
 import { SettingsVideoGenCard } from "./SettingsVideoGenCard";
 import { SettingsQuickPrompts } from "./SettingsQuickPrompts";
 import {

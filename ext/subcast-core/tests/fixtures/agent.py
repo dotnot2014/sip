@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 通过标准输入和启动参数接收合成请求。
-[OUTPUT]: 返回测试事件并在临时目录记录合成数据。
+[OUTPUT]: 按模式声明图片能力，返回测试事件并在临时目录记录合成数据。
 [POS]: 为 agent_transport.rs 模拟本机工具。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -48,6 +48,8 @@ for line in sys.stdin:
     method, params = m.get("method"), m.get("params", {})
     answer = {"id": m.get("id"), "result": {}}
     if method == "initialize":
+        if mode == "vision":
+            answer["result"] = {"agentCapabilities": {"promptCapabilities": {"image": True}}}
         if mode == "stall-init":
             (base / "stalled").touch()
         else:

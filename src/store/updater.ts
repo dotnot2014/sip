@@ -1,6 +1,6 @@
 /**
- * [INPUT]: desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
- * [OUTPUT]: exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
+ * [INPUT]: shouldAutoDownload 和 createUpdateProgress 统一手动与后台检查。desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
+ * [OUTPUT]: updaterPhase 区分传输和不可取消的解包验签。exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
  * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, opt-in background downloads (local fork defaults off via localAutoDownload so official OTA never silently overwrites local builds), installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,7 +23,8 @@ import {
 import { resolvedUiLocale } from "../utils/i18n";
 import {
   classifyUpdateError,
-  createTransferMeter,
+  createUpdateProgress,
+  shouldAutoDownload,
   defaultBetaChannel,
   formatUpdateProgressText,
   isAbortError,
@@ -49,6 +50,7 @@ export type UpdaterPhase =
   | "checking"
   | "available"
   | "downloading"
+  | "preparing"
   | "ready"
   | "scheduled"
   | "up_to_date"
@@ -93,6 +95,7 @@ const INITIAL_SNAPSHOT: UpdaterSnapshot = {
 };
 
 export const updaterState = signal<UpdaterSnapshot>(INITIAL_SNAPSHOT);
+export const updaterPhase = computed<UpdaterPhase>(() => updaterState().phase);
 // 本地修改版默认不自动下载官方更新，避免退出时被官方包覆盖。
 export const autoDownloadUpdates = signal<boolean>(false);
 export const betaChannelEnabled = signal<boolean>(defaultBetaChannel(updaterShellInfo().version));
@@ -102,7 +105,7 @@ let hasExplicitBetaPref = false;
 
 /**
  * Backward-compatible reactive view of the currently actionable update
- * (available, downloading, ready, or scheduled for quit).
+ * (available, downloading, preparing, ready, or scheduled for quit).
  */
 export const availableUpdate = computed<ResolvedUpdate | null>(() => {
   const st = updaterState();
@@ -110,6 +113,7 @@ export const availableUpdate = computed<ResolvedUpdate | null>(() => {
     st.update &&
     (st.phase === "available" ||
       st.phase === "downloading" ||
+      st.phase === "preparing" ||
       st.phase === "ready" ||
       st.phase === "scheduled")
   ) {
@@ -146,7 +150,7 @@ export function updaterRunningPkg(): RunningPackage | null {
 let inFlightOp: Promise<void> | null = null;
 let activeDownloadAbort: AbortController | null = null;
 let recheckTimer: ReturnType<typeof setInterval> | null = null;
-let prefsHydrated = false;
+let prefsHydration: Promise<void> | undefined;
 
 function persistPrefs(): void {
   const payload: PersistedUpdaterPrefs = {
@@ -163,9 +167,11 @@ function persistPrefs(): void {
   }
 }
 
-export async function hydrateUpdaterPrefs(): Promise<void> {
-  if (prefsHydrated) return;
-  prefsHydrated = true;
+export function hydrateUpdaterPrefs(): Promise<void> {
+  return prefsHydration ??= readUpdaterPrefs();
+}
+
+async function readUpdaterPrefs(): Promise<void> {
   try {
     const raw = await Storage.getItem(UPDATER_PREFS_KEY);
     if (!raw) return;
@@ -231,7 +237,7 @@ export async function startUpdaterLifecycle(): Promise<void> {
     recheckTimer = setInterval(() => {
       const phase = updaterState().phase;
       // Do not disturb an active download or an already-staged update.
-      if (phase === "downloading" || phase === "ready" || phase === "scheduled") return;
+      if (phase === "downloading" || phase === "preparing" || phase === "ready" || phase === "scheduled") return;
       void checkForUpdatesNow({ quiet: true });
     }, UPDATER_RECHECK_INTERVAL_MS);
   }
@@ -248,7 +254,7 @@ export function stopUpdaterLifecycle(): void {
  * Checks for native shell or OTA package updates using NSH's single-flight guarantee.
  * - `quiet: true` respects Skip-This-Version, suppresses network errors, and auto-downloads
  *   + stages `installOnQuit()` when `autoDownloadUpdates()` is enabled.
- * - `quiet: false` (user-initiated) ignores Skip-This-Version and surfaces exact status.
+ * - 手动检查也遵守自动下载开关。已跳过版本只展示。
  */
 export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise<void> {
   const quiet = Boolean(options?.quiet);
@@ -258,9 +264,9 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
 
   // If a download or staged update is already active, keep it intact rather than colliding.
   const cur = updaterState();
-  if (cur.phase === "downloading") {
+  if (cur.phase === "downloading" || cur.phase === "preparing") {
     if (!quiet) {
-      notifySink("正在后台下载更新，请稍候…");
+      notifySink(cur.phase === "preparing" ? cur.progressText : "正在后台下载更新，请稍候…");
     }
     return;
   }
@@ -330,15 +336,11 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
         return;
       }
 
-      const key = updateVersionKey(found);
-      if (quiet && skippedUpdateKey() === key) {
+      if (quiet && skippedUpdateKey() === updateVersionKey(found)) return;
+      if (shouldAutoDownload(found, autoDownloadUpdates(), skippedUpdateKey())) {
+        // 保持同一把锁，直接进入下载，避免短暂显示「跳过」和「下载」。
+        await transferUpdate(found, quiet);
         return;
-      }
-
-      // Manual check clears a prior skip on this version if the user explicitly checked.
-      if (!quiet && skippedUpdateKey() === key) {
-        skippedUpdateKey.set(null);
-        persistPrefs();
       }
 
       updaterState.set({
@@ -348,19 +350,12 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
         total: found.kind === "pkg" ? (found.size ?? null) : null,
         userInitiated: !quiet,
       });
-
-      // Quiet zero-friction background download + installOnQuit staging.
-      if (quiet && autoDownloadUpdates() && canSelfInstall(found)) {
-        // Release inFlightOp before handing off to downloadActiveUpdate.
-        inFlightOp = null;
-        await downloadActiveUpdate({ silent: true });
-      }
     } catch (err) {
       if (!quiet) {
         updaterState.set({
           ...INITIAL_SNAPSHOT,
           phase: "error",
-          update: windows ? null : prevUpdate,
+          update: null,
           error: classifyUpdateError(err),
           userInitiated: true,
         });
@@ -381,7 +376,7 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
 /**
  * Downloads the discovered update in the global store (survives page navigation).
  * Supports HTTP Range resume, smoothed speed/ETA telemetry, AbortController cancellation,
- * and automatic `installOnQuit()` staging when downloaded silently or with auto-download on.
+ * and automatic `installOnQuit()` staging when auto-download is enabled.
  */
 export async function downloadActiveUpdate(options?: { silent?: boolean }): Promise<void> {
   const silent = Boolean(options?.silent);
@@ -389,7 +384,7 @@ export async function downloadActiveUpdate(options?: { silent?: boolean }): Prom
   const target = cur.update;
   if (!target) return;
 
-  if (cur.phase === "downloading") return;
+  if (cur.phase === "downloading" || cur.phase === "preparing") return;
   if (cur.phase === "ready" || cur.phase === "scheduled") return;
 
   if (!canSelfInstall(target)) {
@@ -403,160 +398,11 @@ export async function downloadActiveUpdate(options?: { silent?: boolean }): Prom
     return inFlightOp;
   }
 
-  const run = (async () => {
-    const meter = createTransferMeter();
-    const initialTotal = target.kind === "pkg" ? (target.size ?? null) : null;
-    const initialProgress = formatUpdateProgressText(0, initialTotal);
-
-    updaterState.set({
-      ...INITIAL_SNAPSHOT,
-      phase: "downloading",
-      update: target,
-      pct: 0,
-      received: 0,
-      total: initialTotal,
-      progressText: initialProgress.text,
-      userInitiated: !silent,
-    });
-
-    try {
-      if (target.kind === "pkg") {
-        await downloadPackage((p) => {
-          const total = p.total ?? target.size ?? null;
-          const metrics = meter.sample(p.received, total);
-          const { pct, text } = formatUpdateProgressText(p.received, total, metrics);
-          updaterState.set({
-            ...updaterState(),
-            phase: "downloading",
-            update: target,
-            pct,
-            received: p.received,
-            total,
-            speedBps: metrics.speedBps,
-            etaSeconds: metrics.etaSeconds,
-            progressText: text,
-          });
-        });
-
-        await cachePendingNotes(target);
-        // NSH automatically loads a verified .nshpkg on the app's next start.
-        const nextPhase: UpdaterPhase = silent || autoDownloadUpdates() ? "scheduled" : "ready";
-        updaterState.set({
-          ...INITIAL_SNAPSHOT,
-          phase: nextPhase,
-          update: target,
-          pct: 100,
-          total: target.size ?? null,
-          received: target.size ?? 0,
-          progressText:
-            nextPhase === "scheduled"
-              ? "增量热更新已就绪：下次启动自动生效，也可立即重启"
-              : "增量热更新已下载并验签，重启后立即生效",
-          userInitiated: !silent,
-        });
-        if (!silent) {
-          notifySink(`v${target.version} 增量包已就绪，点击「立即重启生效」或下次启动自动生效`);
-        }
-        return;
-      }
-
-      // Native app update (supports zstd binary delta + AbortController cancel + installOnQuit)
-      const controller = new AbortController();
-      activeDownloadAbort = controller;
-      try {
-        await downloadUpdate(
-          (p) => {
-            const total = p.total ?? null;
-            const metrics = meter.sample(p.received, total);
-            const { pct, text } = formatUpdateProgressText(p.received, total, metrics);
-            updaterState.set({
-              ...updaterState(),
-              phase: "downloading",
-              update: target,
-              pct,
-              received: p.received,
-              total,
-              speedBps: metrics.speedBps,
-              etaSeconds: metrics.etaSeconds,
-              progressText: text,
-            });
-          },
-          { signal: controller.signal },
-        );
-      } finally {
-        if (activeDownloadAbort === controller) {
-          activeDownloadAbort = null;
-        }
-      }
-
-      await cachePendingNotes(target);
-
-      // Arm installOnQuit automatically for zero-friction background updates.
-      let stagedOnQuit = false;
-      if (silent || autoDownloadUpdates()) {
-        try {
-          await installOnQuit();
-          stagedOnQuit = true;
-        } catch {
-          stagedOnQuit = false;
-        }
-      }
-
-      updaterState.set({
-        ...INITIAL_SNAPSHOT,
-        phase: stagedOnQuit ? "scheduled" : "ready",
-        update: target,
-        pct: 100,
-        progressText: stagedOnQuit
-          ? "新版已校验就绪：退出 Sip 时自动完成安装，也可立即重启"
-          : "新版安装包已就绪，点击「立即重启生效」完成升级",
-        userInitiated: !silent,
-      });
-
-      if (!silent) {
-        notifySink(
-          stagedOnQuit
-            ? `v${target.version} 已就绪，退出时将自动安装，或随时点击立即重启`
-            : `v${target.version} 已就绪，点击「立即重启生效」完成升级`,
-        );
-      }
-    } catch (err) {
-      if (isAbortError(err)) {
-        updaterState.set({
-          ...INITIAL_SNAPSHOT,
-          phase: "available",
-          update: target,
-          total: initialTotal,
-          userInitiated: !silent,
-        });
-        if (!silent) {
-          notifySink("已取消更新下载");
-        }
-        return;
-      }
-
-      if (silent) {
-        // Silent background download failure falls back calmly to "available" so user can retry manually.
-        updaterState.set({
-          ...INITIAL_SNAPSHOT,
-          phase: "available",
-          update: target,
-          total: initialTotal,
-          userInitiated: false,
-        });
-        return;
-      }
-
-      updaterState.set({
-        ...INITIAL_SNAPSHOT,
-        phase: "error",
-        update: target,
-        error: classifyUpdateError(err),
-        userInitiated: true,
-      });
-    }
-  })();
-
+  if (!silent && skippedUpdateKey() === updateVersionKey(target)) {
+    skippedUpdateKey.set(null);
+    persistPrefs();
+  }
+  const run = transferUpdate(target, silent);
   inFlightOp = run;
   try {
     await run;
@@ -564,6 +410,127 @@ export async function downloadActiveUpdate(options?: { silent?: boolean }): Prom
     if (inFlightOp === run) {
       inFlightOp = null;
     }
+  }
+}
+
+async function transferUpdate(target: ResolvedUpdate, silent: boolean): Promise<void> {
+  const initialTotal = target.kind === "pkg" ? (target.size ?? null) : null;
+  const sample = createUpdateProgress();
+  const onProgress = (p: { received: number; total?: number | null }) => {
+    const current = updaterState();
+    if (current.phase !== "downloading" || current.update !== target) return;
+    const progress = sample(p.received, p.total ?? initialTotal);
+    if (progress) updaterState.set({ ...current, ...progress });
+  };
+  const initialProgress = formatUpdateProgressText(0, initialTotal);
+
+  updaterState.set({
+    ...INITIAL_SNAPSHOT,
+    phase: "downloading",
+    update: target,
+    pct: 0,
+    received: 0,
+    total: initialTotal,
+    progressText: initialProgress.text,
+    userInitiated: !silent,
+  });
+
+  try {
+    if (target.kind === "pkg") {
+      await downloadPackage(onProgress);
+      await cachePendingNotes(target);
+      // NSH automatically loads a verified .nshpkg on the app's next start.
+      const nextPhase: UpdaterPhase = autoDownloadUpdates() ? "scheduled" : "ready";
+      updaterState.set({
+        ...INITIAL_SNAPSHOT,
+        phase: nextPhase,
+        update: target,
+        pct: 100,
+        total: target.size ?? null,
+        received: target.size ?? 0,
+        progressText:
+          nextPhase === "scheduled"
+            ? "增量热更新已就绪：下次启动自动生效，也可立即重启"
+            : "增量热更新已下载并验签，重启后立即生效",
+        userInitiated: !silent,
+      });
+      if (!silent) {
+        notifySink(`v${target.version} 增量包已就绪，点击「立即重启生效」或下次启动自动生效`);
+      }
+      return;
+    }
+
+    // Native app update (supports zstd binary delta + AbortController cancel + installOnQuit)
+    const controller = new AbortController();
+    activeDownloadAbort = controller;
+    try {
+      await downloadUpdate(onProgress, { signal: controller.signal });
+    } finally {
+      if (activeDownloadAbort === controller) {
+        activeDownloadAbort = null;
+      }
+    }
+
+    // 归档已下载。NSH 在注册退出安装前还要展开并验签，此时不能再取消传输。
+    updaterState.set({
+      ...updaterState(),
+      phase: "preparing",
+      pct: 100,
+      progressText: "下载完成，正在准备安装。可以继续阅读。",
+    });
+    await cachePendingNotes(target);
+
+    // Arm installOnQuit automatically for zero-friction background updates.
+    let stagedOnQuit = false;
+    if (autoDownloadUpdates()) {
+      try {
+        await installOnQuit();
+        stagedOnQuit = true;
+      } catch {
+        stagedOnQuit = false;
+      }
+    }
+
+    updaterState.set({
+      ...INITIAL_SNAPSHOT,
+      phase: stagedOnQuit ? "scheduled" : "ready",
+      update: target,
+      pct: 100,
+      progressText: stagedOnQuit
+        ? "新版已校验就绪：退出 Sip 时自动完成安装，也可立即重启"
+        : "新版安装包已就绪，点击「立即重启生效」完成升级",
+      userInitiated: !silent,
+    });
+
+    if (!silent) {
+      notifySink(
+        stagedOnQuit
+          ? `v${target.version} 已就绪，退出时将自动安装，或随时点击立即重启`
+          : `v${target.version} 已就绪，点击「立即重启生效」完成升级`,
+      );
+    }
+  } catch (err) {
+    if (isAbortError(err)) {
+      updaterState.set({
+        ...INITIAL_SNAPSHOT,
+        phase: "available",
+        update: target,
+        total: initialTotal,
+        userInitiated: !silent,
+      });
+      if (!silent) {
+        notifySink("已取消更新下载");
+      }
+      return;
+    }
+
+    updaterState.set({
+      ...INITIAL_SNAPSHOT,
+      phase: silent ? "available" : "error",
+      update: target,
+      error: classifyUpdateError(err),
+      userInitiated: !silent,
+    });
   }
 }
 
@@ -650,7 +617,7 @@ export function setAutoDownloadUpdates(enabled: boolean): void {
   );
   // If user just enabled auto-download while an update is waiting, start silently right away.
   const cur = updaterState();
-  if (enabled && cur.phase === "available" && cur.update && canSelfInstall(cur.update)) {
+  if (cur.phase === "available" && cur.update && shouldAutoDownload(cur.update, enabled, skippedUpdateKey())) {
     void downloadActiveUpdate({ silent: true });
   }
 }

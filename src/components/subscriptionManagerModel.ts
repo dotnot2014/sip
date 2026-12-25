@@ -340,7 +340,8 @@ export function computeScopedBeforeHealth(
   unsubscribed: UnifiedSubRow[],
   kind: SubscriptionFilterKind,
   platform: string,
-  group: string
+  group: string,
+  folderParents?: Record<string, string>
 ): UnifiedSubRow[] {
   let list =
     kind === "unsubscribed"
@@ -355,7 +356,7 @@ export function computeScopedBeforeHealth(
   if (group === UNGROUPED_SENTINEL) {
     list = list.filter((r) => !r.group);
   } else if (group) {
-    list = list.filter((r) => r.group === group);
+    list = list.filter((r) => r.group === group || folderParents?.[r.group] === group);
   }
   return list;
 }

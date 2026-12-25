@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktop_files 统一导出路径、文件名和防覆盖写入。depends on card_ai, card_art, tiny_skia, image, reqwest, regex, base64, dirs, book_server::allowed_proxy_referer, social::{build_article_ai_material, SocialPostMeta}, bundled CJK fonts (LXGW WenKai, Noto Serif SC, Noto Sans CJK SC, Smiley Sans), subcast_core::{ai, db, ops, shared}, state::SipState
- * [OUTPUT]: exports blazing-fast Joka-grade 3:4 Xiaohongshu unlimited multi-slide deck generator for Episodes, RSS Articles, Social Posts, Books, and Preview Clips (with card_ai scenario routing, anti-cache-poisoning, social metadata, embedded photos, and anti-hotlink Referer fetching), cached-stage 1080×1440 renderer, parallel batch exporter, and Finder opener
+ * [OUTPUT]: macOS 只接受系统朗读设置的固定地址。exports blazing-fast Joka-grade 3:4 Xiaohongshu unlimited multi-slide deck generator for Episodes, RSS Articles, Social Posts, Books, and Preview Clips (with card_ai scenario routing, anti-cache-poisoning, social metadata, embedded photos, and anti-hotlink Referer fetching), cached-stage 1080×1440 renderer, parallel batch exporter, and Finder opener
  * [POS]: Native visual card deck engine inside ext/sip-native powering MediaCompanionPanel, ArticleReader, and BookReaderInspector "卡片" tabs + full-screen Lightbox
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1935,6 +1935,17 @@ pub fn open_system_path(path: &str) -> Result<Value> {
     let p = path.trim();
     if p.is_empty() {
         return Err(anyhow!("路径为空"));
+    }
+    #[cfg(target_os = "macos")]
+    if p == "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?AX_SPOKEN_VOICE" {
+        let status = crate::desktop_process::command("/usr/bin/open")
+            .arg(p)
+            .status()
+            .map_err(|e| anyhow!("无法打开系统设置：{e}"))?;
+        if !status.success() {
+            return Err(anyhow!("系统设置跳转失败"));
+        }
+        return Ok(json!({ "ok": true }));
     }
     let expanded = crate::desktop_files::local_path(p)?;
     let reveal_file = expanded.is_file();

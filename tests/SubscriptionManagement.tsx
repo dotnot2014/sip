@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 区分中文标签、中文译名和英文节目。模拟多页博客检索和第二页失败。按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 用检索次数标记合成小红书笔记。区分中文标签、中文译名和英文节目。模拟多页博客检索和第二页失败。按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -310,6 +310,7 @@ sipApi.youtubeAuthStatus = async () => ({ signedIn: false });
 sipApi.bilibiliAuthStatus = async () => ({ signedIn: false });
 sipApi.tedAuthStatus = async () => ({ signedIn: false });
 sipApi.getSocialConfig = async () => ({
+  everyinfraConfigured: await Storage.getItem("test.directory") === "xhs",
   showSocial: true, weiboCookieConfigured: false, weiboCookieMask: "",
   twitterApiConfigured: false, twitterApiMask: "", xCookieConfigured: false, xCookieMask: "",
 });
@@ -326,7 +327,29 @@ sipApi.tedBrowse = async (topic = "newest") => {
   }] };
 };
 sipApi.tedSearch = async () => ({ results: [] });
+let noteSearches = 0;
+let finishNote: (() => void) | undefined;
+sipApi.clipSocialUrl = async url => {
+  if (url.endsWith("/0")) await new Promise<void>(resolve => { finishNote = resolve; });
+  return {
+    platform: "xiaohongshu", authorName: "笔记作者",
+    authorFeedUrl: "https://www.xiaohongshu.com/user/profile/sample",
+    article: { ...sampleArticles[0], id: url, origin: "social", link: url, title: "笔记正文" },
+  };
+};
 sipApi.searchSocialContent = async (q, platform) => {
+  if (platform === "xiaohongshu") {
+    // 新一轮检索开始后才让旧笔记完成，固定回执顺序。
+    finishNote?.();
+    finishNote = undefined;
+    const count = ++noteSearches;
+    const items = Array.from({ length: 16 }, (_, index) => ({
+      id: String(index), platform, title: `${q} 第${count}批笔记 ${index}`,
+      snippet: "合成小红书笔记", author: "笔记作者", mediaKind: "post",
+      url: `https://www.xiaohongshu.com/explore/${index}`,
+    }));
+    return { platform, items, supportsContentSearch: true };
+  }
   if (q === "content-error") throw new Error("模拟内容搜索断网");
   return { platform, items: [], supportsContentSearch: true };
 };

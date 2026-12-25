@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
- * [OUTPUT]: 导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
+ * [INPUT]: managed_highlights 读写可携带的双语划线。depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
+ * [OUTPUT]: 串行写回划线与剪藏附加信息。重复剪藏仅追加缺失的视频与封面。从本地正文恢复重复原句的位置。导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
  * [POS]: Core local-first Obsidian & qiaomu-clipper integration engine in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,11 +22,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-const MANAGED_START: &str = "<!-- sip:highlights:start -->";
-const MANAGED_END: &str = "<!-- sip:highlights:end -->";
+mod managed_highlights;
+#[cfg(test)]
+mod managed_tests;
+use managed_highlights::strip_managed_block;
+
 const EXPORT_START: &str = "<!-- sip:auto:start -->";
 const EXPORT_END: &str = "<!-- sip:auto:end -->";
 
+// 进程内同一篇剪藏可能同时收到批注与补视频。锁住读、改、换文件的完整过程。
+// 先拿此锁，再读取划线快照。下载与网页提取在锁外完成。
+static CLIP_WRITE: Mutex<()> = Mutex::new(());
 static RECENT_SELF_WRITES: Lazy<Mutex<HashMap<PathBuf, Instant>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static VAULT_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -37,8 +43,6 @@ static RE_WIKI_IMG: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"!\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]").unwrap());
 static RE_MD_IMG: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+[^)]*)?\)").unwrap());
-static RE_MANAGED_ID: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"<!--\s*sip-id:([^\s]+)(?:\s+color:([a-z]+))?\s*-->").unwrap());
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -478,24 +482,6 @@ fn parse_frontmatter(yaml: &str) -> ParsedFrontmatter {
     fm
 }
 
-fn strip_managed_block(body: &str) -> (String, Option<String>) {
-    if let Some(start) = body.find(MANAGED_START) {
-        if let Some(rel_end) = body[start..].find(MANAGED_END) {
-            let end = start + rel_end + MANAGED_END.len();
-            let block = body[start..end].to_string();
-            let mut clean = String::with_capacity(body.len());
-            clean.push_str(body[..start].trim_end());
-            let tail = body[end..].trim_start();
-            if !tail.is_empty() {
-                clean.push_str("\n\n");
-                clean.push_str(tail);
-            }
-            return (clean, Some(block));
-        }
-    }
-    (body.to_string(), None)
-}
-
 fn resolve_local_image(raw_target: &str, note_path: &Path, vault_root: &Path) -> Option<PathBuf> {
     let target = raw_target.trim().trim_matches('"').trim_matches('\'');
     if target.is_empty()
@@ -723,80 +709,10 @@ fn extract_inline_highlights(
             anchor_json,
             position_order: m.start() as f64,
             external_id: ext_id,
+            color_updated_at: 0,
         });
     }
     out
-}
-
-fn parse_managed_highlights_block(
-    block: &str,
-    article_id: &str,
-    title: &str,
-    author: &str,
-    source_url: &str,
-    now_ms: i64,
-) -> (Option<String>, Vec<HighlightItem>) {
-    let mut doc_note: Option<String> = None;
-    let mut items: Vec<HighlightItem> = Vec::new();
-    let lines: Vec<&str> = block.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i].trim();
-        if let Some(rest) = line.strip_prefix("> 整篇笔记：") {
-            let n = rest.trim();
-            if !n.is_empty() {
-                doc_note = Some(n.to_string());
-            }
-        } else if line.starts_with("- ") && line.contains("<!-- sip-id:") {
-            if let Some(cap) = RE_MANAGED_ID.captures(line) {
-                let hl_id = cap.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
-                let color = cap
-                    .get(2)
-                    .map(|m| m.as_str())
-                    .unwrap_or("amber")
-                    .to_string();
-                let quote_part = RE_MANAGED_ID.replace(line, "");
-                let quote = quote_part
-                    .trim()
-                    .trim_start_matches("- ")
-                    .trim()
-                    .trim_matches(|c| c == '「' || c == '」' || c == '"')
-                    .trim()
-                    .to_string();
-                let mut note_text = String::new();
-                if i + 1 < lines.len() {
-                    let next_line = lines[i + 1].trim();
-                    if let Some(n) = next_line.strip_prefix("- 批注：") {
-                        note_text = n.trim().to_string();
-                        i += 1;
-                    }
-                }
-                if !quote.is_empty() && !hl_id.is_empty() {
-                    items.push(HighlightItem {
-                        id: hl_id.clone(),
-                        source_kind: "obsidian".to_string(),
-                        source_id: article_id.to_string(),
-                        source_title: title.to_string(),
-                        source_author: author.to_string(),
-                        source_url: source_url.to_string(),
-                        quote_orig: quote,
-                        quote_zh: String::new(),
-                        note: note_text.trim().to_string(),
-                        time_label: "Obsidian 双向同步".to_string(),
-                        timestamp_sec: None,
-                        created_at: now_ms + items.len() as i64,
-                        color: crate::rss_db::normalize_highlight_color(&color).to_string(),
-                        tags: Vec::new(),
-                        anchor_json: "{}".to_string(),
-                        position_order: items.len() as f64,
-                        external_id: format!("obs_managed:{hl_id}"),
-                    });
-                }
-            }
-        }
-        i += 1;
-    }
-    (doc_note, items)
 }
 
 pub fn index_single_markdown_file(
@@ -881,7 +797,7 @@ pub fn index_single_markdown_file(
                 })
             }
         })
-        .or(first_img);
+        .or_else(|| fm.video.is_none().then_some(first_img).flatten());
 
     let video_url = fm.video.as_deref().and_then(|v| {
         if v.starts_with("http://") || v.starts_with("https://") {
@@ -927,8 +843,15 @@ pub fn index_single_markdown_file(
         extract_inline_highlights(&clean_body, &article_id, &title, &author, &link, now_ms);
     let mut managed_doc_note: Option<String> = None;
     if let Some(block) = managed_block {
-        let (dn, m_hls) =
-            parse_managed_highlights_block(&block, &article_id, &title, &author, &link, now_ms);
+        let (dn, m_hls) = managed_highlights::parse(
+            &block,
+            &clean_body,
+            &article_id,
+            &title,
+            &author,
+            &link,
+            now_ms,
+        );
         managed_doc_note = dn;
         extracted_hl.extend(m_hls);
     }
@@ -1134,6 +1057,7 @@ pub(crate) fn obsidian_article_id_for_path(file_path: &Path) -> String {
 
 /// Non-destructive atomic write-back of Sip highlights, docNote, labels, and read status into an Obsidian `.md` file.
 pub fn writeback_article_to_obsidian(state: &SipState, article_id: &str) -> Result<bool> {
+    let _write = CLIP_WRITE.lock();
     let (article, source, hls) = {
         let db = state.rss_db.lock();
         let Some(art) = db.get_article(article_id)? else {
@@ -1184,43 +1108,6 @@ pub fn writeback_article_to_obsidian(state: &SipState, article_id: &str) -> Resu
 
 fn strip_color_prefix(note: &str) -> (&'static str, String) {
     crate::rss_db::clean_highlight_color_and_note("", note)
-}
-
-fn build_managed_highlights_section(article: &RssArticle, hls: &[HighlightItem]) -> String {
-    let has_doc_note = article
-        .doc_note
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if hls.is_empty() && !has_doc_note {
-        return String::new();
-    }
-    let mut s = String::new();
-    s.push_str(MANAGED_START);
-    s.push_str("\n## Sip 划线与批注\n");
-    if let Some(dn) = article.doc_note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        s.push_str(&format!("\n> 整篇笔记：{}\n", dn.replace('\n', " ")));
-    }
-    if !hls.is_empty() {
-        s.push('\n');
-        for h in hls {
-            let (parsed_color, clean_note) = strip_color_prefix(&h.note);
-            let color = if !h.color.is_empty() {
-                h.color.as_str()
-            } else {
-                parsed_color
-            };
-            let quote = h.quote_orig.trim().replace('\n', " ");
-            s.push_str(&format!(
-                "- 「{quote}」 <!-- sip-id:{} color:{color} -->\n",
-                h.id
-            ));
-            if !clean_note.is_empty() {
-                s.push_str(&format!("  - 批注：{}\n", clean_note.replace('\n', " ")));
-            }
-        }
-    }
-    s.push_str(MANAGED_END);
-    s
 }
 
 fn upsert_sip_frontmatter(raw: &str, article: &RssArticle) -> String {
@@ -1274,12 +1161,46 @@ fn apply_non_destructive_writeback(
 ) -> String {
     let with_fm = upsert_sip_frontmatter(raw, article);
     let (clean_body_with_fm, _old_block) = strip_managed_block(&with_fm);
-    let managed = build_managed_highlights_section(article, hls);
+    let (_, body) = split_frontmatter(&clean_body_with_fm);
+    let managed = managed_highlights::render(article, hls, body);
     if managed.is_empty() {
         format!("{}\n", clean_body_with_fm.trim_end())
     } else {
         format!("{}\n\n{}\n", clean_body_with_fm.trim_end(), managed)
     }
+}
+
+// 旧版已保存正文时，仅追加缺失的媒体字段。保留读者手改的内容、换行和本地附件。
+pub(crate) fn backfill_clip_media(
+    path: &Path,
+    article: &crate::readability::ExtractedArticle,
+) -> Result<()> {
+    let Some(video) = article.video_url.as_deref() else { return Ok(()) };
+    let _write = CLIP_WRITE.lock();
+    let raw = std::fs::read_to_string(path)?;
+    let (Some(yaml), _) = split_frontmatter(&raw) else { return Ok(()) };
+    let fm = parse_frontmatter(yaml);
+    let Some(source) = fm.source_url else { return Ok(()) };
+    if crate::knowledge::normalize_match_url(&source) != crate::knowledge::normalize_match_url(&article.url)
+        || fm.video.as_deref().is_some_and(|saved| saved != video)
+    {
+        return Ok(());
+    }
+    let newline = if raw.starts_with("---\r\n") || raw.starts_with("\u{feff}---\r\n") { "\r\n" } else { "\n" };
+    let mut fields = String::new();
+    if fm.video.is_none() {
+        fields.push_str(&format!("{newline}video: {}", serde_json::to_string(video)?));
+    }
+    if fm.cover.is_none() && let Some(cover) = article.lead_image.as_deref() {
+        fields.push_str(&format!("{newline}cover: {}", serde_json::to_string(cover)?));
+    }
+    if !fields.is_empty() && std::fs::read_to_string(path)? == raw {
+        let offset = raw.find('\n').unwrap() + 1 + yaml.len();
+        let mut updated = raw;
+        updated.insert_str(offset, &fields);
+        atomic_write_text(path, &updated)?;
+    }
+    Ok(())
 }
 
 fn atomic_write_text(path: &Path, content: &str) -> Result<()> {
@@ -1650,12 +1571,13 @@ mod tests {
             anchor_json: "{}".into(),
             position_order: 10.0,
             external_id: String::new(),
+            color_updated_at: 0,
         };
         let out = apply_non_destructive_writeback(raw, &art, &[hl]);
         assert!(out.contains("custom_field: keep_me"));
         assert!(out.contains("sip_read: true"));
         assert!(out.contains("User paragraph with [[WikiLink]]."));
-        assert!(out.contains(MANAGED_START));
+        assert!(out.contains(managed_highlights::MANAGED_START));
         assert!(out.contains("重要金句"));
         assert!(out.contains("批注：我的思考"));
         assert!(out.contains("整篇笔记：核心启发"));

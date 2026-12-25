@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on AudioPlayer and signal from "nsh", sipApi from ../api/client, unifiedSettings and sipSettings from ../store/appStore, ttsCatalog, and ttsText
- * [OUTPUT]: exports singleton sipTts (SipTtsController) providing single-active-session coordination, LRU audio caching, concurrent deduplication, early adaptive prefetching started when a segment is ready (2 cloud / 3 local), live rate adjustment (re-applied after each segment starts; saved rate re-read at session start until changed in-app), paused seeking, and lossless voice audition/preview
+ * [OUTPUT]: exports singleton sipTts (SipTtsController) and onBeforeTtsStart hook providing single-active-session coordination, chapter-level language detection, pronunciation normalization, sleep timer (minutes / endOfChapter), Now Playing hook, LRU audio caching, concurrent deduplication, early adaptive prefetching started when a segment is ready (1 cloud / 3 local), live rate adjustment (re-applied after each segment starts; saved rate re-read at session start until changed in-app), progress polling, paused seeking, and lossless voice audition/preview
  * [POS]: Central TTS playback controller shared by BookReaderWorkspace, DeepReader, ArticleReader, and TtsVoicePopover
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,9 +14,14 @@ import {
   persistRecentTtsChoices,
   prependRecentChoice,
   resolveActiveTtsProfile,
+  systemVoices,
   type TtsProfile,
 } from "./ttsCatalog";
-import { rememberTtsProgress } from "./ttsText";
+import {
+  detectDocumentIsEnglish,
+  normalizeSpeechPronunciation,
+  rememberTtsProgress,
+} from "./ttsText";
 
 export type TtsPlaybackState = "idle" | "loading" | "playing" | "paused" | "ended" | "error";
 
@@ -29,9 +34,15 @@ export interface TtsItem {
 
 export interface TtsOwnerCallbacks {
   onSegment?: (item: TtsItem, index: number) => void | Promise<void>;
+  onProgress?: (ratio: number) => void;
   onClearHighlight?: () => void;
   onNeedNextSection?: () => void;
   hasNextSection?: () => boolean;
+}
+
+export interface TtsNowPlayingMeta {
+  title: string;
+  subtitle?: string;
 }
 
 export interface TtsStartOptions {
@@ -44,6 +55,7 @@ export interface TtsStartOptions {
   progressKey?: string;
   fingerprint?: string;
   selectionOnly?: boolean;
+  nowPlaying?: TtsNowPlayingMeta;
   callbacks?: TtsOwnerCallbacks;
 }
 
@@ -57,11 +69,35 @@ interface SavedPreviewSession {
   progressKey?: string;
   fingerprint?: string;
   selectionOnly?: boolean;
+  nowPlaying?: TtsNowPlayingMeta;
   callbacks?: TtsOwnerCallbacks;
 }
 
 const MAX_AUDIO_CACHE = 120;
 const PREVIEW_OWNER_ID = "__tts_preview__";
+
+const beforeStartListeners = new Set<(ownerId: string) => void>();
+
+/**
+ * Registers a listener invoked immediately before TTS starts or resumes audio playback.
+ * Used by global media audio playback to enforce single-audio-source mutual exclusion without circular imports.
+ */
+export function onBeforeTtsStart(fn: (ownerId: string) => void): () => void {
+  beforeStartListeners.add(fn);
+  return () => {
+    beforeStartListeners.delete(fn);
+  };
+}
+
+function notifyBeforeTtsStart(ownerId: string): void {
+  for (const fn of beforeStartListeners) {
+    try {
+      fn(ownerId);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
 
 function initialRate(): number {
   const fromSip = Number(sipSettings().readRate);
@@ -82,6 +118,8 @@ export class SipTtsController {
   readonly awayFromReader = signal(false);
   readonly profile = signal<TtsProfile>(resolveActiveTtsProfile());
   readonly previewingVoice = signal<string | null>(null);
+  readonly sleepMode = signal<"off" | "minutes" | "endOfChapter">("off");
+  readonly sleepRemainingSec = signal<number | null>(null);
 
   private player: AudioPlayer | null = null;
   private generation = 0;
@@ -95,6 +133,12 @@ export class SipTtsController {
   private savedForPreview: SavedPreviewSession | null = null;
   /** 用户本次运行中手动调过语速；否则每次开播都重新读取已保存的语速（构造时设置往往尚未加载）。 */
   private rateTouched = false;
+  private documentIsEnglish = false;
+  private nowPlayingMeta: TtsNowPlayingMeta | undefined;
+  private sleepInterval: ReturnType<typeof setInterval> | null = null;
+  private progressInterval: ReturnType<typeof setInterval> | null = null;
+  private lastReportedProgress = -1;
+  private onSleepStopped: (() => void) | undefined;
 
   constructor() {
     this.rate.set(initialRate());
@@ -120,7 +164,85 @@ export class SipTtsController {
     }
   }
 
+  private stopProgressPolling(): void {
+    if (this.progressInterval) {
+      clearInterval(this.progressInterval);
+      this.progressInterval = null;
+    }
+    this.lastReportedProgress = -1;
+  }
+
+  private startProgressPolling(gen: number, audio: AudioPlayer): void {
+    this.stopProgressPolling();
+    if (!this.callbacks?.onProgress) return;
+    this.progressInterval = setInterval(() => {
+      if (gen !== this.generation || this.player !== audio || this.state() !== "playing") {
+        this.stopProgressPolling();
+        return;
+      }
+      const anyAudio = audio as unknown as { currentTime?: number; duration?: number };
+      const dur = Number(anyAudio.duration);
+      const cur = Number(anyAudio.currentTime);
+      if (!Number.isFinite(dur) || dur <= 0 || !Number.isFinite(cur) || cur < 0) return;
+      const ratio = Math.max(0, Math.min(1, cur / dur));
+      if (Math.abs(ratio - this.lastReportedProgress) >= 0.04 || ratio === 0) {
+        this.lastReportedProgress = ratio;
+        this.callbacks?.onProgress?.(ratio);
+      }
+    }, 200);
+  }
+
+  private syncNowPlaying(state: "playing" | "paused" | "stopped"): void {
+    if (this.ownerId() === PREVIEW_OWNER_ID) return;
+    try {
+      void sipApi
+        .updateTtsNowPlaying({
+          state,
+          title: this.nowPlayingMeta?.title || "Sip · 细品",
+          subtitle: this.nowPlayingMeta?.subtitle || "",
+          index: this.index(),
+          total: this.items().length,
+          rate: this.rate(),
+        })
+        .catch(() => {});
+    } catch {
+      // ignore in headless test environments
+    }
+  }
+
+  setSleepTimer(option: "off" | "endOfChapter" | number, onStopped?: () => void): void {
+    if (this.sleepInterval) {
+      clearInterval(this.sleepInterval);
+      this.sleepInterval = null;
+    }
+    if (onStopped) this.onSleepStopped = onStopped;
+    if (option === "off") {
+      this.sleepMode.set("off");
+      this.sleepRemainingSec.set(null);
+      return;
+    }
+    if (option === "endOfChapter") {
+      this.sleepMode.set("endOfChapter");
+      this.sleepRemainingSec.set(null);
+      return;
+    }
+    const mins = Math.max(1, Math.min(480, Math.round(Number(option) || 15)));
+    this.sleepMode.set("minutes");
+    this.sleepRemainingSec.set(mins * 60);
+    this.sleepInterval = setInterval(() => {
+      const rem = this.sleepRemainingSec();
+      if (rem === null || rem <= 1) {
+        this.setSleepTimer("off");
+        this.stop();
+        this.onSleepStopped?.();
+      } else {
+        this.sleepRemainingSec.set(rem - 1);
+      }
+    }, 1000);
+  }
+
   private releasePlayer(): void {
+    this.stopProgressPolling();
     const old = this.player;
     this.player = null;
     if (old) {
@@ -133,20 +255,37 @@ export class SipTtsController {
     }
   }
 
+  private pickDefaultSystemVoice(): string {
+    const voices = systemVoices();
+    const preferEn = this.documentIsEnglish;
+    const rank = (v: { lang: string; quality: string }) => {
+      const langOk = preferEn ? /^en/i.test(v.lang) : /^zh/i.test(v.lang);
+      const q = v.quality === "premium" ? 0 : v.quality === "enhanced" ? 1 : 2;
+      return (langOk ? 0 : 10) + q;
+    };
+    const sorted = [...voices].sort((a, b) => rank(a) - rank(b));
+    if (sorted.length > 0 && rank(sorted[0]) < 10) {
+      return sorted[0].id;
+    }
+    return SYSTEM_TTS_ENGINE === "macos" ? (preferEn ? "Samantha" : "Tingting") : "";
+  }
+
   private async synthesizeOne(profile: TtsProfile, text: string): Promise<string> {
-    const key = this.cacheKey(profile, text);
+    const spokenText = normalizeSpeechPronunciation(text, {
+      isEnglishDocument: this.documentIsEnglish,
+    });
+    const key = this.cacheKey(profile, spokenText);
     const cached = this.cache.get(key);
     if (cached) return cached;
     const inflight = this.pending.get(key);
     if (inflight) return inflight;
 
     const system = profile.engine === "macos" || profile.engine === "system";
-    const resolvedVoice =
-      profile.voice || (system && SYSTEM_TTS_ENGINE === "macos" ? (/[\u3400-\u9fff]/.test(text) ? "Tingting" : "Samantha") : "");
+    const resolvedVoice = profile.voice || (system ? this.pickDefaultSystemVoice() : "");
 
     const promise = sipApi
       .synthesizeBookTts({
-        text,
+        text: spokenText,
         engine: system ? SYSTEM_TTS_ENGINE : profile.engine,
         voice: resolvedVoice,
         // Always synthesize at 1.0x so live AudioPlayer.rate changes are instant and share cache
@@ -158,7 +297,7 @@ export class SipTtsController {
       })
       .catch((err) => {
         if (!system || !resolvedVoice) throw err;
-        return sipApi.synthesizeBookTts({ engine: SYSTEM_TTS_ENGINE, text, rate: 1.0 });
+        return sipApi.synthesizeBookTts({ engine: SYSTEM_TTS_ENGINE, text: spokenText, rate: 1.0 });
       })
       .then((res) => {
         const rawPath = res.filePath || res.path;
@@ -236,7 +375,14 @@ export class SipTtsController {
     this.progressKey = opts.progressKey;
     this.fingerprint = opts.fingerprint;
     this.selectionOnly = Boolean(opts.selectionOnly);
+    this.nowPlayingMeta = opts.nowPlaying;
     this.deferred = Boolean(opts.paused);
+    this.documentIsEnglish = detectDocumentIsEnglish(
+      opts.items
+        .slice(0, 60)
+        .map((x) => x.text)
+        .join(" ")
+    );
 
     if (opts.items.length === 0) {
       this.state.set("idle");
@@ -252,6 +398,7 @@ export class SipTtsController {
       return;
     }
 
+    notifyBeforeTtsStart(opts.ownerId);
     void this.playCurrent(this.generation);
   }
 
@@ -265,6 +412,15 @@ export class SipTtsController {
     const idx = this.index();
     const item = list[idx];
     if (!item) {
+      if (this.sleepMode() === "endOfChapter") {
+        this.setSleepTimer("off");
+        this.callbacks?.onClearHighlight?.();
+        this.recordProgress(0, true, true);
+        this.state.set("ended");
+        this.syncNowPlaying("stopped");
+        this.onSleepStopped?.();
+        return;
+      }
       if (this.callbacks?.hasNextSection?.() && this.follow()) {
         this.state.set("loading");
         this.callbacks.onNeedNextSection?.();
@@ -273,6 +429,7 @@ export class SipTtsController {
       this.callbacks?.onClearHighlight?.();
       this.recordProgress(0, true, true);
       this.state.set("ended");
+      this.syncNowPlaying("stopped");
       if (this.ownerId() === PREVIEW_OWNER_ID) {
         this.stopPreview();
       }
@@ -280,6 +437,8 @@ export class SipTtsController {
     }
 
     this.state.set("loading");
+    const activeOwner = this.ownerId();
+    if (activeOwner) notifyBeforeTtsStart(activeOwner);
     this.recordProgress(idx, false, false);
     const prof = this.profile();
 
@@ -288,9 +447,9 @@ export class SipTtsController {
       if (gen !== this.generation) return;
 
       // Prefetch as soon as this segment is ready (not after play starts), so the next
-      // segments synthesize while this one plays: 3 ahead for local models, 2 for cloud.
+      // segments synthesize while this one plays: 3 ahead for local models, 1 for cloud.
       if (this.ownerId() !== PREVIEW_OWNER_ID) {
-        const ahead = prof.engine === "local" ? 3 : 2;
+        const ahead = prof.engine === "local" ? 3 : 1;
         for (let offset = 1; offset <= ahead && list[idx + offset]; offset++) {
           void this.synthesizeOne(prof, list[idx + offset].text).catch(() => {});
         }
@@ -333,6 +492,8 @@ export class SipTtsController {
       // 部分平台在 play() 时把速率重置为 1.0，开播后再套一次当前语速。
       this.applyRate(audio);
       this.state.set("playing");
+      this.syncNowPlaying("playing");
+      this.startProgressPolling(gen, audio);
       this.recordRecentVoice(prof);
 
     } catch (e) {
@@ -380,8 +541,10 @@ export class SipTtsController {
   pause(): void {
     const s = this.state();
     if (s !== "playing" && s !== "loading") return;
+    this.stopProgressPolling();
     this.state.set("paused");
     this.player?.pause();
+    this.syncNowPlaying("paused");
     if (s === "loading") {
       this.deferred = true;
     }
@@ -402,6 +565,8 @@ export class SipTtsController {
       return;
     }
     if (s === "paused") {
+      const activeOwner = this.ownerId();
+      if (activeOwner) notifyBeforeTtsStart(activeOwner);
       if (this.deferred || !this.player) {
         this.deferred = false;
         void this.playCurrent(this.generation);
@@ -409,7 +574,9 @@ export class SipTtsController {
       }
       const gen = this.generation;
       this.state.set("playing");
+      this.syncNowPlaying("playing");
       const player = this.player;
+      if (player) this.startProgressPolling(gen, player);
       void player.play().then(() => {
         if (gen === this.generation) this.applyRate(player);
       }).catch((err) => {
@@ -517,6 +684,7 @@ export class SipTtsController {
         progressKey: this.progressKey,
         fingerprint: this.fingerprint,
         selectionOnly: this.selectionOnly,
+        nowPlaying: this.nowPlayingMeta,
         callbacks: this.callbacks,
       };
     }
@@ -561,6 +729,7 @@ export class SipTtsController {
     this.progressKey = undefined;
     this.fingerprint = undefined;
     this.selectionOnly = false;
+    this.nowPlayingMeta = undefined;
     this.deferred = false;
     this.savedForPreview = null;
     this.previewingVoice.set(null);
@@ -570,6 +739,7 @@ export class SipTtsController {
     this.error.set(null);
     this.awayFromReader.set(false);
     this.state.set("idle");
+    this.syncNowPlaying("stopped");
   }
 }
 

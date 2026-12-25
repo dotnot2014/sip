@@ -109,13 +109,14 @@ export function SocialWechatTab(props: {
               );
               dajialaKey.set("");
             }}
-            class="flex-1"
+            class="flex-1 text-foreground"
           />
           <Input
             testID="wechat-dajiala-vc-input"
             value={dajialaVerifycode()}
             onChange={(e) => dajialaVerifycode.set(e.value)}
             placeholder="附加码（未设置可留空）"
+            class="text-foreground"
             style={{ width: 170 }}
           />
         </View>
@@ -322,7 +323,7 @@ export function SocialWechatTab(props: {
                 "公众号桥接地址",
               )
             }
-            class="flex-1"
+            class="flex-1 text-foreground"
           />
           <SipButton
             testID="wechat-bridge-save-btn"

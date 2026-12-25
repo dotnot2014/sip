@@ -214,3 +214,34 @@ test("Player 内实时视频字幕样式编辑器支持观影场景与配色切�
   await app.keyboard.press("escape");
   expect(app.shows("id:subtitle-style-editor")).toBe(false);
 });
+
+test("视频画面字幕字号仅影响左侧画面，右侧字幕列表跟随全局正文字号", async () => {
+  using app = await open("./Player.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.setViewport(1380, 860);
+  await app.waitFor("id:subtitle-orig-0");
+  const beforeH = app.layout("id:subtitle-orig-0")!.height;
+
+  await app.press("id:video-subtitle-style-btn");
+  await app.waitFor("id:sub-size-inc");
+  for (let i = 0; i < 10; i++) {
+    await app.press("id:sub-size-inc");
+  }
+  await app.waitFor("text:25px");
+  expect(app.shows("text:25px")).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows("id:subtitle-style-editor")).toBe(false);
+  expect(app.layout("id:subtitle-orig-0")!.height).toBe(beforeH);
+
+  await app.press("label:伴读排版设置");
+  await app.waitFor("id:player-sub-font-value");
+  await app.waitFor("id:transcript-font-value");
+  expect(app.shows("text:25px")).toBe(true);
+  expect(app.shows("text:17px")).toBe(true);
+  for (let i = 0; i < 6; i++) {
+    await app.press("id:transcript-font-inc");
+  }
+  await app.waitFor("text:23px");
+  await app.wait(60);
+  expect(app.layout("id:subtitle-orig-0")!.height).toBeGreaterThan(beforeH);
+  expect(app.shows("text:25px")).toBe(true);
+});

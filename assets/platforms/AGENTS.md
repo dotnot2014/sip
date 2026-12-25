@@ -1,7 +1,8 @@
 # assets/platforms/
 > L2 | Parent: ../AGENTS.md
 
-15 official website favicons normalized to 64×64 RGBA PNG for offline bundling via `PlatformIcon.tsx`:
+16 official website favicons in RGBA PNG for offline bundling via `PlatformIcon.tsx`:
+- pinterest.png: Pinterest（s.pinimg.com/webapp/favicon_48x48-7470a30d.png，48×48）
 - x.png: X (`abs.twimg.com/.../icon-ios.png`)
 - weibo.png: 微博 (`img.t.sinajs.cn/.../WB_logo-x2.png` eye emblem)
 - jike.png: 即刻 (`web.okjike.com/apple-touch-icon.png`)

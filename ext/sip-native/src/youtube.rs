@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::db, and serde_json
- * [OUTPUT]: exports YouTube authenticated search (channels & single videos) and signed-in subscription channel list import (list_subscriptions)
- * [POS]: Native YouTube discovery & account-import module in ext/sip-native, complementing subcast-core playback/transcription
+ * [INPUT]: depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{asr, db, ops}, and serde_json
+ * [OUTPUT]: exports YouTube authenticated search (channels & single videos), signed-in subscription channel list import (list_subscriptions), and the channel-page preview fallback used when the RSS feed is unavailable (preview_channel_fallback); browse parsing covers both legacy video renderers and the newer lockupViewModel cards
+ * [POS]: Native YouTube discovery & account-import module in ext/sip-native, complementing subcast-core playback/transcription; also the non-RSS channel listing that keeps unsubscribed previews working during YouTube feed outages
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::http_client::client as shared_http_client;
@@ -543,12 +543,20 @@ struct YtHistoryVideo {
     cover: Option<String>,
 }
 
+/// 频道页 `metadata.channelMetadataRenderer` 里能直接取到的频道信息。
+#[derive(Clone, Debug, Default)]
+struct YtChannelMeta {
+    title: String,
+    avatar: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 struct YtBrowsePage {
     videos: Vec<YtHistoryVideo>,
     continuation: Option<String>,
     api_key: Option<String>,
     client_version: Option<String>,
+    channel: Option<YtChannelMeta>,
 }
 
 fn parse_relative_published_ms(text: &str, now_ms: i64) -> Option<i64> {
@@ -659,6 +667,98 @@ fn extract_renderer_video(vr: &Value, now_ms: i64) -> Option<YtHistoryVideo> {
     })
 }
 
+/// 新版频道页、播放列表页和续页把视频渲染成 `lockupViewModel`，字段与 `videoRenderer` 不同。
+fn extract_lockup_video(lv: &Value, now_ms: i64) -> Option<YtHistoryVideo> {
+    if lv["contentType"].as_str() != Some("LOCKUP_CONTENT_TYPE_VIDEO") {
+        return None;
+    }
+    let vid = lv["contentId"].as_str().unwrap_or("").trim();
+    if vid.len() != 11 {
+        return None;
+    }
+    let meta = &lv["metadata"]["lockupMetadataViewModel"];
+    let title = meta["title"]["content"].as_str().unwrap_or("").trim().to_string();
+    if title.is_empty() || title == "[Deleted video]" || title == "[Private video]" {
+        return None;
+    }
+
+    // 标题下方每段文本可能是观看数或发布时间（"5h ago" / "5 hours ago"），取第一段能解析的。
+    let mut published_ms = None;
+    let mut scheduled = false;
+    for part in meta["metadata"]["contentMetadataViewModel"]["metadataRows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|row| row["metadataParts"].as_array().into_iter().flatten())
+    {
+        for text in [
+            part["text"]["content"].as_str(),
+            part["accessibilityLabel"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let low = text.to_ascii_lowercase();
+            if low.contains("premiere") || low.contains("scheduled") {
+                scheduled = true;
+            }
+            if published_ms.is_none() {
+                published_ms = parse_relative_published_ms(text, now_ms);
+            }
+        }
+    }
+
+    // 时长徽标；直播和预告没有时长，直接跳过。
+    let mut duration = None;
+    let mut live_or_upcoming = scheduled;
+    for badge in lv["contentImage"]["thumbnailViewModel"]["overlays"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|ov| {
+            ov["thumbnailBottomOverlayViewModel"]["badges"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|b| b["thumbnailBadgeViewModel"].as_object())
+    {
+        let text = badge.get("text").and_then(Value::as_str).unwrap_or("");
+        let style = badge.get("badgeStyle").and_then(Value::as_str).unwrap_or("");
+        let low = format!("{text} {style}").to_ascii_lowercase();
+        if low.contains("live") || low.contains("upcoming") || low.contains("premiere") {
+            live_or_upcoming = true;
+        }
+        if duration.is_none() {
+            duration = parse_duration_text(text)
+                .map(|s| s as f64)
+                .filter(|d| *d > 0.0);
+        }
+    }
+    if live_or_upcoming {
+        return None;
+    }
+
+    let cover = lv["contentImage"]["thumbnailViewModel"]["image"]["sources"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .max_by_key(|s| s["width"].as_u64().unwrap_or(0))
+                .or_else(|| arr.last())
+        })
+        .and_then(|s| s["url"].as_str())
+        .map(normalize_https)
+        .or_else(|| Some(format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg")));
+
+    Some(YtHistoryVideo {
+        video_id: vid.to_string(),
+        title,
+        published_ms,
+        duration,
+        cover,
+    })
+}
+
 fn collect_browse_items(
     v: &Value,
     now_ms: i64,
@@ -689,6 +789,14 @@ fn collect_browse_items(
                     }
                     return;
                 }
+            }
+            if let Some(lv) = m.get("lockupViewModel") {
+                if let Some(item) = extract_lockup_video(lv, now_ms) {
+                    if seen.insert(item.video_id.clone()) {
+                        out_videos.push(item);
+                    }
+                }
+                return;
             }
             for child in m.values() {
                 collect_browse_items(child, now_ms, seen, out_videos, out_continuation);
@@ -730,6 +838,23 @@ fn parse_browse_videos_and_continuation(data: &Value, now_ms: i64) -> (Vec<YtHis
     }
 
     (videos, continuation)
+}
+
+fn parse_channel_metadata(data: &Value) -> Option<YtChannelMeta> {
+    let meta = &data["metadata"]["channelMetadataRenderer"];
+    let title = meta["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let avatar = meta["avatar"]["thumbnails"]
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(|t| t["url"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_https);
+    Some(YtChannelMeta { title, avatar })
 }
 
 /// Assigns strictly non-increasing millisecond timestamps to newly fetched older videos
@@ -785,6 +910,7 @@ async fn fetch_channel_videos_initial(target: &YtHistoryTarget) -> Result<YtBrow
         continuation,
         api_key,
         client_version,
+        channel: parse_channel_metadata(&data),
     })
 }
 
@@ -823,6 +949,95 @@ async fn fetch_channel_videos_continuation(
     let data: Value = resp.json().await.context("解析 YouTube 分页响应失败")?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     Ok(parse_browse_videos_and_continuation(&data, now_ms))
+}
+
+/// 预览兜底只认频道：播放列表和单集链接保持原有报错，避免把 RSS 解析失败误当成频道页可用。
+fn channel_target(input: &str) -> Option<YtHistoryTarget> {
+    match extract_youtube_target(input) {
+        Some(target @ YtHistoryTarget::Channel { .. }) => Some(target),
+        _ => None,
+    }
+}
+
+/// 把频道页解析出的视频转成预览用的 Show / Episode。编号口径与 `feeds::parse_feed_limit`
+/// （`show_id = short_hash(feed_url, 16)`、`episode.id = short_hash("{show_id}:{guid}", 20)`）和
+/// `load_more_show_history` 对齐，RSS 恢复后同一视频不会产生重复单集。
+fn build_channel_preview(
+    input: &str,
+    channel_id: &str,
+    meta: &YtChannelMeta,
+    videos: &[YtHistoryVideo],
+    now_ms: i64,
+) -> (Show, Vec<Episode>) {
+    // 与 ops::cached_show 的查找口径一致，否则预览缓存命不中。
+    let show_id = subcast_core::ops::known_show_id(input)
+        .unwrap_or_else(|| subcast_core::model::short_hash(input.trim(), 16));
+    let (anchored, _) = assign_monotonic_timestamps_ms(videos, now_ms);
+    let episodes: Vec<Episode> = anchored
+        .into_iter()
+        .map(|(v, pub_ms)| {
+            let guid = v.video_id.clone();
+            Episode {
+                id: subcast_core::model::short_hash(&format!("{show_id}:{guid}"), 20),
+                show_id: show_id.clone(),
+                guid,
+                title: v.title,
+                published: Some(pub_ms),
+                duration: v.duration,
+                video_id: Some(v.video_id.clone()),
+                link: Some(format!("https://www.youtube.com/watch?v={}", v.video_id)),
+                cover: v.cover,
+                platform: Some("youtube".to_string()),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let show = Show {
+        id: show_id,
+        kind: "youtube".into(),
+        title: meta.title.clone(),
+        author: Some(meta.title.clone()),
+        cover: meta
+            .avatar
+            .clone()
+            .or_else(|| episodes.first().and_then(|e| e.cover.clone())),
+        feed_url: input.trim().to_string(),
+        link: Some(format!("https://www.youtube.com/channel/{channel_id}")),
+        description: None,
+        updated_at: now_ms,
+        unplayed: 0,
+        ..Default::default()
+    };
+    (show, episodes)
+}
+
+/// 未订阅频道的预览兜底：RSS 不可用（间歇性 5xx/429、连接失败等）时改走频道页 / InnerTube，
+/// 只落预览缓存、不订阅。取不到频道信息或视频时返回 `Ok(None)`，由调用方继续抛原始错误。
+pub(crate) async fn preview_channel_fallback(
+    state: &SipState,
+    input: &str,
+) -> Result<Option<subcast_core::ops::Preview>> {
+    let Some(target) = channel_target(input) else {
+        return Ok(None);
+    };
+    let channel_id = match &target {
+        YtHistoryTarget::Channel { channel_id, .. } => channel_id.clone(),
+        YtHistoryTarget::Playlist { .. } => return Ok(None),
+    };
+    let page = fetch_channel_videos_initial(&target).await?;
+    let Some(meta) = page.channel.as_ref() else {
+        return Ok(None);
+    };
+    if page.videos.is_empty() {
+        return Ok(None);
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let (show, episodes) = build_channel_preview(input, &channel_id, meta, &page.videos, now_ms);
+    Ok(Some(subcast_core::ops::keep_preview(
+        &state.subcast,
+        show,
+        episodes,
+    )?))
 }
 
 fn load_known_videos_and_min_pub(state: &SipState, show_id: &str) -> (HashSet<String>, Option<i64>, usize) {
@@ -1338,6 +1553,83 @@ mod tests {
     }
 
     #[test]
+    fn parses_lockup_view_model_videos() {
+        let now_ms = 1_760_000_000_000_i64;
+        let page = json!({
+            "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "selected": true,
+                            "content": {
+                                "richGridRenderer": {
+                                    "contents": [
+                                        { "richItemRenderer": { "content": { "lockupViewModel": {
+                                            "contentId": "dncBJGR_Yi8",
+                                            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                            "contentImage": { "thumbnailViewModel": {
+                                                "image": { "sources": [
+                                                    { "url": "https://i.ytimg.com/vi/dncBJGR_Yi8/hq720.jpg", "width": 360, "height": 202 },
+                                                    { "url": "https://i.ytimg.com/vi/dncBJGR_Yi8/hq720.jpg?w=720", "width": 720, "height": 404 }
+                                                ] },
+                                                "overlays": [{ "thumbnailBottomOverlayViewModel": { "badges": [
+                                                    { "thumbnailBadgeViewModel": {
+                                                        "text": "5:10",
+                                                        "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                                                    } }
+                                                ] } }]
+                                            } },
+                                            "metadata": { "lockupMetadataViewModel": {
+                                                "title": { "content": "TFT Set 19.2B" },
+                                                "metadata": { "contentMetadataViewModel": { "metadataRows": [
+                                                    { "metadataParts": [
+                                                        { "text": { "content": "8.7K" }, "accessibilityLabel": "8.7 thousand views" },
+                                                        { "text": { "content": "5h ago" }, "accessibilityLabel": "5 hours ago" }
+                                                    ] }
+                                                ] } }
+                                            } }
+                                        } } } },
+                                        { "richItemRenderer": { "content": { "lockupViewModel": {
+                                            "contentId": "PL123456789",
+                                            "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                                            "metadata": { "lockupMetadataViewModel": {
+                                                "title": { "content": "A playlist" }
+                                            } }
+                                        } } } },
+                                        { "richItemRenderer": { "content": { "lockupViewModel": {
+                                            "contentId": "live1234567",
+                                            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                            "contentImage": { "thumbnailViewModel": { "overlays": [{ "thumbnailBottomOverlayViewModel": { "badges": [
+                                                { "thumbnailBadgeViewModel": {
+                                                    "text": "LIVE",
+                                                    "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"
+                                                } }
+                                            ] } }] } },
+                                            "metadata": { "lockupMetadataViewModel": {
+                                                "title": { "content": "Live show" }
+                                            } }
+                                        } } } }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let (vids, _) = parse_browse_videos_and_continuation(&page, now_ms);
+        assert_eq!(vids.len(), 1);
+        assert_eq!(vids[0].video_id, "dncBJGR_Yi8");
+        assert_eq!(vids[0].title, "TFT Set 19.2B");
+        assert_eq!(vids[0].duration, Some(310.0));
+        assert_eq!(vids[0].published_ms, Some(now_ms - 5 * 3_600_000));
+        assert_eq!(
+            vids[0].cover.as_deref(),
+            Some("https://i.ytimg.com/vi/dncBJGR_Yi8/hq720.jpg?w=720")
+        );
+    }
+
+    #[test]
     fn monotonic_timestamps_prevent_inversion() {
         let v1 = YtHistoryVideo {
             video_id: "11111111111".to_string(),
@@ -1363,5 +1655,119 @@ mod tests {
         let (rows, _) = assign_monotonic_timestamps_ms(&[v1, v2, v3], 1_700_000_000_000);
         assert!(rows[0].1 > rows[1].1);
         assert!(rows[1].1 > rows[2].1);
+    }
+
+    #[test]
+    fn parses_channel_metadata_from_browse_page() {
+        let page = json!({
+            "metadata": {
+                "channelMetadataRenderer": {
+                    "title": "手刃猫咪TFT",
+                    "description": "每周更新",
+                    "externalId": "UC_vYbRAMispn8MfMWW0kIWA",
+                    "avatar": { "thumbnails": [
+                        { "url": "https://yt3.googleusercontent.com/a=s48" },
+                        { "url": "//yt3.googleusercontent.com/a=s176" }
+                    ] }
+                }
+            }
+        });
+        let meta = parse_channel_metadata(&page).expect("channel metadata");
+        assert_eq!(meta.title, "手刃猫咪TFT");
+        assert_eq!(
+            meta.avatar.as_deref(),
+            Some("https://yt3.googleusercontent.com/a=s176")
+        );
+        assert!(parse_channel_metadata(&json!({ "metadata": {} })).is_none());
+        assert!(
+            parse_channel_metadata(&json!({
+                "metadata": { "channelMetadataRenderer": { "title": "  " } }
+            }))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn channel_preview_ids_match_rss_parse() {
+        let input = "https://www.youtube.com/feeds/videos.xml?channel_id=UC_vYbRAMispn8MfMWW0kIWA";
+        let meta = YtChannelMeta {
+            title: "手刃猫咪TFT".to_string(),
+            avatar: Some("https://yt3.googleusercontent.com/avatar".to_string()),
+        };
+        let videos = vec![
+            YtHistoryVideo {
+                video_id: "abcdefghijk".to_string(),
+                title: "Newest".to_string(),
+                published_ms: Some(1_700_000_000_000),
+                duration: Some(600.0),
+                cover: Some("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg".to_string()),
+            },
+            YtHistoryVideo {
+                video_id: "zyxwvutsrqp".to_string(),
+                title: "Older".to_string(),
+                published_ms: None,
+                duration: None,
+                cover: None,
+            },
+        ];
+        let (show, eps) = build_channel_preview(input, "UC_vYbRAMispn8MfMWW0kIWA", &meta, &videos, 1_760_000_000_000);
+        assert_eq!(Some(show.id.clone()), subcast_core::ops::known_show_id(input));
+        assert_eq!(show.id, subcast_core::model::short_hash(input, 16));
+        assert_eq!(show.kind, "youtube");
+        assert_eq!(show.feed_url, input);
+        assert_eq!(show.author.as_deref(), Some("手刃猫咪TFT"));
+        assert_eq!(show.cover.as_deref(), Some("https://yt3.googleusercontent.com/avatar"));
+        assert_eq!(
+            show.link.as_deref(),
+            Some("https://www.youtube.com/channel/UC_vYbRAMispn8MfMWW0kIWA")
+        );
+        assert!(is_youtube_history_show(&show));
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].guid, "abcdefghijk");
+        assert_eq!(eps[0].video_id.as_deref(), Some("abcdefghijk"));
+        assert_eq!(eps[0].link.as_deref(), Some("https://www.youtube.com/watch?v=abcdefghijk"));
+        assert_eq!(eps[0].platform.as_deref(), Some("youtube"));
+        assert_eq!(eps[0].duration, Some(600.0));
+        assert!(eps[0].published.unwrap() > eps[1].published.unwrap());
+
+        // 与 RSS 解析同一频道时，节目与单集编号必须一致，feed 恢复后不会产生重复单集。
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>手刃猫咪TFT</title>
+  <link rel="alternate" href="https://www.youtube.com/channel/UC_vYbRAMispn8MfMWW0kIWA"/>
+  <author><name>手刃猫咪TFT</name></author>
+  <entry>
+    <yt:videoId>abcdefghijk</yt:videoId>
+    <id>yt:video:abcdefghijk</id>
+    <title>Newest</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=abcdefghijk"/>
+    <published>2026-12-20T08:00:00+00:00</published>
+  </entry>
+</feed>"#;
+        let (rss_show, rss_eps) = subcast_core::feeds::parse_feed(xml, input).expect("rss parse");
+        assert_eq!(rss_show.id, show.id);
+        assert_eq!(rss_show.kind, show.kind);
+        assert_eq!(rss_show.title, show.title);
+        assert_eq!(rss_show.author, show.author);
+        assert_eq!(rss_eps.len(), 1);
+        assert_eq!(rss_eps[0].id, eps[0].id);
+        assert_eq!(rss_eps[0].guid, eps[0].guid);
+        assert_eq!(rss_eps[0].video_id, eps[0].video_id);
+        assert_eq!(rss_eps[0].link, eps[0].link);
+    }
+
+    #[test]
+    fn fallback_only_accepts_channel_targets() {
+        assert!(
+            channel_target("https://www.youtube.com/feeds/videos.xml?channel_id=UC_vYbRAMispn8MfMWW0kIWA")
+                .is_some()
+        );
+        assert!(
+            channel_target("https://www.youtube.com/feeds/videos.xml?playlist_id=UULF_vYbRAMispn8MfMWW0kIWA")
+                .is_some()
+        );
+        assert!(channel_target("https://www.youtube.com/feeds/videos.xml?playlist_id=PL12345").is_none());
+        assert!(channel_target("https://www.youtube.com/watch?v=dQw4w9WgXcQ").is_none());
+        assert!(channel_target("https://example.com/feed.xml").is_none());
     }
 }

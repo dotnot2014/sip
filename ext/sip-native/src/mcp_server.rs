@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_http 用 Hyper 读取每条消息。SipState 提供本机数据。capabilities 声明工具与权限。book_db 提供摘要。
- * [OUTPUT]: 初始化返回应用版本。activity_summary 返回本次启动的外部请求计数。self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
+ * [OUTPUT]: 测试宿主使用动态端口。日用版优先使用浏览器约定的 41937。初始化返回应用版本。activity_summary 返回本次启动的外部请求计数。self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
  * [POS]: Local AI Agent brain gateway and Clipper/CLI ingestion HTTP server turning Sip's SQLite library into a zero-latency hub
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,6 +23,14 @@ const OFFICIAL_QIAOMU_CLIPPER_ORIGIN: &str = "chrome-extension://jniolfihillilko
 
 fn is_official_clipper_autopair(origin: &str, clipper_hdr: &str) -> bool {
     origin.trim() == OFFICIAL_QIAOMU_CLIPPER_ORIGIN && clipper_hdr.trim() == "1"
+}
+
+fn is_sip_extension_autopair(origin: &str, ext_hdr: &str) -> bool {
+    let clean = origin.trim();
+    ext_hdr.trim() == "1"
+        && (clean.starts_with("chrome-extension://")
+            || clean.starts_with("safari-web-extension://")
+            || clean.starts_with("moz-extension://"))
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +115,19 @@ fn load_or_create_mcp_tokens(data_dir: &Path) -> PersistedMcpTokens {
     tokens
 }
 
+// NSH 把 sip-native 当作普通依赖编译，宿主跑测试时本 crate 的 cfg(test) 仍是 false。
+fn browser_pairing_port(is_test: bool, executable: Option<&Path>) -> u16 {
+    let nsh_test = executable
+        .and_then(Path::file_stem)
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|name| name.starts_with("nsh-app-") && name.ends_with("-test"));
+    if is_test || nsh_test {
+        0
+    } else {
+        PREFERRED_MCP_PORT
+    }
+}
+
 pub fn start_mcp_server(state: Arc<SipState>) {
     if MCP_INFO.get().is_some() {
         return;
@@ -122,7 +143,13 @@ pub fn start_mcp_server(state: Arc<SipState>) {
     });
 
     let port_res = state.rt.block_on(async move {
-        let listener = match TcpListener::bind(("127.0.0.1", PREFERRED_MCP_PORT)).await {
+        let preferred = browser_pairing_port(
+            cfg!(test)
+                || (std::env::var_os("SIP_DATA_DIR").is_some()
+                    && std::env::var_os("SUBCAST_TEST_AGENT_DIR").is_some()),
+            std::env::current_exe().ok().as_deref(),
+        );
+        let listener = match TcpListener::bind(("127.0.0.1", preferred)).await {
             Ok(l) => l,
             Err(_) => TcpListener::bind("127.0.0.1:0").await?,
         };
@@ -516,6 +543,24 @@ fn resolve_auth_scope(
 }
 
 #[test]
+fn browser_port_stays_free_during_parallel_layout_tests() {
+    for host in [
+        "target/debug/nsh-app-nsh-icon-13b2ea15-test",
+        "nsh-app-nsh-icon-13b2ea15-test.exe",
+    ] {
+        assert_eq!(browser_pairing_port(false, Some(Path::new(host))), 0);
+    }
+    assert_eq!(browser_pairing_port(true, Some(Path::new("Sip"))), 0);
+    for host in ["Sip", "Sip.exe", "nsh-app-13b2ea15-macos-app"] {
+        assert_eq!(
+            browser_pairing_port(false, Some(Path::new(host))),
+            PREFERRED_MCP_PORT
+        );
+    }
+    assert_eq!(browser_pairing_port(false, None), PREFERRED_MCP_PORT);
+}
+
+#[test]
 fn published_tools_match_available_features() {
     let tools = mcp_tools_schema();
     let names: Vec<_> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -618,4 +663,29 @@ fn auto_pair_allows_only_official_clipper_origin() {
         "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "1"
     ));
+}
+
+#[test]
+fn sip_extension_autopair_accepts_extension_origins_only() {
+    assert!(is_sip_extension_autopair(
+        "safari-web-extension://1234-5678",
+        "1"
+    ));
+    assert!(is_sip_extension_autopair(
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        "1"
+    ));
+    assert!(is_sip_extension_autopair(
+        "moz-extension://uuid-value",
+        "1"
+    ));
+    assert!(!is_sip_extension_autopair(
+        "safari-web-extension://1234-5678",
+        ""
+    ));
+    assert!(!is_sip_extension_autopair(
+        "https://evil.example.com",
+        "1"
+    ));
+    assert!(!is_sip_extension_autopair("", "1"));
 }

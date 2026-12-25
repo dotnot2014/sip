@@ -1,6 +1,6 @@
 /**
  * [INPUT]: PDF.js TextLayer 读取缓存的文本、字体与页坐标。qiaomu-reader 提供 CMaps 和 WASM。Foliate、Marked 与文本解析器加载其他书籍。book-engine.css 和系统滚动条决定可视范围。
- * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
+ * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
  * [POS]: WKWebView 与 WebView2 的离线阅读画布。支持 EPUB、PDF、MOBI、AZW3、FB2、CBZ、Markdown、TXT 和 HTML。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -50,6 +50,214 @@ const HIGHLIGHT_FILLS = {
   sky: "rgba(59, 130, 246, 0.26)",
   blue: "rgba(110, 166, 224, 0.30)",
 };
+
+const HIGHLIGHT_STROKES = {
+  amber: "#D97706",
+  yellow: "#D97706",
+  rose: "#DC2626",
+  coral: "#DC2626",
+  red: "#DC2626",
+  violet: "#7C3AED",
+  purple: "#7C3AED",
+  emerald: "#059669",
+  sage: "#059669",
+  green: "#059669",
+  sky: "#2563EB",
+  blue: "#2563EB",
+};
+
+function isCanvasBlankWhite(ctx, width, height) {
+  if (!ctx || width <= 0 || height <= 0) return true;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let nonWhite = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] >= 16 && (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245)) {
+      nonWhite++;
+    }
+  }
+  return nonWhite * 2000 < width * height;
+}
+
+function makeWavyDataUri(color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6" viewBox="0 0 12 6"><path d="M0 3.5 Q 3 0.6 6 3.5 T 12 3.5" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+function showNoteTooltip(targetRect, noteText) {
+  if (!noteText) return;
+  let tip = document.getElementById("sip-note-tooltip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.id = "sip-note-tooltip";
+    document.body.appendChild(tip);
+  }
+  tip.textContent = noteText;
+  tip.style.display = "block";
+  tip.style.opacity = "0";
+  const tipRect = tip.getBoundingClientRect();
+  const cx = targetRect.left + (targetRect.width || 0) / 2;
+  const left = Math.min(Math.max(12, cx - tipRect.width / 2), window.innerWidth - tipRect.width - 12);
+  let top = targetRect.top - tipRect.height - 12;
+  let place = "above";
+  if (top < 12) {
+    top = (targetRect.bottom ?? targetRect.top + (targetRect.height || 0)) + 12;
+    place = "below";
+  }
+  tip.classList.remove("sip-tip-above", "sip-tip-below");
+  tip.classList.add(place === "above" ? "sip-tip-above" : "sip-tip-below");
+  tip.style.setProperty("--sip-tip-tail", `${Math.max(16, Math.min(tipRect.width - 16, cx - left))}px`);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+  tip.style.opacity = "1";
+}
+
+function hideNoteTooltip() {
+  const tip = document.getElementById("sip-note-tooltip");
+  if (tip) {
+    tip.style.opacity = "0";
+    tip.style.display = "none";
+  }
+}
+
+function showBoundaryHint(msg) {
+  let el = document.getElementById("sip-boundary-hint");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "sip-boundary-hint";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = "1";
+  clearTimeout(showBoundaryHint._timer);
+  showBoundaryHint._timer = setTimeout(() => {
+    if (el) el.style.opacity = "0";
+  }, 1900);
+}
+
+function openBookLightbox(src) {
+  if (!src) return;
+  document.getElementById("sip-lightbox")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "sip-lightbox";
+  const img = document.createElement("img");
+  img.src = src;
+  let scale = 1;
+  overlay.appendChild(img);
+
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "sip-lightbox-save";
+  saveBtn.textContent = "保存图片";
+  saveBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      if (src.startsWith("data:image/")) {
+        postToHost("saveBookImage", { src, dataUrl: src });
+        return;
+      }
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth || 1;
+      c.height = img.naturalHeight || 1;
+      c.getContext("2d").drawImage(img, 0, 0);
+      postToHost("saveBookImage", { src, dataUrl: c.toDataURL("image/png") });
+    } catch {
+      postToHost("saveBookImage", { src, dataUrl: "" });
+    }
+  });
+  overlay.appendChild(saveBtn);
+
+  overlay.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    scale = Math.min(4, Math.max(0.5, scale + (e.deltaY < 0 ? 0.16 : -0.16)));
+    img.style.transform = `scale(${scale})`;
+  }, { passive: false });
+  overlay.addEventListener("click", (e) => {
+    if (e.target === saveBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    overlay.remove();
+  });
+  document.body.appendChild(overlay);
+}
+
+function extractSelectionContext(range, selectedText) {
+  const maxLen = 90;
+  let before = "";
+  let after = "";
+  try {
+    const block = range.startContainer?.parentElement?.closest("p,li,blockquote,h1,h2,h3,h4,div") || range.startContainer?.parentElement;
+    if (block) {
+      const full = (block.textContent || "").replace(/\s+/g, " ").trim();
+      const idx = full.indexOf(selectedText.slice(0, 20));
+      if (idx >= 0) {
+        before = full.slice(Math.max(0, idx - maxLen), idx).trim();
+        after = full.slice(idx + selectedText.length, idx + selectedText.length + maxLen).trim();
+      }
+      if (before.length < 24 && block.previousElementSibling) {
+        const prev = (block.previousElementSibling.textContent || "").replace(/\s+/g, " ").trim();
+        if (prev) before = `${prev.slice(-maxLen)} ${before}`.trim().slice(-maxLen);
+      }
+      if (after.length < 24 && block.nextElementSibling) {
+        const next = (block.nextElementSibling.textContent || "").replace(/\s+/g, " ").trim();
+        if (next) after = `${after} ${next.slice(0, maxLen)}`.trim().slice(0, maxLen);
+      }
+    }
+  } catch {}
+  return { contextBefore: before, contextAfter: after };
+}
+
+function matchingOcrLineRects(sentence, lines, width, height, progressRatio = 0) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const needle = String(sentence || "").replace(/\s+/g, "").toLowerCase();
+  if (needle.length < 2) return [];
+  let haystack = "";
+  const lineMap = [];
+  for (let i = 0; i < lines.length; i++) {
+    const txt = String(lines[i]?.text || "").replace(/\s+/g, "").toLowerCase();
+    for (let j = 0; j < txt.length; j++) {
+      haystack += txt[j];
+      lineMap.push(i);
+    }
+  }
+  if (!haystack) return [];
+  const candidates = [];
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx < 0) break;
+    candidates.push([idx, idx + needle.length]);
+    from = idx + needle.length;
+  }
+  let match = null;
+  if (candidates.length) {
+    const total = Math.max(1, haystack.length);
+    match = candidates.reduce((best, cur) => {
+      const bp = best[0] / total;
+      const cp = cur[0] / total;
+      return Math.abs(cp - progressRatio) < Math.abs(bp - progressRatio) ? cur : best;
+    });
+  } else if (needle.length > 8) {
+    const prefix = needle.slice(0, Math.min(14, needle.length));
+    const idx = haystack.indexOf(prefix);
+    if (idx >= 0) match = [idx, idx + prefix.length];
+  }
+  if (!match) return [];
+  const firstLine = lineMap[match[0]];
+  const lastLine = lineMap[Math.max(match[0], match[1] - 1)];
+  const rects = [];
+  for (let idx = firstLine; idx <= lastLine; idx++) {
+    const ln = lines[idx];
+    if (!ln) continue;
+    // Vision origin is bottom-left; convert to CSS top-left coordinates.
+    rects.push({
+      left: ln.x * width,
+      top: (1 - (ln.y + ln.h)) * height,
+      width: ln.w * width,
+      height: ln.h * height,
+    });
+  }
+  return rects;
+}
 
 const TTS_HIGHLIGHT_COLOR = "rgba(233, 111, 26, 0.20)";
 const TEXT_EXTENSIONS = new Set(["md", "markdown", "txt", "html", "htm"]);
@@ -202,6 +410,25 @@ body, body p, body li, body blockquote, body dd, body dt {
   font-size: ${size}px !important;
   line-height: ${lh} !important;
   text-align: ${align} !important;
+  font-kerning: normal;
+  font-feature-settings: "palt" 1;
+  line-break: strict;
+}
+body.sip-tts-spotlight p,
+body.sip-tts-spotlight li,
+body.sip-tts-spotlight blockquote,
+body.sip-tts-spotlight h1,
+body.sip-tts-spotlight h2,
+body.sip-tts-spotlight h3,
+body.sip-tts-spotlight h4,
+body.sip-tts-spotlight dd,
+body.sip-tts-spotlight dt {
+  opacity: 0.28;
+  transition: opacity 0.25s ease;
+}
+body.sip-tts-spotlight .sip-tts-host,
+body.sip-tts-spotlight .sip-tts-host * {
+  opacity: 1 !important;
 }
 blockquote {
   border-left: none !important;
@@ -413,6 +640,117 @@ function makeTextBook(bytes, fileName) {
   };
 }
 
+// ── Streaming Virtual Book Adapter for Legado 3.0 Serialized Books ───────────
+function makeLegadoStreamBook(manifest, manifestUrl) {
+  const parsedUrl = new URL(manifestUrl);
+  const origin = parsedUrl.origin;
+  const token = parsedUrl.searchParams.get("token") || "";
+  const bookId = String(manifest.bookId || "");
+  const chapters = Array.isArray(manifest.chapters) ? manifest.chapters : [];
+  const urls = new Map();
+  const htmlCache = new Map();
+
+  const fetchChapterHtml = async (idx) => {
+    if (htmlCache.has(idx)) return htmlCache.get(idx);
+    const chUrl = `${origin}/legado-chapter/${encodeURIComponent(bookId)}/${idx}?token=${encodeURIComponent(token)}`;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 15000);
+    let resp;
+    try {
+      resp = await fetch(chUrl, { cache: "no-store", signal: ac.signal });
+    } catch (err) {
+      if (err?.name === "AbortError") throw new Error("章节加载超时，请尝试切换书源");
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!resp.ok) throw new Error(`章节加载失败 (HTTP ${resp.status})`);
+    const raw = await resp.text();
+    const cleaned = raw.replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
+    const html = cleaned.includes("Content-Security-Policy")
+      ? cleaned
+      : cleaned.replace("<head>", '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob: http: https:; style-src \'unsafe-inline\' blob:; font-src data: blob: http: https:; base-uri \'none\'; form-action \'none\'"/>');
+    htmlCache.set(idx, html);
+    return html;
+  };
+
+  const foliateSections = chapters.map((ch) => {
+    const idx = Number(ch.idx ?? 0);
+    return {
+      id: `ch-${idx}.xhtml`,
+      href: `ch-${idx}.xhtml`,
+      size: 4096,
+      linear: "yes",
+      load: async () => {
+        const html = await fetchChapterHtml(idx);
+        const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+        const u = URL.createObjectURL(blob);
+        urls.set(idx, u);
+        return u;
+      },
+      unload: () => {
+        const u = urls.get(idx);
+        if (u) {
+          URL.revokeObjectURL(u);
+          urls.delete(idx);
+        }
+      },
+      createDocument: async () => {
+        const html = await fetchChapterHtml(idx);
+        return new DOMParser().parseFromString(html, "text/html");
+      },
+    };
+  });
+
+  const toc = chapters.map((ch) => ({
+    label: String(ch.title || `第 ${Number(ch.idx ?? 0) + 1} 章`),
+    href: `ch-${Number(ch.idx ?? 0)}.xhtml`,
+    subitems: [],
+  }));
+
+  return {
+    metadata: {
+      title: String(manifest.title || "网络书源书籍"),
+      author: String(manifest.author || ""),
+      language: "zh-CN",
+    },
+    toc,
+    sections: foliateSections,
+    invalidateChapter(idx) {
+      htmlCache.delete(idx);
+      const u = urls.get(idx);
+      if (u) {
+        URL.revokeObjectURL(u);
+        urls.delete(idx);
+      }
+    },
+    resolveHref(href) {
+      const [file, frag] = String(href || "").split("#");
+      const idx = foliateSections.findIndex((s) => s.href === file);
+      if (idx < 0) return null;
+      return {
+        index: idx,
+        anchor: (doc) => (frag ? doc.getElementById(frag) : doc.body),
+      };
+    },
+    splitTOCHref(href) {
+      const [file, frag] = String(href || "").split("#");
+      return [file, frag];
+    },
+    getTOCFragment(doc, id) {
+      return id ? doc.getElementById(id) : doc.body;
+    },
+    isExternal(uri) {
+      return /^(?:https?:|mailto:)/i.test(String(uri || ""));
+    },
+    destroy() {
+      for (const u of urls.values()) URL.revokeObjectURL(u);
+      urls.clear();
+      htmlCache.clear();
+    },
+  };
+}
+
 // ── Flatten Foliate/PDF TOC into serializable tree ───────────────────────────
 function serializeToc(items, depth = 0) {
   if (!Array.isArray(items) || depth > 6) return [];
@@ -482,6 +820,7 @@ class SipBookController {
     this.pdfTextCache = new Map();
     this.pdfTextContentCache = new Map();
     this.pdfAnnotationsCache = new Map();
+    this.pdfOcrCache = new Map();
     this.pdfCanvasCache = new Map();
     this.pdfActiveTasks = new Map();
     this.pdfRenderEpoch = 0;
@@ -496,7 +835,15 @@ class SipBookController {
     this.pdfFourView = new PdfFourViewController(this, postToHost);
     this.ttsOverlayId = null;
     this.activeTtsCfi = null;
+    this.activeTtsDoc = null;
+    this.activeTtsRange = null;
+    this.activeTtsSentence = "";
+    this.activeTtsPage = 0;
+    this.ttsTurnedForSentence = false;
     this.ttsNavigating = false;
+    this.foliateNoteBadges = new Map();
+    this.boundaryArmedDir = 0;
+    this.boundaryArmTimer = null;
     this.mediaOverlayAvailable = false;
     this.mediaOverlayPlaying = false;
     this.mediaOverlayRate = 1.0;
@@ -545,9 +892,15 @@ class SipBookController {
     this.pdfTextCache.clear();
     this.pdfTextContentCache.clear();
     this.pdfAnnotationsCache.clear();
+    this.pdfOcrCache.clear();
     this.pdfPageMeta = [];
     this.pdfLayoutMode = "";
     this.paintedFoliateCfis = new Set();
+    this.foliateNoteBadges.clear();
+    this.activeTtsDoc = null;
+    this.activeTtsRange = null;
+    hideNoteTooltip();
+    document.getElementById("sip-lightbox")?.remove();
     const fHost = document.getElementById("sip-foliate-host");
     const pHost = document.getElementById("sip-pdf-host");
     if (fHost) { fHost.replaceChildren(); fHost.hidden = true; }
@@ -566,17 +919,24 @@ class SipBookController {
     applyRootTheme(this.appearance);
 
     try {
+      const ext = String(cmd.format || this.fileName.split(".").pop() || "").toLowerCase();
+      this.bookFormat = ext;
       const resp = await fetch(cmd.url);
       if (!resp.ok) throw new Error(`书籍读取失败 (HTTP ${resp.status})`);
-      const buf = await resp.arrayBuffer();
-      const ext = String(cmd.format || this.fileName.split(".").pop() || "").toLowerCase();
-      const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(16, buf.byteLength)));
-      const isPdf = ext === "pdf" || head.startsWith("%PDF-");
-
-      if (isPdf) {
-        await this.openPdf(buf, cmd);
+      if (ext === "legado") {
+        const manifest = await resp.json();
+        this.legadoManifestUrl = cmd.url;
+        this.legadoManifest = manifest;
+        await this.openFoliate(null, "legado", cmd);
       } else {
-        await this.openFoliate(buf, ext, cmd);
+        const buf = await resp.arrayBuffer();
+        const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(16, buf.byteLength)));
+        const isPdf = ext === "pdf" || head.startsWith("%PDF-");
+        if (isPdf) {
+          await this.openPdf(buf, cmd);
+        } else {
+          await this.openFoliate(buf, ext, cmd);
+        }
       }
       setLoading(false);
     } catch (err) {
@@ -630,7 +990,7 @@ class SipBookController {
     });
 
     view.addEventListener("draw-annotation", (e) => {
-      const { draw, annotation } = e.detail || {};
+      const { draw, annotation, doc } = e.detail || {};
       if (!draw || !annotation) return;
       if (annotation.isTts) {
         draw((rects, opts) => {
@@ -640,12 +1000,87 @@ class SipBookController {
         }, { color: TTS_HIGHLIGHT_COLOR });
         return;
       }
-      if (annotation.colorId && HIGHLIGHT_FILLS[annotation.colorId]) {
+      const colorId = annotation.colorId || "amber";
+      const style = annotation.style || "marker";
+      const stroke = HIGHLIGHT_STROKES[colorId] || HIGHLIGHT_STROKES.amber;
+      const noteText = String(annotation.note || "").trim();
+      const secKey = annotation.value || annotation.id || "";
+      if (HIGHLIGHT_FILLS[colorId]) {
         draw((rects, opts) => {
-          const shape = Overlayer.highlight(rects, opts);
-          shape.style.removeProperty("opacity");
+          const svgNS = "http://www.w3.org/2000/svg";
+          let shape;
+          if (style === "underline") {
+            shape = document.createElementNS(svgNS, "g");
+            for (const r of rects) {
+              if (r.width < 1 || r.height < 1) continue;
+              const line = document.createElementNS(svgNS, "line");
+              line.setAttribute("x1", String(r.left));
+              line.setAttribute("x2", String(r.right));
+              line.setAttribute("y1", String(r.bottom));
+              line.setAttribute("y2", String(r.bottom));
+              line.setAttribute("stroke", stroke);
+              line.setAttribute("stroke-width", "2");
+              line.setAttribute("stroke-linecap", "round");
+              shape.appendChild(line);
+            }
+          } else if (style === "wavy") {
+            shape = document.createElementNS(svgNS, "g");
+            for (const r of rects) {
+              if (r.width < 2 || r.height < 1) continue;
+              const path = document.createElementNS(svgNS, "path");
+              let d = `M ${r.left} ${r.bottom + 1.5}`;
+              const step = 6;
+              let x = r.left;
+              let up = true;
+              while (x + step <= r.right + 1) {
+                const mid = x + step / 2;
+                const end = Math.min(x + step, r.right);
+                d += ` Q ${mid} ${r.bottom + (up ? -1.4 : 4.2)} ${end} ${r.bottom + 1.5}`;
+                x += step;
+                up = !up;
+              }
+              path.setAttribute("d", d);
+              path.setAttribute("fill", "none");
+              path.setAttribute("stroke", stroke);
+              path.setAttribute("stroke-width", "1.7");
+              path.setAttribute("stroke-linecap", "round");
+              shape.appendChild(path);
+            }
+          } else {
+            shape = Overlayer.highlight(rects, opts);
+            shape.style.removeProperty("opacity");
+          }
+          if (noteText && rects.length) {
+            const last = rects[rects.length - 1];
+            const cx = last.right + 9;
+            const cy = last.top + Math.min(last.height * 0.4, 9);
+            const badge = document.createElementNS(svgNS, "g");
+            const circle = document.createElementNS(svgNS, "circle");
+            circle.setAttribute("cx", String(cx));
+            circle.setAttribute("cy", String(cy));
+            circle.setAttribute("r", "7");
+            circle.setAttribute("fill", stroke);
+            circle.setAttribute("opacity", "0.92");
+            const dot = document.createElementNS(svgNS, "circle");
+            dot.setAttribute("cx", String(cx));
+            dot.setAttribute("cy", String(cy));
+            dot.setAttribute("r", "2.1");
+            dot.setAttribute("fill", "#FFFFFF");
+            badge.appendChild(circle);
+            badge.appendChild(dot);
+            shape.appendChild(badge);
+            if (doc) {
+              if (!this.foliateNoteBadges.has(doc)) this.foliateNoteBadges.set(doc, new Map());
+              this.foliateNoteBadges.get(doc).set(secKey, {
+                left: cx - 9, top: cy - 9, right: cx + 9, bottom: cy + 9,
+                width: 18, height: 18, note: noteText,
+              });
+            }
+          } else if (doc && this.foliateNoteBadges.has(doc)) {
+            this.foliateNoteBadges.get(doc).delete(secKey);
+          }
           return shape;
-        }, { color: HIGHLIGHT_FILLS[annotation.colorId] });
+        }, { color: HIGHLIGHT_FILLS[colorId] });
       } else {
         draw(Overlayer.outline, { color: "#E96F1A" });
       }
@@ -661,7 +1096,10 @@ class SipBookController {
     });
 
     let target;
-    if (TEXT_EXTENSIONS.has(ext)) {
+    if (ext === "legado") {
+      this.foliateTextBook = makeLegadoStreamBook(this.legadoManifest, this.legadoManifestUrl);
+      target = this.foliateTextBook;
+    } else if (TEXT_EXTENSIONS.has(ext)) {
       this.foliateTextBook = makeTextBook(arrayBuffer, this.fileName);
       target = this.foliateTextBook;
     } else {
@@ -716,6 +1154,8 @@ class SipBookController {
     if (cmd.initialCfi) initOpts.lastLocation = cmd.initialCfi;
     else if (typeof cmd.initialFraction === "number" && cmd.initialFraction > 0) {
       initOpts.lastLocation = { fraction: Math.max(0, Math.min(1, cmd.initialFraction)) };
+    } else {
+      initOpts.showTextStart = true;
     }
     try {
       await view.init(initOpts);
@@ -781,6 +1221,17 @@ class SipBookController {
         if (renderer.getAttribute(name) !== value) renderer.setAttribute(name, value);
       }
     } catch {}
+    // Subtle center spine line for double-page spread mode only
+    let spine = host.querySelector(".sip-spread-spine");
+    if (cols === 2 && flow === "paginated") {
+      if (!spine) {
+        spine = document.createElement("div");
+        spine.className = "sip-spread-spine";
+        host.appendChild(spine);
+      }
+    } else if (spine) {
+      spine.remove();
+    }
   }
 
   injectSectionStyle(doc) {
@@ -835,7 +1286,8 @@ class SipBookController {
           if (pos >= 0) sentence = sentenceAround(full, pos, pos + text.length);
         }
       } catch {}
-      this.activeSelection = { text, sentence, cfi, index, range: range.cloneRange() };
+      const ctx = extractSelectionContext(range, text);
+      this.activeSelection = { text, sentence, ...ctx, cfi, index, range: range.cloneRange() };
       const isDblClick =
         Date.now() - this.lastDblClickAt < 340 &&
         text.length <= 36 &&
@@ -844,6 +1296,8 @@ class SipBookController {
       postToHost("selection", {
         text,
         sentence,
+        contextBefore: ctx.contextBefore,
+        contextAfter: ctx.contextAfter,
         cfi,
         page: index + 1,
         trigger: isDblClick ? "dblclick" : "drag",
@@ -892,6 +1346,13 @@ class SipBookController {
       }
       const sel = doc.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+      const imgEl = e.target?.closest?.("img");
+      if (imgEl && (imgEl.currentSrc || imgEl.src)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openBookLightbox(imgEl.currentSrc || imgEl.src);
+        return;
+      }
       if (e.target?.closest?.("a,button,input")) return;
       const win = doc.defaultView;
       const frame = win?.frameElement;
@@ -902,6 +1363,64 @@ class SipBookController {
         postToHost("tapZone", { zone: "center" });
       }
     });
+
+    doc.addEventListener("mousemove", (e) => {
+      const map = this.foliateNoteBadges.get(doc);
+      if (!map || !map.size) return;
+      const win = doc.defaultView;
+      const frame = win?.frameElement;
+      const fRect = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 };
+      let hit = null;
+      for (const b of map.values()) {
+        if (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) {
+          hit = b;
+          break;
+        }
+      }
+      if (hit) {
+        showNoteTooltip({
+          left: fRect.left + hit.left,
+          top: fRect.top + hit.top,
+          bottom: fRect.top + hit.bottom,
+          width: hit.width,
+          height: hit.height,
+        }, hit.note);
+      } else {
+        hideNoteTooltip();
+      }
+    });
+
+    doc.addEventListener("contextmenu", (e) => {
+      const imgEl = e.target?.closest?.("img");
+      if (imgEl && (imgEl.currentSrc || imgEl.src)) {
+        e.preventDefault();
+        openBookLightbox(imgEl.currentSrc || imgEl.src);
+        return;
+      }
+      // Keep reader clean of browser Reload/Back/Inspect menu clutter
+      e.preventDefault();
+    });
+
+    doc.addEventListener("wheel", (e) => {
+      if (this.appearance.readMode !== "scroll" || Math.abs(e.deltaY) < 18) return;
+      const scroller = doc.scrollingElement || doc.documentElement;
+      if (!scroller) return;
+      const maxY = Math.max(0, scroller.scrollHeight - (doc.defaultView?.innerHeight || window.innerHeight));
+      const atBottom = scroller.scrollTop >= maxY - 6;
+      const atTop = scroller.scrollTop <= 6;
+      if (!((atBottom && e.deltaY > 0) || (atTop && e.deltaY < 0))) return;
+      const dir = e.deltaY > 0 ? 1 : -1;
+      if (this.boundaryArmedDir === dir || Math.abs(e.deltaY) > 120) {
+        this.boundaryArmedDir = 0;
+        clearTimeout(this.boundaryArmTimer);
+        void this.navigate({ action: dir > 0 ? "next" : "prev" });
+        return;
+      }
+      this.boundaryArmedDir = dir;
+      clearTimeout(this.boundaryArmTimer);
+      this.boundaryArmTimer = setTimeout(() => { this.boundaryArmedDir = 0; }, 2500);
+      showBoundaryHint(dir > 0 ? "已到本章末尾 · 再向下滚动进入下一章" : "已到本章开头 · 再向上滚动返回上一章");
+    }, { passive: true });
 
     doc.addEventListener("keydown", (e) => {
       this.handleKeydown(e, doc);
@@ -1024,6 +1543,8 @@ class SipBookController {
         view.addAnnotation({
           value: h.locationCfi,
           colorId: h.colorId || "amber",
+          style: h.style || "marker",
+          note: h.note || "",
           id: h.id,
         });
       } catch {}
@@ -1070,7 +1591,7 @@ class SipBookController {
       height: firstVp.height,
     }));
 
-    // Render cover thumbnail from page 1
+    // Render cover thumbnail from page 1 (skip near-blank white canvases)
     let coverDataUrl = "";
     try {
       const scale = Math.min(0.6, 360 / Math.max(1, firstVp.width));
@@ -1078,8 +1599,11 @@ class SipBookController {
       const c = document.createElement("canvas");
       c.width = Math.ceil(cvp.width);
       c.height = Math.ceil(cvp.height);
-      await firstPage.render({ canvasContext: c.getContext("2d"), viewport: cvp }).promise;
-      coverDataUrl = c.toDataURL("image/jpeg", 0.82);
+      const ctx = c.getContext("2d");
+      await firstPage.render({ canvasContext: ctx, viewport: cvp }).promise;
+      if (!isCanvasBlankWhite(ctx, c.width, c.height)) {
+        coverDataUrl = c.toDataURL("image/jpeg", 0.82);
+      }
       c.width = c.height = 0;
     } catch {}
 
@@ -1827,6 +2351,9 @@ class SipBookController {
 
     for (const hl of pageHls) {
       const fill = HIGHLIGHT_FILLS[hl.colorId || "amber"] || HIGHLIGHT_FILLS.amber;
+      const stroke = HIGHLIGHT_STROKES[hl.colorId || "amber"] || HIGHLIGHT_STROKES.amber;
+      const hlStyle = hl.style || "marker";
+      const noteText = String(hl.note || "").trim();
       // Support figure/table/formula box region annotations (`pdf-page:N#region=x,y,w,h`)
       const regMatch = /#region=([\d.]+),([\d.]+),([\d.]+),([\d.]+)/.exec(String(hl.locationCfi || ""));
       if (regMatch) {
@@ -1851,6 +2378,7 @@ class SipBookController {
       }
       const needle = String(hl.quoteOrig || "").replace(/\s+/g, "").slice(0, 28).toLowerCase();
       if (!needle) continue;
+      let lastBoxRect = null;
       for (const span of spans) {
         const st = (span.textContent || "").replace(/\s+/g, "").toLowerCase();
         if (!st) continue;
@@ -1858,13 +2386,20 @@ class SipBookController {
           const sr = span.getBoundingClientRect();
           if (sr.width < 2 || sr.height < 2) continue;
           const box = document.createElement("div");
-          box.className = "sip-pdf-hl-rect";
+          box.className = "sip-pdf-hl-rect" + (hlStyle === "underline" ? " sip-pdf-hl-underline" : hlStyle === "wavy" ? " sip-pdf-hl-wavy" : "");
           box.setAttribute("data-hl-id", hl.id);
-          box.style.left = `${sr.left - shellRect.left}px`;
-          box.style.top = `${sr.top - shellRect.top}px`;
+          const relL = sr.left - shellRect.left;
+          const relT = sr.top - shellRect.top;
+          box.style.left = `${relL}px`;
+          box.style.top = `${relT}px`;
           box.style.width = `${sr.width}px`;
           box.style.height = `${sr.height}px`;
-          box.style.background = fill;
+          box.style.setProperty("--sip-hl-stroke", stroke);
+          if (hlStyle === "wavy") {
+            box.style.backgroundImage = makeWavyDataUri(stroke);
+          } else if (hlStyle === "marker") {
+            box.style.background = fill;
+          }
           box.addEventListener("click", (e) => {
             e.stopPropagation();
             const br = box.getBoundingClientRect();
@@ -1874,7 +2409,28 @@ class SipBookController {
             });
           });
           hlLayer.appendChild(box);
+          lastBoxRect = { left: relL, top: relT, width: sr.width, height: sr.height };
         }
+      }
+      if (noteText && lastBoxRect) {
+        const badge = document.createElement("span");
+        badge.className = "sip-note-badge";
+        badge.textContent = "·";
+        badge.style.setProperty("--sip-hl-stroke", stroke);
+        badge.style.left = `${Math.round(lastBoxRect.left + lastBoxRect.width + 2)}px`;
+        badge.style.top = `${Math.round(lastBoxRect.top - 2)}px`;
+        badge.addEventListener("mouseenter", () => showNoteTooltip(badge.getBoundingClientRect(), noteText));
+        badge.addEventListener("mouseleave", hideNoteTooltip);
+        badge.addEventListener("click", (e) => {
+          e.stopPropagation();
+          hideNoteTooltip();
+          const br = badge.getBoundingClientRect();
+          postToHost("highlightClick", {
+            id: hl.id,
+            rect: { x: Math.round(br.left), y: Math.round(br.top), width: Math.round(br.width), height: Math.round(br.height) },
+          });
+        });
+        hlLayer.appendChild(badge);
       }
     }
     shell.appendChild(hlLayer);
@@ -1983,6 +2539,7 @@ class SipBookController {
 
   syncHighlights(items) {
     this.highlights = Array.isArray(items) ? items : [];
+
     if (this.mode === "foliate" && this.foliateView) {
       // Repaint current highlights
       this.repaintFoliateHighlights();
@@ -2188,6 +2745,12 @@ class SipBookController {
       return;
     }
 
+    if (this.bookFormat === "legado") {
+      // Never crawl all 3000+ remote sections during in-book search; host queries SQLite cache.
+      postToHost("searchResults", { requestId, hits: [], done: true });
+      return;
+    }
+
     if (this.mode === "foliate" && this.foliateView) {
       const hits = [];
       try {
@@ -2228,6 +2791,10 @@ class SipBookController {
             const page = await this.pdfDoc.getPage(this.pdfPage);
             const content = await page.getTextContent();
             text = pdfPageTextForAi(content.items);
+            if (text.replace(/\s+/g, "").length < 12) {
+              const ocr = await this.getPdfPageOcr(this.pdfPage, true);
+              if (ocr?.text) text = ocr.text;
+            }
             this.pdfTextCache.set(this.pdfPage, text);
           } catch {
             text = "";
@@ -2337,6 +2904,10 @@ class SipBookController {
           const page = await this.pdfDoc.getPage(targetPage);
           const content = await page.getTextContent();
           text = pdfPageTextForAi(content.items);
+          if (text.replace(/\s+/g, "").length < 12) {
+            const ocr = await this.getPdfPageOcr(targetPage, true);
+            if (ocr?.text) text = ocr.text;
+          }
           this.pdfTextCache.set(targetPage, text);
         }
         const sentences = splitSentences(text);
@@ -2505,6 +3076,111 @@ class SipBookController {
     return out;
   }
 
+  async getPdfPageOcr(pageNum, prefetchNext = true) {
+    if (!this.bookId || !pageNum) return null;
+    if (this.pdfOcrCache.has(pageNum)) {
+      const cached = this.pdfOcrCache.get(pageNum);
+      if (prefetchNext && pageNum < this.pdfTotalPages && !this.pdfOcrCache.has(pageNum + 1)) {
+        void fetch(`/ocr?bookId=${encodeURIComponent(this.bookId)}&page=${pageNum + 1}&prefetch=0`).catch(() => {});
+      }
+      return cached;
+    }
+    try {
+      const resp = await fetch(
+        `/ocr?bookId=${encodeURIComponent(this.bookId)}&page=${pageNum}&prefetch=${prefetchNext ? 1 : 0}`
+      );
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (data && data.supported !== false) {
+        this.pdfOcrCache.set(pageNum, data);
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  syncTtsSpotlightClasses(enabled) {
+    for (const c of this.foliateView?.renderer?.getContents?.() || []) {
+      const doc = c?.doc;
+      if (!doc?.body) continue;
+      doc.querySelectorAll(".sip-tts-host").forEach((el) => el.classList.remove("sip-tts-host"));
+      if (enabled && this.activeTtsRange && this.activeTtsDoc === doc) {
+        doc.body.classList.add("sip-tts-spotlight");
+        const startEl = this.activeTtsRange.startContainer?.nodeType === 1
+          ? this.activeTtsRange.startContainer
+          : this.activeTtsRange.startContainer?.parentElement;
+        const host = startEl?.closest?.("p,li,blockquote,h1,h2,h3,h4,h5,h6,dd,dt") || startEl;
+        if (host) host.classList.add("sip-tts-host");
+      } else {
+        doc.body.classList.remove("sip-tts-spotlight");
+      }
+    }
+  }
+
+  setTtsSpotlight(enabled) {
+    this.appearance.ttsSpotlight = Boolean(enabled);
+    this.syncTtsSpotlightClasses(this.appearance.ttsSpotlight);
+  }
+
+  handleTtsProgress(progress) {
+    const ratio = Number(progress);
+    if (!Number.isFinite(ratio)) return;
+    if (this.mode === "foliate" && this.foliateView && this.activeTtsRange && !this.ttsTurnedForSentence) {
+      if (this.appearance.readMode === "paginated") {
+        try {
+          const rects = Array.from(this.activeTtsRange.getClientRects()).filter((r) => r.width >= 1 && r.height >= 1);
+          const win = this.activeTtsDoc?.defaultView;
+          const pw = win?.innerWidth || window.innerWidth;
+          if (rects.length > 1 && pw > 0) {
+            const firstPageW = rects.filter((r) => r.left >= 0 && r.left < pw).reduce((s, r) => s + r.width, 0);
+            const totalW = rects.reduce((s, r) => s + r.width, 0);
+            const spansBeyond = rects.some((r) => r.right > pw + 6);
+            if (spansBeyond && totalW > 0 && firstPageW > 0) {
+              const threshold = Math.min(0.9, Math.max(0.15, firstPageW / totalW));
+              if (ratio >= threshold) {
+                this.ttsTurnedForSentence = true;
+                this.ttsNavigating = true;
+                void this.foliateView.next?.();
+                setTimeout(() => { this.ttsNavigating = false; }, 160);
+              }
+            }
+          }
+        } catch {}
+      }
+    } else if (this.mode === "pdf" && this.activeTtsSentence && this.activeTtsPage) {
+      const shell = document.querySelector(`.sip-pdf-page-shell[data-pdf-page="${this.activeTtsPage}"]`);
+      const textLayer = shell?.querySelector(".sip-pdf-text-layer");
+      const ocr = this.pdfOcrCache.get(this.activeTtsPage);
+      if (shell && (!textLayer || !textLayer.querySelector("span")) && ocr?.lines?.length) {
+        this.paintPdfOcrTtsBoxes(shell, this.activeTtsSentence, ocr.lines, ratio);
+      }
+    }
+  }
+
+  paintPdfOcrTtsBoxes(shell, sentence, lines, progressRatio = 0) {
+    shell.querySelector(".sip-pdf-tts-layer")?.remove();
+    const w = shell.clientWidth || 1;
+    const h = shell.clientHeight || 1;
+    const rects = matchingOcrLineRects(sentence, lines, w, h, progressRatio);
+    if (!rects.length) return null;
+    const layer = document.createElement("div");
+    layer.className = "sip-pdf-tts-layer";
+    let firstBox = null;
+    for (const r of rects) {
+      const box = document.createElement("div");
+      box.className = "sip-pdf-tts-rect";
+      box.style.left = `${Math.round(r.left)}px`;
+      box.style.top = `${Math.round(r.top)}px`;
+      box.style.width = `${Math.round(r.width)}px`;
+      box.style.height = `${Math.round(r.height)}px`;
+      layer.appendChild(box);
+      if (!firstBox) firstBox = box;
+    }
+    shell.appendChild(layer);
+    return firstBox;
+  }
+
   clearTtsHighlight() {
     if (this.mode === "foliate" && this.foliateView && this.activeTtsCfi) {
       try {
@@ -2512,6 +3188,12 @@ class SipBookController {
       } catch {}
       this.activeTtsCfi = null;
     }
+    this.activeTtsDoc = null;
+    this.activeTtsRange = null;
+    this.activeTtsSentence = "";
+    this.activeTtsPage = 0;
+    this.ttsTurnedForSentence = false;
+    this.syncTtsSpotlightClasses(false);
     document.querySelectorAll(".sip-pdf-tts-layer").forEach((el) => el.remove());
   }
 
@@ -2568,6 +3250,13 @@ class SipBookController {
   async highlightTtsSentence(cmd) {
     this.clearTtsHighlight();
     const follow = cmd.follow !== false;
+    if (typeof cmd.spotlight === "boolean") {
+      this.appearance.ttsSpotlight = cmd.spotlight;
+    }
+    this.activeTtsSentence = String(cmd.text || "");
+    this.activeTtsPage = Number(cmd.page || this.pdfPage || 0);
+    this.ttsTurnedForSentence = false;
+
     if (this.mode === "foliate" && this.foliateView) {
       const cfi = String(cmd.cfi || "");
       if (!cfi) return;
@@ -2582,8 +3271,17 @@ class SipBookController {
         }, 120);
       }
       try {
-        this.foliateView.addAnnotation({ value: cfi, isTts: true });
+        await this.foliateView.addAnnotation({ value: cfi, isTts: true });
+        const nav = await this.foliateView.resolveNavigation?.(cfi);
+        if (nav) {
+          const hit = (this.foliateView.renderer?.getContents?.() || []).find((c) => c.index === nav.index);
+          if (hit?.doc) {
+            this.activeTtsDoc = hit.doc;
+            this.activeTtsRange = typeof nav.anchor === "function" ? nav.anchor(hit.doc) : nav.anchor;
+          }
+        }
       } catch {}
+      this.syncTtsSpotlightClasses(Boolean(this.appearance.ttsSpotlight));
       return;
     }
 
@@ -2596,28 +3294,37 @@ class SipBookController {
       }
       const shell = document.querySelector(`.sip-pdf-page-shell[data-pdf-page="${pageNum}"]`);
       const textLayer = shell?.querySelector(".sip-pdf-text-layer");
-      if (!shell || !textLayer || !needle) return;
+      if (!shell || !needle) return;
       const shellRect = shell.getBoundingClientRect();
       const layer = document.createElement("div");
       layer.className = "sip-pdf-tts-layer";
       let firstBox = null;
-      for (const span of textLayer.querySelectorAll("span")) {
-        const st = (span.textContent || "").replace(/\s+/g, "").toLowerCase();
-        if (st.length < 2) continue;
-        if (needle.includes(st) || st.includes(needle.slice(0, 10))) {
-          const sr = span.getBoundingClientRect();
-          if (sr.width < 2 || sr.height < 2) continue;
-          const box = document.createElement("div");
-          box.className = "sip-pdf-tts-rect";
-          box.style.left = `${sr.left - shellRect.left}px`;
-          box.style.top = `${sr.top - shellRect.top}px`;
-          box.style.width = `${sr.width}px`;
-          box.style.height = `${sr.height}px`;
-          layer.appendChild(box);
-          if (!firstBox) firstBox = box;
+      if (textLayer) {
+        for (const span of textLayer.querySelectorAll("span")) {
+          const st = (span.textContent || "").replace(/\s+/g, "").toLowerCase();
+          if (st.length < 2) continue;
+          if (needle.includes(st) || st.includes(needle.slice(0, 10))) {
+            const sr = span.getBoundingClientRect();
+            if (sr.width < 2 || sr.height < 2) continue;
+            const box = document.createElement("div");
+            box.className = "sip-pdf-tts-rect";
+            box.style.left = `${sr.left - shellRect.left}px`;
+            box.style.top = `${sr.top - shellRect.top}px`;
+            box.style.width = `${sr.width}px`;
+            box.style.height = `${sr.height}px`;
+            layer.appendChild(box);
+            if (!firstBox) firstBox = box;
+          }
         }
       }
-      shell.appendChild(layer);
+      if (firstBox) {
+        shell.appendChild(layer);
+      } else {
+        const ocr = this.pdfOcrCache.get(pageNum) || (await this.getPdfPageOcr(pageNum, false));
+        if (ocr?.lines?.length) {
+          firstBox = this.paintPdfOcrTtsBoxes(shell, cmd.text, ocr.lines, 0);
+        }
+      }
       if (follow && firstBox) {
         firstBox.scrollIntoView({ behavior: "smooth", block: "center" });
       }
@@ -2679,6 +3386,13 @@ class SipBookController {
       case "search":
         void this.searchBook(msg.query, msg.requestId);
         break;
+      case "reloadCurrentSection":
+        if (this.foliateTextBook?.invalidateChapter && this.foliateView) {
+          const idx = Number(msg.chapterIdx ?? 0);
+          this.foliateTextBook.invalidateChapter(idx);
+          void this.foliateView.goTo(idx);
+        }
+        break;
       case "searchClear":
         this.foliateView?.clearSearch?.();
         break;
@@ -2690,6 +3404,12 @@ class SipBookController {
         break;
       case "ttsHighlight":
         void this.highlightTtsSentence(msg);
+        break;
+      case "ttsProgress":
+        this.handleTtsProgress(msg.progress);
+        break;
+      case "setTtsSpotlight":
+        this.setTtsSpotlight(msg.enabled);
         break;
       case "ttsClear":
         this.clearTtsHighlight();

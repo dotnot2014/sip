@@ -1,10 +1,10 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复查图注。video_stage_lettering 复测移动题注。video_stage_trace 复查静止对照曲线。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按口播核对行名。按实测字幕复核移动题注、单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复查图注。video_stage_lettering 复测移动题注。video_stage_collision 复查成组标题、换字和图名。video_stage_trace 复查静止对照曲线。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [OUTPUT]: 按实际透明度记录遮挡。复画两行标题。报告错误、纹理灰底和未解决的叠字。按口播核对行名。按实测字幕复核移动题注、单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
  * [POS]: 顶角优先借用原片字色。图注共用剩余取色次数。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-({ times, width, height, safe }, contrast, lettering) => {
+({ times, width, height, safe }, contrast, lettering, collision) => {
   const issues = [], labels = [], failed = [], inks = [];
   let fatal = false;
   const result = () => JSON.stringify({ fatal, issues: issues.slice(0, 8), failed, labels, inks });
@@ -101,14 +101,19 @@
   } catch {}
   const lines = lettering({times,width,height,safe},cues);
   const corners = [], notes = [], legends = [], maxSamples = 64;
-  const entrances = [], anchors = [], collisions = [], mirrored = [], plates = [];
-  let tracking = false, reflected = false;
+  const entrances = [], anchors = [], mirrored = [], plates = [];
+  let tracking = false, reflected = false, beforeInk;
   const safeTop = 1 - (safe || 0) / height;
   let samples = 0, strokes, checking, scan;
   // 线性亮度加常数，商即为对比度。只读字形矩形，不把整张画布拷到 CPU。
   const linear = x => x <= 10 ? x / 3294.6 : ((x / 255 + .055) / 1.055) ** 2.4;
   const light = (r,g,b) => .05 + .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
   const ratio = (a,b) => Math.max(a/b, b/a);
+  const overlaps = collision({times,cues,labels,inks,issues,safeTop,light,ratio,read(ctx,x,y,w,h) {
+    if (samples >= maxSamples) return;
+    samples++;
+    return ctx.getImageData(x,y,w,h).data;
+  }});
   function sampleCorner(ctx, args, m, box) {
     const {width, height} = ctx.canvas;
     const {w, h, x, y} = box;
@@ -203,13 +208,22 @@
       (box.x-box.w/2 <= canvas.width*.15 || box.x+box.w/2 >= canvas.width*.85);
     if (tracking || (cues.length && !checking)) {
       const side = Math.min(canvas.width,canvas.height);
-      if (args.length !== 3 || str !== text || text.length > 24 || !/\p{L}.*\p{L}/u.test(text) ||
-          /\p{N}/u.test(text) || !/^#[\da-f]{6}$/i.test(color) || m.b || m.c ||
-          box.h < .015*side || box.h > .055*side || box.w > .32*canvas.width ||
+      if (args.length !== 3 || str !== text || !/^#[\da-f]{6}$/i.test(color) || m.b || m.c ||
           (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return;
-      box.from = color;
-      box.slot = {width:canvas.width,height:canvas.height,sx:m.a,sy:m.d,font:ctx.font,
+      const slot = {width:canvas.width,height:canvas.height,sx:m.a,sy:m.d,font:ctx.font,
         align:ctx.textAlign,baseline:ctx.textBaseline};
+      if (tracking && (slot.align==='left' || slot.align==='right') &&
+          ctx.direction!=='rtl' && Number.isFinite(x) && Number.isFinite(y) && box.y<canvas.height*.33 &&
+          text.length<=32 && box.w<=.42*canvas.width && box.h<=.14*side) {
+        box.origin={...slot,x:x*m.a+m.e,y:y*m.d+m.f};
+        box.from=color;
+        box.alpha=ctx.globalAlpha;
+        beforeInk?.(ctx,text);
+      }
+      if (text.length > 24 || !/\p{L}.*\p{L}/u.test(text) || /\p{N}/u.test(text) ||
+          box.h < .015*side || box.h > .055*side || box.w > .32*canvas.width) return;
+      box.from = color;
+      box.slot = slot;
       box.alpha = ctx.globalAlpha;
       if (top && box.alpha === 1 && Number.isFinite(x) && Number.isFinite(y)) {
         box.anchor = {...box.slot,x:x*m.a+m.e,y:y*m.d+m.f};
@@ -386,24 +400,6 @@
 
   // ---- 两条原位短注长期叠印 ----
   // 只接收两处独立的字位。排除同字、数值、剪裁、描边和同位换字。
-  function findCollision(canvas,shot,marks) {
-    if (collisions.length >= 4 || marks.length < 2 || marks.length > 12) return;
-    const list = marks.filter(a => a.slot && a.alpha === 1 && !strokes.get(canvas)?.has(a.text) &&
-      a.x >= a.w/2 && a.x+a.w/2 <= canvas.width && a.y >= a.h/2 && a.y+a.h/2 <= safeTop*canvas.height &&
-      !marks.some(b => a!==b && a.text===b.text));
-    for (const [i,a] of list.entries()) for (const b of list.slice(i+1)) {
-      const h = Math.min(a.h,b.h);
-      const dx = Math.abs(a.x-b.x);
-      // 同字体、同对齐方式的分段排字无法判定归属。
-      if ((a.slot.font===b.slot.font && a.slot.align===b.slot.align) ||
-          dx < h || Math.abs((a.x-a.w/2)-(b.x-b.w/2)) < h*.5 ||
-          a.text.includes(b.text) || b.text.includes(a.text) ||
-          (a.w+b.w)/2-dx < h*.5 || (a.h+b.h)/2-Math.abs(a.y-b.y) < h*.6) continue;
-      collisions.push({canvas,shot,a,b});
-      return;
-    }
-  }
-
   // 入镜时，一条新标注随对象移动，短暂扫过原地的标注。只错开显字，不挪动引线和文字。
   // 排除同字、数值、描边和成组运动。确认新字刚开始淡入，移开后仍清楚可见。
   function confirmMotion() {
@@ -431,16 +427,30 @@
         for (const panel of shared) inks.push({shot,panel});
       } catch {} finally { delete seek.panelProbe; }
     }
-    function sample(canvas,t) {
+    function sample(canvas,t,trial) {
       if (budget <= 0) return;
       budget--;
       startFrame();
-      try { window.__sipVideoSeek(t); } catch { return; }
+      const seek=window.__sipVideoSeek;
+      try {
+        if (trial) {
+          beforeInk=trial.before;
+          seek.previewInks=inks.concat(trial.rules);
+        }
+        seek(t);
+      } catch { return; }
+      finally {
+        beforeInk=undefined;
+        if (trial) delete seek.previewInks;
+      }
       if (window.__sipLastSeekError || !canvas.isConnected) return;
       const all = boxes.get(canvas) || [];
       if (all.length > 12) return;
       for (const a of all) {
-        if (strokes.get(canvas)?.has(a.text) || all.some(b => b !== a && b.text === a.text)) delete a.slot;
+        if (strokes.get(canvas)?.has(a.text) || all.some(b => b !== a && b.text === a.text)) {
+          delete a.slot;
+          delete a.origin;
+        }
       }
       return all;
     }
@@ -515,18 +525,6 @@
       return b.slot && b.text === a.text && b.from === a.from &&
         JSON.stringify(b.slot) === JSON.stringify(a.slot);
     }
-    // 在同一镜内隔 0.4 秒回看两次。三帧都停在原位才交给已有的一次修订。
-    function confirmCollision({shot,canvas,a,b}) {
-      const t = times[shot];
-      if (budget < 2 || t-cues[shot].startSec < .9 ||
-          inks.some(r=>r.shot===shot && (r.text===a.text || r.text===b.text))) return;
-      for (const gap of [.4,.8]) {
-        const all = sample(canvas,t-gap);
-        if (!all || ![a,b].every(r=>all.some(c=>same(r,c) && c.alpha===1 &&
-            Math.hypot(c.x-r.x,c.y-r.y)<1 && Math.abs(c.w-r.w)<1 && Math.abs(c.h-r.h)<1))) return;
-      }
-      issues.push(`第 ${shot+1} 镜 (${t.toFixed(1)}s) 标注「${a.text}」与「${b.text}」持续重叠。请分开排布，检查同位置的长短文字和转场，保留原意和指向`);
-    }
     // ---- 转场时同一顶角的说明换字 ----
     // 前后两个镜头各有唯一一条短注。若前镜末尾持续双写，二分找首次交接。
     // 只撤掉前镜原位的旧字。切镜、数值、透明度变化和位置漂移都沿用原画。
@@ -593,7 +591,7 @@
         if (b) handoff(a,b);
       }
       for (const shot of mirrored) confirmPanel(shot);
-      for (const pair of collisions) confirmCollision(pair);
+      for (const pair of overlaps.pairs) if (budget>=2) overlaps.confirm(pair,sample,same);
       for (const phase of [.125,.25,.375]) for (const scene of entrances) {
         if (budget < 5) return;
         const {startSec,endSec} = cues[scene.shot];
@@ -602,6 +600,7 @@
         if (check(scene,startSec+dt)) done.add(scene.shot);
       }
       for (const scene of plates) confirmPlate(scene);
+      if (budget>=8) overlaps.repair(sample,same);
     } finally { tracking = false; window.__sipLastSeekError = ''; }
   }
   try {
@@ -697,7 +696,7 @@
             for (const a of fixedLabels(el)) (a.edge ? notes : corners).push({...a, canvas:el, shot:i});
             // 短镜不压缩读字时间。全是角标的镜头沿用原来的取色与留白检查。
             const marks = boxes.get(el) || [];
-            findCollision(el,i,marks);
+            overlaps.find(el,i,marks,strokes.get(el));
             if (marks.length >= 2 && marks.length <= 24 && cues[i].endSec-cues[i].startSec >= 2) {
               const rows = marks.filter(b => b.slot && b.alpha === 1 && !strokes.get(el)?.has(b.text));
               if (rows.length >= 2) legends.push({canvas:el, shot:i, rows, marks});
@@ -743,7 +742,7 @@
     }
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
-    if (!fatal && (plates.length || mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
+    if (!fatal && (plates.length || mirrored.length || entrances.length || anchors.length || overlaps.pairs.length || overlaps.edges.length)) confirmMotion();
     // 先保留原画配色、交接和动作。只用余下次数核对图注与彩色图例，每帧合读一次。
     if (!fatal && contrast && (corners.length >= 2 || legends.length) && samples + 3 <= maxSamples) {
       function frame(canvas, time, capture) {

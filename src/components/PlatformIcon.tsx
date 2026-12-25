@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on Image/View from "nsh", and bundled official website favicons under ../../assets/platforms/*.png
- * [OUTPUT]: exports PLATFORM_ICON_ASSETS and PlatformIcon rendering authentic offline official platform favicons across rounded badges and inline chips
+ * [OUTPUT]: 内嵌 Pinterest 站点图标。exports PLATFORM_ICON_ASSETS and PlatformIcon rendering authentic offline official platform favicons across rounded badges and inline chips
  * [POS]: Shared social platform iconography component used across StreamList, SocialAvatar, SocialStreamView, Sidebar, SettingsSocialPanel, and ArticleReader
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,7 @@ import githubIcon from "../../assets/platforms/github.png";
 import hnIcon from "../../assets/platforms/hn.png";
 import jikeIcon from "../../assets/platforms/jike.png";
 import mastodonIcon from "../../assets/platforms/mastodon.png";
+import pinterestIcon from "../../assets/platforms/pinterest.png";
 import redditIcon from "../../assets/platforms/reddit.png";
 import substackIcon from "../../assets/platforms/substack.png";
 import tedIcon from "../../assets/platforms/ted.png";
@@ -31,6 +32,7 @@ export const PLATFORM_ICON_ASSETS: Record<string, ImageAsset> = {
   mastodon: mastodonIcon,
   xiaohongshu: xiaohongshuIcon,
   zhihu: zhihuIcon,
+  pinterest: pinterestIcon,
   reddit: redditIcon,
   github: githubIcon,
   hn: hnIcon,

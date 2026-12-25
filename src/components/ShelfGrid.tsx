@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shelfSession 定位首行与键盘光标。ShelfJacket 提供缺图版画。NSH List、本地封面服务、微信读书封面和两种书籍记录。
- * [OUTPUT]: ShelfGrid 按可用宽度复用书格。ShelfCover 统一封面与缺图版式。
+ * [OUTPUT]: ShelfGrid 从已保存的书籍行开始挂载，按可用宽度重排列。ShelfCover 统一封面、新书徽章与缺图版式。
  * [POS]: 两个书架共用的显示层。调用方负责筛选、打开书籍和书摘。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,9 @@ import { Cloud, Ico } from "./Icons";
 import { ShelfJacket } from "./ShelfJacket";
 import { t } from "../utils/i18n";
 import { shelves, shelfViewport, type ShelfSource } from "./shelfSession";
-import { shelfLayout } from "./shelfLayout";
+import { isNewBook, shelfLayout } from "./shelfLayout";
+
+const GRID_TOP_PADDING = 4;
 
 export type ShelfBook = BookItem | WeReadBook;
 export const shelfId = (b: ShelfBook) => ("bookId" in b ? `weread:${b.bookId}` : b.id);
@@ -23,7 +25,7 @@ export function shelfProgress(b: ShelfBook) {
   return percent > 0 ? `${percent}%` : "未读";
 }
 
-export function ShelfCover(p: { book: ShelfBook; width: number }) {
+export function ShelfCover(p: { book: ShelfBook; width: number; showNewBadge?: boolean }) {
   const failed = signal("");
   const source = computed(() => {
     const b = p.book;
@@ -48,6 +50,16 @@ export function ShelfCover(p: { book: ShelfBook; width: number }) {
           style={{ width: p.width, height: height() }}
           class="object-cover"
         />
+      </If>
+      <If when={Boolean(p.showNewBadge) && p.width >= 72 && isNewBook(p.book)}>
+        <View
+          testID={`shelf-new-badge-${shelfId(p.book)}`}
+          class="absolute top-1.5 right-1.5 h-[18px] px-1.5 rounded-full bg-sip-dot border border-black/10 dark:border-white/15 shadow-sm items-center justify-center"
+        >
+          <Text class="text-[10px] leading-[12px] font-semibold text-background">
+            {t("bookshelf.newBadge")}
+          </Text>
+        </View>
       </If>
       <If when={!("bookId" in p.book) && p.book.syncStatus === "cloud_only" && p.width >= 44}>
         <View
@@ -75,7 +87,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
   const width = signal(0);
   const layout = computed(() => shelfLayout(width(), p.books.length));
   const shelf = shelves[p.source];
-  const viewport = shelfViewport(shelf, () => p.books, shelfId, layout);
+  const viewport = shelfViewport(shelf, () => p.books, shelfId, layout, GRID_TOP_PADDING);
   return (
     <View
       class="flex-1 min-w-0"
@@ -92,10 +104,11 @@ export function ShelfGrid<T extends ShelfBook>(p: {
           onLayout={e => viewport.resized(e.bounds.size.height)}
           onScroll={e => viewport.scrolled(e.offset.y)}
           each={p.books}
+          initialScrollIndex={viewport.initialIndex()}
           keyExtractor={shelfId}
           numColumns={layout().columns}
           estimatedItemSize={layout().height}
-          contentStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 20 }}
+          contentStyle={{ paddingHorizontal: 16, paddingTop: GRID_TOP_PADDING, paddingBottom: 20 }}
         >
           {(book, index) => {
             const count = () => {
@@ -136,7 +149,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                       }
                     >
                       <View class="rounded shadow-sm">
-                        <ShelfCover book={book()} width={layout().cover} />
+                        <ShelfCover book={book()} width={layout().cover} showNewBadge />
                       </View>
                     </View>
                   </View>
@@ -163,15 +176,34 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                     class="h-7 flex-row items-center justify-between gap-1 px-1 rounded hover:bg-accent"
                     style={{ cursor: "pointer" }}
                   >
-                    <Text class="text-[11.5px] text-muted-foreground line-clamp-1 shrink">{shelfProgress(book())}</Text>
+                    <Text class="text-[11.5px] text-muted-foreground line-clamp-1 shrink">
+                      {(() => {
+                        const b = book();
+                        if (!("bookId" in b) && b.format === "legado") {
+                          return b.serialMeta?.unreadNewChapters
+                            ? `+${b.serialMeta.unreadNewChapters} 章 · 第 ${b.serialMeta.currentChapterIdx + 1} 章`
+                            : `第 ${(b.serialMeta?.currentChapterIdx ?? 0) + 1} 章`;
+                        }
+                        return shelfProgress(b);
+                      })()}
+                    </Text>
                     <Text
-                      class={
-                        selected()
+                      class={(() => {
+                        const b = book();
+                        const hasNew = !("bookId" in b) && (b.serialMeta?.unreadNewChapters ?? 0) > 0;
+                        return selected() || hasNew
                           ? "text-[11.5px] font-medium text-sip-accent line-clamp-1"
-                          : "text-[11.5px] text-muted-foreground line-clamp-1"
-                      }
+                          : "text-[11.5px] text-muted-foreground line-clamp-1";
+                      })()}
                     >
-                      {count() > 0 ? `${count()} ${"bookId" in book() ? "笔记" : "划线"}` : tag() || "书摘"}
+                      {(() => {
+                        const b = book();
+                        if (count() > 0) return `${count()} ${"bookId" in b ? "笔记" : "划线"}`;
+                        if (!("bookId" in b) && b.format === "legado") {
+                          return b.serialMeta?.unreadNewChapters ? "新更" : "追更中";
+                        }
+                        return tag() || "书摘";
+                      })()}
                     </Text>
                   </View>
                 </View>

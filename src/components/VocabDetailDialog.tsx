@@ -4,18 +4,77 @@
  * [POS]: Immersive word study modal opened when clicking any row in VocabView's word list
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { effect, Image, Scroll, signal, Text, View } from "nsh";
-import type { VocabWord, WordAtlasEntry } from "../types";
+import { effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
+import { sipApi } from "../api/client";
+import { notify, vocabBook } from "../store/appStore";
+import { bumpKnownWordsTick } from "../utils/difficultWords";
+import type { VocabWord, WordAtlasEntry, WordContext } from "../types";
 import { SIP_ACCENT } from "../utils/tokens";
-import { ChevronLeft, ChevronRight, Ico, Keyboard, Trash2 } from "./Icons";
+import { ChevronLeft, ChevronRight, ExternalLink, Ico, Keyboard, Trash2 } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SipDialog } from "./SipDialog";
 import { fetchWordAtlasCached, PronounceButton, vocabSource } from "./WordCard";
 
-export function vocabMasteryLabel(w: VocabWord): { text: string; tone: "new" | "learning" | "mastered" } {
+export const FAMILIARITY_LEVELS: ReadonlyArray<{ level: number; label: string }> = [
+  { level: 1, label: "1 陌生" },
+  { level: 2, label: "2 初识" },
+  { level: 3, label: "3 熟悉" },
+  { level: 4, label: "4 牢记" },
+  { level: 5, label: "5 已掌握" },
+];
+
+export function vocabSourceKindLabel(kind?: string): string {
+  switch (kind) {
+    case "youtube": return "YouTube";
+    case "web": return "网页";
+    case "book": return "电子书";
+    case "media": return "播客";
+    case "article": return "文章";
+    default: return "笔记";
+  }
+}
+
+export function vocabMasteryScore(w: VocabWord): number {
+  if ((w.familiarity ?? 0) > 0) return Math.min(5, Math.max(1, w.familiarity!));
   const reps = w.card?.reps ?? 0;
   const stability = w.card?.stability ?? 0;
-  if (reps >= 2 && stability >= 14) return { text: "已掌握", tone: "mastered" };
+  const scheduled = w.card?.scheduled_days ?? 0;
+  if ((w.card?.state === 2 && scheduled >= 21) || (reps >= 2 && stability >= 14)) return 5;
+  if (w.card?.state === 2 && scheduled >= 7) return 4;
+  if (w.card?.state === 2) return 3;
+  if (reps > 0) return 2;
+  return 1;
+}
+
+export function vocabContextsOf(w: VocabWord): WordContext[] {
+  if (w.contexts && w.contexts.length > 0) return w.contexts;
+  if (!w.sentence?.trim()) return [];
+  return [{
+    sentence: w.sentence,
+    sentenceZh: w.sentenceZh,
+    sourceKind: w.sourceUrl?.includes("youtube.com") ? "youtube"
+      : w.sourceUrl?.startsWith("http") ? "web"
+      : w.showTitle?.startsWith("sip://book/") ? "book"
+      : w.episodeId?.startsWith("article:") ? "article"
+      : w.episodeId ? "media" : "manual",
+    episodeId: w.episodeId,
+    episodeTitle: w.episodeTitle,
+    showTitle: w.showTitle,
+    sourceUrl: w.sourceUrl,
+    start: w.start,
+    end: w.end,
+    added: w.added,
+  }];
+}
+
+export function vocabMasteryLabel(w: VocabWord): { text: string; tone: "new" | "learning" | "mastered" } {
+  const score = vocabMasteryScore(w);
+  if (score >= 5) return { text: "已掌握", tone: "mastered" };
+  const reps = w.card?.reps ?? 0;
+  if ((w.familiarity ?? 0) > 0) {
+    const label = FAMILIARITY_LEVELS.find((f) => f.level === w.familiarity)?.label ?? `熟悉度 ${score}`;
+    return { text: label, tone: "learning" };
+  }
   if (reps > 0) return { text: `复习 ${reps} 次`, tone: "learning" };
   return { text: "新词", tone: "new" };
 }
@@ -32,7 +91,23 @@ export function VocabDetailDialog(props: {
 }) {
   const atlas = signal<WordAtlasEntry | null>(null);
   const loadingAtlas = signal(false);
+  const famBusy = signal(false);
   let ticket = 0;
+
+  async function updateFamiliarity(w: VocabWord, level: number) {
+    if (famBusy()) return;
+    famBusy.set(true);
+    try {
+      const res = await sipApi.setVocabFamiliarity(w.id, level);
+      vocabBook.set(res.book);
+      bumpKnownWordsTick();
+      notify(`「${w.word}」掌握度已设为 ${level} / 5`);
+    } catch (e) {
+      notify(`更新失败：${String(e)}`, "error");
+    } finally {
+      famBusy.set(false);
+    }
+  }
 
   effect(() => {
     const current = props.word();
@@ -218,6 +293,49 @@ export function VocabDetailDialog(props: {
                     <If when={loadingAtlas() && !atlas()}>
                       <Text class="text-[11px] text-muted-foreground/75">正在加载配图与词光资料…</Text>
                     </If>
+
+                    {/* 1-5 Familiarity Level Selector */}
+                    <View class="flex-row items-center flex-wrap gap-1 pt-1">
+                      {FAMILIARITY_LEVELS.map((lv) => {
+                        const active = () => vocabMasteryScore(w()) === lv.level;
+                        return (
+                          <View
+                            testID={`vocab-detail-fam-${lv.level}`}
+                            role="button"
+                            style={{ cursor: "pointer" }}
+                            onPress={() => void updateFamiliarity(w(), lv.level)}
+                            class={
+                              active()
+                                ? "rounded-md bg-sip-accent/15 border border-sip-accent/45 px-2 py-0.5"
+                                : "rounded-md bg-muted/60 border border-border/50 px-2 py-0.5 hover:bg-muted active:opacity-75"
+                            }
+                          >
+                            <Text
+                              class={
+                                active()
+                                  ? "text-[10.5px] font-semibold text-sip-accent"
+                                  : "text-[10.5px] text-muted-foreground"
+                              }
+                            >
+                              {lv.label}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+
+                    <If when={(w().forms?.length ?? 0) > 0}>
+                      <View class="flex-row items-center flex-wrap gap-1">
+                        <Text class="text-[10.5px] text-muted-foreground">已见词形：</Text>
+                        <Each of={(w().forms ?? []).slice(0, 6)}>
+                          {(f) => (
+                            <View class="rounded bg-muted/70 px-1.5 py-0.5">
+                              <Text class="text-[10px] font-mono text-foreground/80">{f()}</Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
                   </View>
                 </View>
 
@@ -268,20 +386,70 @@ export function VocabDetailDialog(props: {
                   </View>
                 </If>
 
-                {/* User's Saved Context */}
-                <If when={w().sentence !== ""}>
-                  <View class="rounded-xl border border-border/65 bg-card/60 px-4 py-3 gap-1.5">
-                    <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-[11px] font-medium text-muted-foreground">收藏原句</Text>
-                      <PronounceButton word={w().word} clip={w()} />
-                    </View>
-                    <Text class="text-[13.5px] leading-[21px] text-foreground/90">{w().sentence}</Text>
-                    <If when={!!w().sentenceZh}>
-                      <Text class="text-[12px] leading-[18px] text-muted-foreground">{w().sentenceZh}</Text>
-                    </If>
-                    <If when={!!w().episodeTitle}>
-                      <Text class={SIP_ACCENT.text + " text-[11px] line-clamp-1"}>{vocabSource(w())}</Text>
-                    </If>
+                {/* All Cross-Modal Encounter Contexts */}
+                <If when={vocabContextsOf(w()).length > 0}>
+                  <View class="rounded-xl border border-border/65 bg-card/60 px-4 py-3 gap-2.5">
+                    <Text class="text-[11px] font-medium text-muted-foreground">
+                      全平台语境记录（{vocabContextsOf(w()).length} 条）
+                    </Text>
+                    <Each of={vocabContextsOf(w())}>
+                      {(ctx, idx) => (
+                        <View class={idx() > 0 ? "border-t border-border/50 pt-2.5 gap-1" : "gap-1"}>
+                          <View class="flex-row items-center justify-between gap-2">
+                            <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+                              <View class="rounded bg-muted px-1.5 py-0.5">
+                                <Text class="text-[10px] font-medium text-foreground/80">
+                                  {vocabSourceKindLabel(ctx().sourceKind)}
+                                </Text>
+                              </View>
+                              <If when={Boolean(ctx().episodeTitle || ctx().showTitle)}>
+                                <Text class={SIP_ACCENT.text + " text-[11px] line-clamp-1 flex-1"}>
+                                  {vocabSource({
+                                    episodeId: ctx().episodeId ?? "",
+                                    episodeTitle: ctx().episodeTitle ?? "",
+                                    showTitle: ctx().showTitle ?? undefined,
+                                    start: ctx().start ?? 0,
+                                    end: ctx().end ?? 0,
+                                  })}
+                                </Text>
+                              </If>
+                            </View>
+                            <View class="flex-row items-center gap-1 shrink-0">
+                              <If when={Boolean(ctx().episodeId && (ctx().end ?? 0) > (ctx().start ?? 0))}>
+                                <PronounceButton
+                                  word={w().word}
+                                  clip={{
+                                    episodeId: ctx().episodeId ?? "",
+                                    start: ctx().start ?? 0,
+                                    end: ctx().end ?? 0,
+                                  }}
+                                />
+                              </If>
+                              <If when={Boolean(ctx().sourceUrl && /^https?:\/\//i.test(ctx().sourceUrl!))}>
+                                <View
+                                  role="button"
+                                  style={{ cursor: "pointer" }}
+                                  onPress={() => void openUrl(ctx().sourceUrl!)}
+                                  class="rounded p-1 hover:bg-muted active:opacity-75"
+                                >
+                                  <Ico icon={ExternalLink} size={11.5} class="text-muted-foreground" />
+                                </View>
+                              </If>
+                            </View>
+                          </View>
+                          <Text class="text-[13.5px] leading-[21px] text-foreground/90">{ctx().sentence}</Text>
+                          <If when={Boolean(ctx().sentenceZh)}>
+                            <Text class="text-[12px] leading-[18px] text-muted-foreground">{ctx().sentenceZh}</Text>
+                          </If>
+                          <If when={Boolean(ctx().thumbnail)}>
+                            <Image
+                              src={ctx().thumbnail!}
+                              class="mt-1.5 h-[88px] w-[156px] rounded-lg border border-border/60 object-cover"
+                            />
+                          </If>
+                        </View>
+                      )}
+                    </Each>
                   </View>
                 </If>
 

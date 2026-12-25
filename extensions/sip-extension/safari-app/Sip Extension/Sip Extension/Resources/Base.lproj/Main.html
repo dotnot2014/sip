@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!--
+[INPUT]: 宿主脚本提供 Safari 扩展状态和本地化文字。
+[OUTPUT]: 展示开始阅读、连接和快捷键指引。
+[POS]: 扩展应用的初始窗口。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sip · Safari</title>
+  <link rel="stylesheet" href="../Style.css">
+  <script src="../Script.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="../Icon.png" width="46" height="46" alt="">
+      <div><span>Sip · Safari</span><h1 id="title"></h1></div>
+    </header>
+    <p id="guide" role="status"></p>
+    <section>
+      <div><span id="paragraph"></span><kbd>⇧ Shift</kbd></div>
+      <div><span id="clip"></span><kbd>⌥ S</kbd></div>
+    </section>
+    <footer>
+      <button id="settings"></button>
+      <button id="desktop"></button>
+    </footer>
+  </main>
+</body>
+</html>

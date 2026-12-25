@@ -1,6 +1,6 @@
 /**
  * [INPUT]: importTranscriptFile 用本地字幕文件替换识别字幕。Picker 选择 SRT/VTT/LRC/JSON。List 回收字幕行。study 共享查找、校准、跟读与循环。restoreTranscript 交换两版字幕。TranscriptionControls 提供换引擎重转和任务操作。recognition 读取模型、语言和可用引擎。SelectionBar 显示整句与选段工具。WordCard 保存字幕原句、译文和起止时间。Popup/SipPopoverCard 提供顶栏「更多」自定义下拉菜单。SIP_ACCENT 提供品牌橙。使用 Overlay、signal、Text、View, appStore, types, utils/format, Icons, SipPixelFriend
- * [OUTPUT]: 「⋯」菜单与无字幕空状态提供「导入字幕文件」。字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
+ * [OUTPUT]: 「⋯」菜单与无字幕空状态提供「导入字幕文件」。字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。右侧字幕文稿跟随全局正文字号（较长文正文收敛 2px），不随视频画面字幕字号联动。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
  * [POS]: Shared transcript view mounted inside MediaCompanionPanel (side mode) or directly below player (below mode)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -78,6 +78,7 @@ export interface MediaTranscriptBodyProps {
   setEnginePickerOpen: (v: boolean) => void;
   onSeek: (sec: number) => void;
   embedded?: boolean;
+  onRegisterSelectForTest?: (fn: (idx: number, text: string, bounds?: Bounds | null) => void) => void;
 }
 
 export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
@@ -96,6 +97,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     return result;
   });
   const selectedLineIdx = signal<number | null>(null);
+  const toolsVisible = signal(false);
   const current = computed(() => recognition(unifiedSettings()));
   const retranslatingIdx = signal<number | null>(null);
   const startingTranscribe = signal(false);
@@ -121,6 +123,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     try {
       if (await restoreTranscript(episode.id, previousTranscript)) {
         selectedLineIdx.set(null);
+        toolsVisible.set(false);
         excerpt.set(null);
       }
     } finally { restoring.set(false); }
@@ -159,11 +162,14 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   );
   const subMode = computed(() => sipSettings().subtitleMode || "bilingual");
   const zhFirst = computed(() => (sipSettings().subtitleOrder || "zh-first") === "zh-first");
-  const subFontSize = computed(() => sipSettings().subtitleFontSize || 15);
+  // 右侧字幕文稿跟随全局正文字号（较长文正文收敛 2px 适配伴读栏宽度），不随视频画面字幕字号联动
+  const transcriptFontSize = computed(() =>
+    Math.max(12, Math.min(24, (sipSettings().fontSize || 17) - 2))
+  );
   const origFontForLine = (txt: string) =>
     isNonChineseText(txt) ? activeEnglishFontFamily() : activeFontFamily();
   const origSizeForLine = (txt: string, hasZh: boolean) => {
-    const base = hasZh ? Math.max(12, subFontSize() - 2) : subFontSize();
+    const base = hasZh ? Math.max(12, transcriptFontSize() - 2) : transcriptFontSize();
     return isNonChineseText(txt)
       ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 28)
       : base;
@@ -312,8 +318,16 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   effect(()=>{
     const d=props.detail(),next=d.episode.id+":"+d.study?.revision;
     if(next===key)return;
-    key=next;lastFollowedKey="";anchor.set(null);query.set("");hit.set(0);selectedLineIdx.set(null);excerpt.set(null);loopLine.set(null);follow.set(true);
+    key=next;lastFollowedKey="";anchor.set(null);query.set("");hit.set(0);selectedLineIdx.set(null);toolsVisible.set(false);excerpt.set(null);loopLine.set(null);follow.set(true);
   });
+  function selectSegment(i: number, text: string, b?: Bounds | null) {
+    follow.set(false);
+    excerpt.set({ episode: props.detail().episode.id, index: i, text });
+    selectedLineIdx.set(i);
+    toolsVisible.set(true);
+    anchor.set(b ?? null);
+  }
+  props.onRegisterSelectForTest?.(selectSegment);
   function renderSegments() {
     const det = props.detail;
     return (
@@ -336,15 +350,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                 ? saved.text : "";
             };
             const quote = () => term() || seg().text;
-            const select=(text:string,b?:Bounds|null)=>{
-              follow.set(false);
-              excerpt.set({episode:det().episode.id,index:idx(),text});
-              selectedLineIdx.set(idx());anchor.set(b??null);
-            };
-            const close=()=>anchor.set(null);
+            const select=(text:string,b?:Bounds|null)=>selectSegment(idx(),text,b);
+            const dismissOverlay=()=>anchor.set(null);
+            const closeSelectionTools=()=>{anchor.set(null);excerpt.set(null);toolsVisible.set(false);};
             const passage=()=>mediaPassage(det(),idx(),quote());
             const controls=(inline:boolean)=><SelectionBar inline={inline} prefix={"subtitle-"+idx()} passage={passage}
-              close={close} canLookup={/[a-zA-Z]/.test(quote())}/>;
+              close={closeSelectionTools} canLookup={/[a-zA-Z]/.test(quote())}/>;
             const source = () => ({
               sentence:seg().text, sentenceZh:zhLine()||undefined,
               episodeId:det().episode.id,episodeTitle:det().episode.title,
@@ -361,7 +372,13 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
             const toggleLineFocus = () => {
               anchor.set(null);
               excerpt.set(null);
-              selectedLineIdx.set(selectedLineIdx() === idx() ? null : idx());
+              if (selectedLineIdx() === idx() && !toolsVisible()) {
+                toolsVisible.set(true);
+                return;
+              }
+              const next = selectedLineIdx() === idx() ? null : idx();
+              selectedLineIdx.set(next);
+              toolsVisible.set(next !== null);
             };
             return (
               <View
@@ -379,7 +396,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                   <View role="button" testID={`subtitle-line-${idx()}`} accessibilityLabel={"从 "+timeStr()+" 播放"}
                     style={{ cursor: "pointer", flexShrink: 0 }}
                     class="py-0.5 px-1 -ml-1 hover:bg-accent rounded active:opacity-70" onPress={()=>{
-                      anchor.set(null);excerpt.set(null);selectedLineIdx.set(idx());props.onSeek(timeAt(seg().start));
+                      anchor.set(null);excerpt.set(null);selectedLineIdx.set(idx());toolsVisible.set(true);props.onSeek(timeAt(seg().start));
                     }}>
                   <Text
                     class={
@@ -404,11 +421,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={zhFirst() && subMode() !== "en" && Boolean(zhLine())}><View selectable style={{ cursor: "pointer" }} onPress={toggleLineFocus} onSelectionChange={e=>{if(e.dragging)follow.set(false);else if(e.text.trim())select(e.text.trim(),e.pageBounds);}}>
                       <Text
+                        testID={`subtitle-zh-${idx()}`}
                         class="text-foreground"
                         style={{
-                          fontSize: subFontSize(),
+                          fontSize: transcriptFontSize(),
                           lineHeight: Math.round(
-                            subFontSize() * companionPrefs().subtitleLineHeight
+                            transcriptFontSize() * companionPrefs().subtitleLineHeight
                           ),
                           fontFamily: activeFontFamily(),
                         }}
@@ -419,12 +437,13 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={subMode() !== "zh" || !zhLine()}>
                       <If when={wordCardsEnabled() && /[A-Za-z]/.test(seg().text)}
-                        else={<View selectable onPress={()=>{follow.set(false);selectedLineIdx.set(idx());}} onSelectionChange={e=>{
+                        else={<View selectable onPress={()=>{follow.set(false);selectedLineIdx.set(idx());toolsVisible.set(true);}} onSelectionChange={e=>{
                         if(e.dragging){follow.set(false);return;}
                         const text=e.text.trim();
                         if(text)select(text,e.pageBounds);
                       }}>
                       <Text
+                        testID={`subtitle-orig-${idx()}`}
                         class={
                           zhFirst() && Boolean(zhLine())
                             ? "text-muted-foreground"
@@ -450,11 +469,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={!zhFirst() && subMode() !== "en" && Boolean(zhLine())}><View selectable style={{ cursor: "pointer" }} onPress={toggleLineFocus} onSelectionChange={e=>{if(e.dragging)follow.set(false);else if(e.text.trim())select(e.text.trim(),e.pageBounds);}}>
                       <Text
+                        testID={`subtitle-zh-${idx()}`}
                         class="text-muted-foreground"
                         style={{
-                          fontSize: subFontSize(),
+                          fontSize: transcriptFontSize(),
                           lineHeight: Math.round(
-                            subFontSize() * companionPrefs().subtitleLineHeight
+                            transcriptFontSize() * companionPrefs().subtitleLineHeight
                           ),
                           fontFamily: activeFontFamily(),
                         }}
@@ -507,10 +527,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                     </View>
                     </If>
                   </View>
-                  <If when={anchor()} else={controls(true)}>
-                    <Overlay anchor={anchor()} placement="top" margin={12} offset={8} onPressOutside={close} onCancel={close}>
-                      {controls(false)}
-                    </Overlay>
+                  <If when={toolsVisible()}>
+                    <If when={anchor()} else={controls(true)}>
+                      <Overlay anchor={anchor()} placement="top" margin={12} offset={8} onPressOutside={dismissOverlay} onCancel={dismissOverlay}>
+                        {controls(false)}
+                      </Overlay>
+                    </If>
                   </If>
                 </If>
               </View>
@@ -694,7 +716,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
           {/* Compact single-row transcript toolbar (40px) or inline search bar */}
           <If when={finding()} else={
             <View
-              class="flex-row items-center justify-between gap-1.5 px-2.5 pt-1.5 pb-1 bg-background"
+              class="flex-row items-center justify-between gap-1.5 px-2.5 pt-1.5 pb-1"
               style={{ minHeight: 36, flexShrink: 0 }}
             >
               <View class="flex-row items-center gap-1 min-w-0">
@@ -947,7 +969,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
             </View>
           }>
             <View
-              class="flex-row items-center px-2.5 gap-1 border-b border-border bg-background"
+              class="flex-row items-center px-2.5 gap-1 border-b border-border"
               style={{ height: 40, flexShrink: 0 }}
             >
               <Input autoFocus testID="sub-query" value={query()} placeholder="搜索原文和译文" onChange={e=>{hit.set(0);query.set(e.value);}}

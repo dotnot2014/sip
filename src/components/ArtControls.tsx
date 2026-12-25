@@ -1,11 +1,12 @@
 /**
- * [INPUT]: SipButton 和调用方传入的主题、字体、比例与品牌偏好。
- * [OUTPUT]: 提供共用模板表、CARD_COUNT_MIN/MAX/PRESETS、normalizeCardTargetCount、isPresetCardCount、ArtFonts、ArtRatio 与 ArtToggle。
+ * [INPUT]: SipButton 显示选项。SipSwitch 提供滑块。调用方传入主题、字体、比例与品牌偏好。
+ * [OUTPUT]: ArtToggle 整行响应开关操作并公开选中状态。提供共用模板表、CARD_COUNT_MIN/MAX/PRESETS、normalizeCardTargetCount、isPresetCardCount、ArtFonts 与 ArtRatio。
  * [POS]: 多页卡片和海报共用选项。调用方决定何时重新渲染或保存偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Text, View } from "nsh";
 import { SipButton } from "./SipButton";
+import { SipSwitch } from "./SipMotion";
 export interface JokaThemeInfo {
   id: string;
   name: string;
@@ -73,11 +74,10 @@ export function ArtRatio(p:Choice) {
 }
 
 export function ArtToggle(p:{value:()=>boolean; change:(value:boolean)=>void; label:string; id:string}) {
-  return <View role="button" testID={p.id} onPress={() => p.change(!p.value())} style={{cursor:"pointer"}}
+  return <View role="switch" testID={p.id} accessibilityLabel={p.label} accessibilityState={{checked:p.value()}}
+    onPress={() => p.change(!p.value())} style={{cursor:"pointer"}}
     class="flex-row items-center justify-between gap-3 py-1 hover:opacity-90 active:opacity-75">
     <Text class="text-[12px] font-medium text-foreground">{p.label}</Text>
-    <View class={p.value() ? "rounded-full p-0.5 items-end bg-sip-dot" : "rounded-full p-0.5 items-start bg-border"} style={{width:32}}>
-      <View class="rounded-full bg-white shadow-sm" style={{width:15,height:15}} />
-    </View>
+    <SipSwitch testID={p.id} checked={p.value} size="sm" interactive={false} />
   </View>;
 }

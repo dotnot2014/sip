@@ -1,11 +1,11 @@
 /**
- * [INPUT]: depends on Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
- * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + Artifact renderer for Article, Media, and Book AI Q&A)
+ * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), markdownTable (ParsedMarkdownTable, splitMarkdownTables), ChatMarkdownTable, streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
+ * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + responsive table + Artifact renderer for Article, Media, Book, and Assistant AI Q&A)
  * [POS]: Shared AI Artifact presentation layer mounted inside all 3 AI chat panels; clicking expand opens global AiArtifactModal
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, colorScheme, Image, signal, Text, View, WebView } from "nsh";
-import { TextView } from "nsh/base";
+import { cleanup, Clipboard, colorScheme, effect, Image, signal, Text, View, WebView } from "nsh";
+import { TextView, type TextViewContextMenuSelectEvent, type TextViewMenuItem, type TextViewSelectionEvent } from "nsh/base";
 import { notify, openAiArtifactModal, sipSettings } from "../store/appStore";
 import { bookAppearance, bookServer } from "../store/bookStore";
 import {
@@ -15,12 +15,20 @@ import {
   type MindMapNode,
 } from "../utils/aiArtifacts";
 import { resolveBookWebFont } from "../utils/fonts";
-import { repairStreamingMarkdown } from "../utils/streamingMarkdown";
+import {
+  splitMarkdownTables,
+  type ParsedMarkdownTable,
+} from "../utils/markdownTable";
+import { repairCjkBareUrls, repairStreamingMarkdown } from "../utils/streamingMarkdown";
+import { createStreamingReveal } from "../utils/streamingReveal";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
+import { splitThinkingAndBody } from "./AiChatPrimitives";
 import { AiImageArtifactCard } from "./AiImageArtifactCard";
 import { AiVideoArtifactCard } from "./AiVideoArtifactCard";
-import type { AiImageArtifactData, ImageAspectRatio } from "../utils/imageArtifacts";
+import { ChatMarkdownTable } from "./ChatMarkdownTable";
+import { SipUiCard, type SipUiCardScope } from "./SipUiCard";
+import type { AiImageArtifactData } from "../utils/imageArtifacts";
 import type { VideoEditHandler } from "../utils/videoArtifacts";
 import {
   Check,
@@ -45,16 +53,64 @@ const BRANCH_DOT_COLORS = [
   "#237882",
 ] as const;
 
+export const MAX_INLINE_WEBVIEWS = 4;
+const activeInlineSlots = signal<string[]>([]);
+let inlineSlotNonce = 0;
+
+export function claimInlineWebViewSlot(slotId: string): void {
+  activeInlineSlots.update((prev) => {
+    if (prev[prev.length - 1] === slotId) return prev;
+    const next = prev.filter((id) => id !== slotId);
+    next.push(slotId);
+    return next.length > MAX_INLINE_WEBVIEWS
+      ? next.slice(-MAX_INLINE_WEBVIEWS)
+      : next;
+  });
+}
+
+export function releaseInlineWebViewSlot(slotId: string): void {
+  activeInlineSlots.update((prev) =>
+    prev.includes(slotId) ? prev.filter((id) => id !== slotId) : prev
+  );
+}
+
+export function isInlineWebViewSlotActive(slotId: string): boolean {
+  return activeInlineSlots().includes(slotId);
+}
+
+export function resetInlineWebViewSlotsForTest(): void {
+  activeInlineSlots.set([]);
+}
+
 export interface AiArtifactCardProps {
   artifact: () => AiArtifact;
+  cardScope?: SipUiCardScope;
+  fontFamily?: string;
   onSeekSeconds?: (seconds: number) => void;
+  onOpenSourceIndex?: (sourceIndex: number) => void;
+  onLinkPress?: (event: { url: string }) => void;
+  onDiscussItem?: (prompt: string, sourceQuote?: string) => void;
   onImagePress?: (event: { image: { src: string } }) => void;
   onEditVideo?: VideoEditHandler;
-  onRedrawImage?: (image: AiImageArtifactData, nextRatio: ImageAspectRatio) => void;
+  onOpenImageRedraw?: (image: AiImageArtifactData) => void;
   onImageToVideo?: (image: AiImageArtifactData) => void;
 }
 
 export function AiArtifactCard(props: AiArtifactCardProps) {
+  if (props.artifact().kind === "sip-ui" && props.artifact().sipUi) {
+    return (
+      <SipUiCard
+        card={() => props.artifact().sipUi!}
+        cardIndex={props.artifact().sipUiIndex ?? 0}
+        scope={props.cardScope}
+        fontFamily={props.fontFamily ?? sipSettings().fontFamily}
+        onSeekSeconds={props.onSeekSeconds}
+        onOpenSourceIndex={props.onOpenSourceIndex}
+        onLinkPress={props.onLinkPress}
+        onDiscussItem={props.onDiscussItem}
+      />
+    );
+  }
   if (props.artifact().kind === "video" && props.artifact().video) {
     return (
       <AiVideoArtifactCard
@@ -68,13 +124,25 @@ export function AiArtifactCard(props: AiArtifactCardProps) {
       <AiImageArtifactCard
         image={() => props.artifact().image!}
         onImagePress={props.onImagePress}
-        onRedrawWithRatio={props.onRedrawImage}
+        onOpenRedrawDialog={props.onOpenImageRedraw}
         onTurnIntoVideo={props.onImageToVideo}
       />
     );
   }
   const copied = signal(false);
   const collapsedIds = signal<Record<string, boolean>>({});
+  const inlineSlotId = `inline-wv-${++inlineSlotNonce}`;
+
+  effect(() => {
+    const art = props.artifact();
+    if (!art.streaming && (art.kind === "mermaid" || art.kind === "infographic")) {
+      claimInlineWebViewSlot(inlineSlotId);
+    }
+  });
+
+  cleanup(() => {
+    releaseInlineWebViewSlot(inlineSlotId);
+  });
 
   function toggleBranch(id: string) {
     collapsedIds.set({
@@ -242,29 +310,96 @@ export function AiArtifactCard(props: AiArtifactCardProps) {
                 </View>
               }
             >
-              {/* Inline live Mermaid / AntV Infographic SVG preview */}
-              <View
-                class="w-full"
-                style={{ height: props.artifact().kind === "infographic" ? 248 : 220 }}
+              {/* Inline non-scrolling Mermaid / AntV Infographic preview (reactive LRU capped at 4 active WebViews, newest always wins) */}
+              <If
+                when={isInlineWebViewSlotActive(inlineSlotId)}
+                else={
+                  <View class="px-3.5 py-3 gap-2">
+                    <Text class="text-[12px] text-foreground/85 leading-[19px]">
+                      {props.artifact().kind === "mermaid"
+                        ? "已生成 Mermaid 图表。为节省内存，较早的图表默认折叠为轻量占位。"
+                        : "已生成矢量信息图。为节省内存，较早的图表默认折叠为轻量占位。"}
+                    </Text>
+                    <View class="flex-row items-center gap-2">
+                      <View
+                        role="button"
+                        onPress={() => claimInlineWebViewSlot(inlineSlotId)}
+                        style={{ cursor: "pointer" }}
+                        class="h-7 px-2.5 rounded-lg border border-border bg-card flex-row items-center justify-center hover:bg-accent active:opacity-75"
+                      >
+                        <Text class="text-[11.5px] font-medium text-foreground">
+                          展开行内预览
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        onPress={openFullscreen}
+                        style={{ cursor: "pointer" }}
+                        class="h-7 px-2.5 rounded-lg flex-row items-center justify-center hover:bg-accent/50 active:opacity-75"
+                      >
+                        <Text class="text-[11.5px] font-medium" style={{ color: SIP_ACCENT.mark }}>
+                          全屏画布 →
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                }
               >
-                <WebView
-                  html={buildArtifactCanvasHtml(
-                    props.artifact(),
-                    activeThemePalette(),
-                    colorScheme() === "dark",
-                    bookServer()?.baseUrl,
-                    {
-                      fontFamily: sipSettings().fontFamily,
-                      ...resolveBookWebFont(
-                        sipSettings().fontFamily,
-                        bookAppearance(),
-                        bookServer()?.baseUrl
-                      ),
-                    }
-                  )}
-                  class="w-full h-full"
-                />
-              </View>
+                <View class="w-full">
+                  <View
+                    class="w-full"
+                    style={{
+                      height:
+                        props.artifact().kind === "infographic"
+                          ? 260
+                          : props.artifact().mermaid?.diagramType === "mindmap" ||
+                              props.artifact().mermaid?.diagramType === "flowchart" ||
+                              props.artifact().mermaid?.diagramType === "architecture"
+                            ? 280
+                            : 240,
+                    }}
+                  >
+                    <WebView
+                      scrollable={false}
+                      zoomable={false}
+                      html={buildArtifactCanvasHtml(
+                        props.artifact(),
+                        activeThemePalette(),
+                        colorScheme() === "dark",
+                        bookServer()?.baseUrl,
+                        {
+                          fontFamily: sipSettings().fontFamily,
+                          ...resolveBookWebFont(
+                            sipSettings().fontFamily,
+                            bookAppearance(),
+                            bookServer()?.baseUrl
+                          ),
+                        },
+                        { mode: "inline" }
+                      )}
+                      onMessage={(e) => {
+                        try {
+                          const msg = JSON.parse(e.data) as { type?: string };
+                          if (msg.type === "openFullscreen") openFullscreen();
+                        } catch {
+                          // ignore malformed WebView message
+                        }
+                      }}
+                      class="w-full h-full"
+                    />
+                  </View>
+                  <View
+                    role="button"
+                    onPress={openFullscreen}
+                    style={{ cursor: "pointer" }}
+                    class="px-3 py-1.5 border-t border-border/60 bg-card/60 flex-row items-center justify-center hover:bg-accent/50 active:opacity-75"
+                  >
+                    <Text class="text-[11px] text-muted-foreground">
+                      点击放大查看、缩放与导出高清 PNG →
+                    </Text>
+                  </View>
+                </View>
+              </If>
             </If>
           }
         >
@@ -392,17 +527,25 @@ export interface AiArtifactMessageProps {
   selectable?: boolean;
   styles?: Record<string, any>;
   class?: string;
+  cardScope?: SipUiCardScope;
+  fontFamily?: () => string;
   onImagePress?: (event: { image: { src: string } }) => void;
   onLinkPress?: (event: { url: string }) => void;
+  contextMenu?: TextViewMenuItem[];
+  onContextMenuSelect?: (event: TextViewContextMenuSelectEvent) => void;
+  onSelectionChange?: (event: TextViewSelectionEvent) => void;
   onSeekSeconds?: (seconds: number) => void;
+  onOpenSourceIndex?: (sourceIndex: number) => void;
+  onDiscussItem?: (prompt: string, sourceQuote?: string) => void;
   onEditVideo?: VideoEditHandler;
-  onRedrawImage?: (image: AiImageArtifactData, nextRatio: ImageAspectRatio) => void;
+  onOpenImageRedraw?: (image: AiImageArtifactData) => void;
   onImageToVideo?: (image: AiImageArtifactData) => void;
 }
 
 type MessageChunk =
   | { kind: "text"; content: string }
-  | { kind: "image"; alt: string; src: string };
+  | { kind: "image"; alt: string; src: string }
+  | { kind: "table"; table: ParsedMarkdownTable };
 
 const LOCAL_MD_IMAGE_RE = /!\[([^\]]*)\]\((file:\/\/[^\n)]+\.(?:png|jpe?g|webp|gif))\)/gi;
 
@@ -425,6 +568,18 @@ function splitTextAndLocalImages(markdown: string): MessageChunk[] {
   }
   const tail = markdown.slice(lastIndex).trim();
   if (tail) out.push({ kind: "text", content: tail });
+  return out.length > 0 ? out : [{ kind: "text", content: markdown }];
+}
+
+function splitMarkdownChunks(markdown: string): MessageChunk[] {
+  const out: MessageChunk[] = [];
+  for (const part of splitMarkdownTables(markdown)) {
+    if (part.kind === "table") {
+      out.push(part);
+    } else {
+      out.push(...splitTextAndLocalImages(part.content));
+    }
+  }
   return out.length > 0 ? out : [{ kind: "text", content: markdown }];
 }
 
@@ -471,45 +626,92 @@ function ChatGeneratedImageCard(props: {
  * and upgrades mindmap/svg/html/video blocks into AiArtifactCard.
  */
 export function AiArtifactMessage(props: AiArtifactMessageProps) {
+  const revealed = createStreamingReveal(
+    () => splitThinkingAndBody(props.markdown()).body,
+    () => Boolean(props.streaming?.())
+  );
+  cleanup(() => revealed.dispose());
   const segments = () =>
-    splitAiArtifactSegments(props.markdown(), Boolean(props.streaming?.()));
+    splitAiArtifactSegments(
+      revealed.text(),
+      Boolean(props.streaming?.()),
+      props.cardScope?.anchorValidator
+    );
+
+  const mergedStyles = () => ({
+    ...(props.styles ?? {}),
+    blockquote: {
+      borderLeftWidth: 0,
+      borderStartWidth: 0,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      ...((props.styles?.blockquote as Record<string, unknown> | undefined) ?? {}),
+    },
+  });
 
   return (
-    <View class="gap-1.5">
-      <Each of={segments()}>
+    <View class="w-full min-w-0 gap-1.5">
+      <Each of={segments()} key="index">
         {(seg, idx) => {
           const isLast = () => idx() === segments().length - 1;
           const chunks = () => {
             const raw = (seg() as { kind: "text"; content: string }).content;
             const prepared =
-              props.streaming?.() && isLast() ? repairStreamingMarkdown(raw) : raw;
-            return splitTextAndLocalImages(prepared);
+              props.streaming?.() && isLast()
+                ? repairStreamingMarkdown(raw)
+                : repairCjkBareUrls(raw);
+            return splitMarkdownChunks(prepared);
           };
           return (
             <If
               when={seg().kind === "artifact"}
               else={
-                <View class="gap-1.5">
-                  <Each of={chunks()}>
+                <View class="w-full min-w-0 gap-1.5">
+                  <Each of={chunks()} key="index">
                     {(chunk, cIdx) => {
                       const isLastChunk = () => isLast() && cIdx() === chunks().length - 1;
                       return (
                         <If
                           when={chunk().kind === "image"}
                           else={
-                            <TextView
-                              markdown={(chunk() as { kind: "text"; content: string }).content}
-                              selectable
-                              onImagePress={props.onImagePress}
-                              onLinkPress={props.onLinkPress}
-                              streamingCaret={
-                                props.streaming?.() && isLastChunk()
-                                  ? props.streamingCaret
-                                  : undefined
+                            <If
+                              when={chunk().kind === "table"}
+                              else={
+                                <TextView
+                                  markdown={(chunk() as { kind: "text"; content: string }).content}
+                                  selectable
+                                  options={{ streaming: Boolean(props.streaming?.() && isLastChunk()) }}
+                                  onImagePress={props.onImagePress}
+                                  onLinkPress={props.onLinkPress}
+                                  contextMenu={props.contextMenu}
+                                  onContextMenuSelect={props.onContextMenuSelect}
+                                  onSelectionChange={props.onSelectionChange}
+                                  streamingCaret={
+                                    props.streaming?.() && isLastChunk()
+                                      ? props.streamingCaret
+                                      : undefined
+                                  }
+                                  styles={mergedStyles()}
+                                  class={props.class ?? "text-foreground"}
+                                />
                               }
-                              styles={props.styles}
-                              class={props.class ?? "text-foreground"}
-                            />
+                            >
+                              <View class="w-full min-w-0 gap-1">
+                                <ChatMarkdownTable
+                                  table={() => (chunk() as { kind: "table"; table: ParsedMarkdownTable }).table}
+                                  styles={mergedStyles()}
+                                  class={props.class}
+                                  onLinkPress={props.onLinkPress}
+                                  contextMenu={props.contextMenu}
+                                  onContextMenuSelect={props.onContextMenuSelect}
+                                  onSelectionChange={props.onSelectionChange}
+                                />
+                                <If when={Boolean(props.streaming?.() && isLastChunk() && props.streamingCaret)}>
+                                  <View class="flex-row items-center">{props.streamingCaret}</View>
+                                </If>
+                              </View>
+                            </If>
                           }
                         >
                           <ChatGeneratedImageCard
@@ -530,10 +732,15 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
             >
               <AiArtifactCard
                 artifact={() => (seg() as { kind: "artifact"; artifact: AiArtifact }).artifact}
+                cardScope={props.cardScope}
+                fontFamily={props.fontFamily?.()}
                 onSeekSeconds={props.onSeekSeconds}
+                onOpenSourceIndex={props.onOpenSourceIndex}
+                onLinkPress={props.onLinkPress}
+                onDiscussItem={props.onDiscussItem}
                 onImagePress={props.onImagePress}
                 onEditVideo={props.onEditVideo}
-                onRedrawImage={props.onRedrawImage}
+                onOpenImageRedraw={props.onOpenImageRedraw}
                 onImageToVideo={props.onImageToVideo}
               />
             </If>

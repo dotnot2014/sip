@@ -1,11 +1,11 @@
 /**
- * [INPUT]: WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。motion 提供按压缩放与色彩过渡。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, List, Scroll, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
+ * [INPUT]: 助理通过栏目传入要核对的词条编号。WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。motion 提供按压缩放与色彩过渡。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, List, Scroll, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
  * [OUTPUT]: exports VocabView integrated with subcast-core::vocab & word-atlas (三段式模式切换：闪卡复习 / 拼写练习 / 全部生词图鉴列表、可折叠查词面板、右侧缩略插画与筛选胶囊、点击弹详情学习卡、Anki/CSV 菜单)
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "vocab"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { fetchWordAtlasCached, PronounceButton, vocabSource } from "./WordCard";
-import { VocabDetailDialog, vocabMasteryLabel } from "./VocabDetailDialog";
+import { VocabDetailDialog, vocabContextsOf, vocabMasteryLabel, vocabSourceKindLabel } from "./VocabDetailDialog";
 import { VocabSpellingStage } from "./VocabSpellingStage";
 import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
@@ -62,6 +62,8 @@ export function VocabView(props: { embedded?: boolean } = {}) {
 
   const wordFilter = signal("");
   const statusFilter = signal<"all" | "due" | "mastered" | "illustrated">("all");
+  const sourceFilter = signal<"all" | "web" | "reading" | "media">("all");
+  const reviewCtxIdx = signal(0);
   const wordLimit = signal(WORDS_PAGE_SIZE);
   const exportMenuOpen = signal(false);
   const exportAnchor = popupAnchor();
@@ -72,7 +74,8 @@ export function VocabView(props: { embedded?: boolean } = {}) {
   const ankiSyncBusy = signal(false);
   const cardAtlas = signal<WordAtlasEntry | null>(null);
   const atlasBriefs = signal<Record<string, WordAtlasBrief>>({});
-  const detailWordId = signal<string | null>(null);
+  const entry = activeChannel();
+  const detailWordId = signal<string | null>(entry.mode === "vocab" ? entry.wordId || null : null);
   const spellFocusId = signal<string | null>(null);
   let cardAtlasTicket = 0;
   let lookupAtlasTicket = 0;
@@ -133,6 +136,7 @@ export function VocabView(props: { embedded?: boolean } = {}) {
     const nextTerm = dueList()[1]?.word?.trim() ?? "";
     const ticket = ++cardAtlasTicket;
     cardAtlas.set(null);
+    reviewCtxIdx.set(0);
     if (!term) return;
     void fetchWordAtlasCached(term).then((meta) => {
       if (ticket === cardAtlasTicket && meta.found) {
@@ -195,14 +199,27 @@ export function VocabView(props: { embedded?: boolean } = {}) {
   const filteredWords = computed(() => {
     const q = wordFilter().trim().toLowerCase();
     const sf = statusFilter();
+    const srcF = sourceFilter();
     const dueIds = dueIdSet();
     const briefs = atlasBriefs();
     return allWords().filter((w) => {
       if (sf === "due" && !dueIds.has(w.id)) return false;
       if (sf === "mastered" && vocabMasteryLabel(w).tone !== "mastered") return false;
       if (sf === "illustrated" && !briefs[w.word.trim().toLowerCase()]?.thumbUrl) return false;
+      if (srcF !== "all") {
+        const ctxs = vocabContextsOf(w);
+        const matches = ctxs.some((c) => {
+          const k = c.sourceKind ?? "";
+          if (srcF === "web") return k === "web" || k === "youtube";
+          if (srcF === "reading") return k === "article" || k === "book";
+          if (srcF === "media") return k === "media";
+          return true;
+        });
+        if (!matches) return false;
+      }
       if (!q) return true;
-      return `${w.word} ${w.meaning} ${w.sentence} ${w.sentenceZh ?? ""} ${w.episodeTitle ?? ""}`
+      const ctxText = (w.contexts ?? []).map((c) => `${c.sentence} ${c.sentenceZh ?? ""} ${c.episodeTitle ?? ""}`).join(" ");
+      return `${w.word} ${(w.forms ?? []).join(" ")} ${w.meaning} ${w.sentence} ${w.sentenceZh ?? ""} ${w.episodeTitle ?? ""} ${ctxText}`
         .toLowerCase()
         .includes(q);
     });
@@ -734,9 +751,45 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                       ))}
                     </View>
                   </View>
-                  <Text class="text-[11.5px] font-mono text-muted-foreground">
-                    {filteredWords().length} / {allWords().length} 词
-                  </Text>
+                  <View class="flex-row items-center gap-2 flex-wrap">
+                    <View class="flex-row items-center gap-1">
+                      {(
+                        [
+                          { id: "all" as const, label: "全部来源" },
+                          { id: "web" as const, label: "网页与视频" },
+                          { id: "reading" as const, label: "文章与书" },
+                          { id: "media" as const, label: "播客" },
+                        ]
+                      ).map((chip) => (
+                        <View
+                          onPress={() => {
+                            sourceFilter.set(chip.id);
+                            wordLimit.set(WORDS_PAGE_SIZE);
+                          }}
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          class={
+                            sourceFilter() === chip.id
+                              ? "rounded-md bg-sip-accent/12 border border-sip-accent/35 px-2 py-0.5"
+                              : "rounded-md border border-transparent px-2 py-0.5 hover:bg-muted/65 active:opacity-75"
+                          }
+                        >
+                          <Text
+                            class={
+                              sourceFilter() === chip.id
+                                ? "text-[11px] font-medium text-sip-accent"
+                                : "text-[11px] text-muted-foreground"
+                            }
+                          >
+                            {chip.label}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                    <Text class="text-[11.5px] font-mono text-muted-foreground">
+                      {filteredWords().length} / {allWords().length} 词
+                    </Text>
+                  </View>
                 </View>
               </View>
             </If>
@@ -832,6 +885,20 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                                   <View class="rounded bg-emerald-500/12 px-1.5 py-0.5">
                                     <Text class="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                                       已掌握
+                                    </Text>
+                                  </View>
+                                </If>
+                                <If when={vocabContextsOf(w()).length > 1}>
+                                  <View class="rounded bg-amber-500/12 px-1.5 py-0.5">
+                                    <Text class="text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                                      ×{vocabContextsOf(w()).length} 语境
+                                    </Text>
+                                  </View>
+                                </If>
+                                <If when={vocabContextsOf(w())[0]?.sourceKind === "web" || vocabContextsOf(w())[0]?.sourceKind === "youtube"}>
+                                  <View class="rounded bg-muted px-1.5 py-0.5">
+                                    <Text class="text-[10px] text-muted-foreground">
+                                      {vocabSourceKindLabel(vocabContextsOf(w())[0]?.sourceKind)}
                                     </Text>
                                   </View>
                                 </If>
@@ -989,11 +1056,25 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                     </View>
                   </View>
 
-                  <If when={card().sentence !== ""}>
-                    <View class="w-full rounded-xl bg-muted/45 px-4 py-3">
+                  <If when={vocabContextsOf(card()).length > 0}>
+                    <View class="w-full rounded-xl bg-muted/45 px-4 py-3 gap-1.5">
                       <Text class="text-[13px] leading-[21px] text-muted-foreground text-center">
-                        {card().sentence}
+                        {vocabContextsOf(card())[reviewCtxIdx() % vocabContextsOf(card()).length]?.sentence || card().sentence}
                       </Text>
+                      <If when={vocabContextsOf(card()).length > 1}>
+                        <View class="flex-row justify-center">
+                          <View
+                            role="button"
+                            style={{ cursor: "pointer" }}
+                            onPress={() => reviewCtxIdx.update((n) => (n + 1) % vocabContextsOf(card()).length)}
+                            class="rounded-md bg-card/80 border border-border/60 px-2 py-0.5 hover:bg-card active:opacity-75"
+                          >
+                            <Text class="text-[10.5px] text-muted-foreground">
+                              换一条语境（{(reviewCtxIdx() % vocabContextsOf(card()).length) + 1}/{vocabContextsOf(card()).length}）
+                            </Text>
+                          </View>
+                        </View>
+                      </If>
                     </View>
                   </If>
 

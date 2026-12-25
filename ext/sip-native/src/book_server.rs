@@ -1,6 +1,6 @@
 /**
- * [INPUT]: book_fonts 核实受管路径。font_catalog 提供已校验的预览字节。depends on tokio::net::TcpListener, tokio::io, book_db::BookDb, system_fonts::resolve_system_font_path, hackerbooks::cover, assets/book-engine/, assets/fonts/ 和 Joka 离线脚本
- * [OUTPUT]: /fonts/catalog/ 只读本次预览，校验会话令牌。提供 /fonts/system/ 本机白名单字体直出、/vault-asset（含视频 MIME、HEAD 与 HTTP Range 206）、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
+ * [INPUT]: book_source 读取在线书。transport 限制自定义书源的网络请求。book_fonts 核实受管路径。font_catalog 提供已校验的预览字节。depends on tokio::net::TcpListener, tokio::io, book_db::BookDb, system_fonts::resolve_system_font_path, hackerbooks::cover, assets/book-engine/, assets/fonts/ 和 Joka 离线脚本
+ * [OUTPUT]: 按令牌返回在线书清单和章节。自定义代理仅访问启用书源的原站。小红书两类图床共用来源标头。/fonts/catalog/ 只读本次预览，校验会话令牌。提供 /fonts/system/ 本机白名单字体直出、/vault-asset（含视频 MIME、HEAD 与 HTTP Range 206）、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
  * [POS]: Zero-CORS local loopback HTTP server powering WKWebView book canvas and native Bookshelf cover images
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -108,6 +108,15 @@ impl BookAssetServer {
         )
     }
 
+    pub fn legado_manifest_url(&self, book_id: &str) -> String {
+        format!(
+            "http://127.0.0.1:{}/legado-manifest/{}?token={}",
+            self.port,
+            urlencoding::encode(book_id),
+            self.token
+        )
+    }
+
     pub fn cover_url(&self, book_id: &str) -> String {
         format!(
             "http://127.0.0.1:{}/cover/{}",
@@ -153,6 +162,30 @@ fn host_matches(host: &str, domain: &str) -> bool {
             && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
 }
 
+// -- 扩展书源只能增加自己的来源。页面传入的 ref 不能放宽站点限制。 --
+fn source_proxy_origin(db: &BookDb, target: &reqwest::Url) -> Option<String> {
+    let origin = target.origin().ascii_serialization();
+    let mut stmt = db.conn().prepare("SELECT source_url FROM legado_sources WHERE enabled = 1").ok()?;
+    let mut sources = stmt.query_map([], |row| row.get::<_, String>(0)).ok()?;
+    sources.any(|row| row.is_ok_and(|url| crate::book_source::transport::same_origin(&url, target)))
+        .then(|| format!("{origin}/"))
+}
+
+async fn proxy_connection(
+    book_db: &Arc<Mutex<BookDb>>,
+    target_url: &str,
+    media: bool,
+) -> Option<(String, reqwest::Client)> {
+    if let Some(referer) = allowed_proxy_referer(target_url) {
+        let http = if media { crate::http_client::stream_client() } else { crate::http_client::client() };
+        return Some((referer.to_owned(), http));
+    }
+    let target = crate::book_source::transport::validate_safe_url(target_url).ok()?;
+    let origin = source_proxy_origin(&book_db.lock(), &target)?;
+    let http = crate::book_source::transport::client_for(&target).await.ok()?;
+    Some((origin, http))
+}
+
 pub(crate) fn allowed_proxy_referer(url: &str) -> Option<&'static str> {
     let parsed = reqwest::Url::parse(url).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -189,7 +222,7 @@ pub(crate) fn allowed_proxy_referer(url: &str) -> Option<&'static str> {
     {
         return Some("https://web.okjike.com/");
     }
-    if ["xhscdn.com", "xiaohongshu.com"]
+    if ["xhscdn.com", "rednotecdn.com", "xiaohongshu.com"]
         .iter()
         .any(|d| host_matches(&host, d))
     {
@@ -225,6 +258,12 @@ pub(crate) fn allowed_proxy_referer(url: &str) -> Option<&'static str> {
         .any(|d| host_matches(&host, d))
     {
         return Some("https://www.zhihu.com/");
+    }
+    if ["xyzcdn.net", "xiaoyuzhoufm.com"]
+        .iter()
+        .any(|d| host_matches(&host, d))
+    {
+        return Some("https://www.xiaoyuzhoufm.com/");
     }
     if ["redd.it", "redditmedia.com", "redditstatic.com"]
         .iter()
@@ -959,6 +998,49 @@ async fn handle_conn(
         return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "").await;
     }
 
+    if path_only == "/ocr" {
+        let book_id = parse_query_param(query, "bookId").unwrap_or_default();
+        let page_num = parse_query_param(query, "page")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1);
+        let prefetch = parse_query_param(query, "prefetch")
+            .map(|v| v != "0" && v != "false")
+            .unwrap_or(true);
+        if book_id.is_empty() || page_num == 0 {
+            return write_bytes_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"invalid params"}"#,
+                "",
+            )
+            .await;
+        }
+        match crate::book_ocr::ocr_pdf_page_by_db(&book_db, &book_id, page_num, prefetch).await {
+            Ok(val) => {
+                let body = serde_json::to_vec(&val).unwrap_or_else(|_| b"{}".to_vec());
+                return write_bytes_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &body,
+                    "",
+                )
+                .await;
+            }
+            Err(_) => {
+                return write_bytes_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "application/json",
+                    br#"{"supported":true,"text":"","lines":[]}"#,
+                    "",
+                )
+                .await;
+            }
+        }
+    }
+
     if let Some(enc_id) = path_only.strip_prefix("/cover/") {
         let book_id = urlencoding::decode(enc_id).unwrap_or_default();
         let cover_path = {
@@ -973,6 +1055,149 @@ async fn handle_conn(
         return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "").await;
     }
 
+    if let Some(enc_id) = path_only.strip_prefix("/legado-manifest/") {
+        let tok = parse_query_param(query, "token").unwrap_or_default();
+        if tok != expected_token {
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+        }
+        let book_id = urlencoding::decode(enc_id).unwrap_or_default();
+        let manifest_res: Result<serde_json::Value, (&'static str, &'static str)> = {
+            let db = book_db.lock();
+            match db.get_book(&book_id) {
+                Ok(None) => Err(("404 Not Found", "书架中未找到该书记录")),
+                Ok(Some(book)) if book.format != "legado" => {
+                    Err(("400 Bad Request", "该书不是网络书源书籍"))
+                }
+                Ok(Some(book)) => match crate::book_source::db::get_serial_meta(&db, &book_id) {
+                    None => Err(("404 Not Found", "缺少网络书源元数据，请重新搜索加入书架或换源")),
+                    Some(meta) => match crate::book_source::db::list_chapters_meta(&db, &book_id) {
+                        Err(_) => Err(("500 Internal Server Error", "读取网络书源目录缓存失败")),
+                        Ok(chaps) if chaps.is_empty() => {
+                            Err(("404 Not Found", "当前书源目录为空，请点击顶栏书源胶囊切换书源"))
+                        }
+                        Ok(chaps) => Ok(serde_json::json!({
+                            "bookId": book.id,
+                            "title": book.title,
+                            "author": book.author,
+                            "sourceName": meta.source_name,
+                            "chapters": chaps.iter().map(|c| serde_json::json!({
+                                "idx": c.chapter_idx,
+                                "title": c.title,
+                                "cached": c.cached,
+                            })).collect::<Vec<_>>(),
+                        })),
+                    },
+                },
+                Err(_) => Err(("500 Internal Server Error", "读取书架记录失败")),
+            }
+        };
+        match manifest_res {
+            Ok(val) => {
+                let body = val.to_string();
+                return write_bytes_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    body.as_bytes(),
+                    "Cache-Control: no-store\r\n",
+                )
+                .await;
+            }
+            Err((status, msg)) => {
+                return write_bytes_response(
+                    &mut stream,
+                    status,
+                    "text/plain; charset=utf-8",
+                    msg.as_bytes(),
+                    "Cache-Control: no-store\r\n",
+                )
+                .await;
+            }
+        }
+    }
+
+    if let Some(rest) = path_only.strip_prefix("/legado-chapter/") {
+        let tok = parse_query_param(query, "token").unwrap_or_default();
+        if tok != expected_token {
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+        }
+        if let Some((enc_id, idx_str)) = rest.rsplit_once('/') {
+            let book_id = urlencoding::decode(enc_id).unwrap_or_default().to_string();
+            if let Ok(ch_idx) = idx_str.parse::<i64>() {
+                let cached = {
+                    let db = book_db.lock();
+                    crate::book_source::db::get_chapter_body(&db, &book_id, ch_idx)
+                        .ok()
+                        .flatten()
+                        .map(|(_, _, h)| h)
+                        .filter(|h| !h.is_empty())
+                };
+                if let Some(html) = cached {
+                    return write_bytes_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/xhtml+xml; charset=utf-8",
+                        html.as_bytes(),
+                        "Cache-Control: no-store\r\n",
+                    )
+                    .await;
+                }
+                if let Ok(state) = crate::state::SipState::global() {
+                    match crate::book_source::fetch_and_render_chapter(
+                        &state,
+                        &book_id,
+                        ch_idx,
+                        false,
+                        crate::book_source::net::ExecutionIntent::InteractiveUser,
+                    )
+                    .await
+                    {
+                        Ok((_, html)) => {
+                            let bid_bg = book_id.clone();
+                            let next_idx = ch_idx + 1;
+                            tokio::spawn(async move {
+                                if let Ok(st) = crate::state::SipState::global() {
+                                    let _ = crate::book_source::fetch_and_render_chapter(
+                                        &st,
+                                        &bid_bg,
+                                        next_idx,
+                                        false,
+                                        crate::book_source::net::ExecutionIntent::BackgroundPrefetch,
+                                    )
+                                    .await;
+                                }
+                            });
+                            return write_bytes_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/xhtml+xml; charset=utf-8",
+                                html.as_bytes(),
+                                "Cache-Control: no-store\r\n",
+                            )
+                            .await;
+                        }
+                        Err(e) => {
+                            let fallback = crate::book_source::solidify::render_canonical_chapter_xhtml(
+                                ch_idx as usize,
+                                "本章加载失败",
+                                &[format!("当前书源暂时无法加载：{e}。可点击阅读器顶栏书源胶囊一键换源。")],
+                            );
+                            return write_bytes_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/xhtml+xml; charset=utf-8",
+                                fallback.as_bytes(),
+                                "Cache-Control: no-store\r\n",
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+        }
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Chapter not found", "").await;
+    }
+
     if let Some(enc_id) = path_only.strip_prefix("/book/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
@@ -984,6 +1209,16 @@ async fn handle_conn(
             db.get_book(&book_id).ok().flatten()
         };
         if let Some(book) = book_opt {
+            if book.format == "legado" {
+                return write_bytes_response(
+                    &mut stream,
+                    "409 Conflict",
+                    "text/plain; charset=utf-8",
+                    "网络书源书籍请通过 /legado-manifest/ 协议读取".as_bytes(),
+                    "Cache-Control: no-store\r\n",
+                )
+                .await;
+            }
             let mime = match book.format.as_str() {
                 "pdf" => "application/pdf",
                 "epub" => "application/epub+zip",
@@ -1062,12 +1297,12 @@ async fn handle_conn(
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
         }
         let target_url = parse_query_param(query, "url").unwrap_or_default();
-        let Some(referer) = allowed_proxy_referer(&target_url) else {
+        let Some((dyn_referer, http)) = proxy_connection(&book_db, &target_url, true).await else {
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "").await;
         };
+        let referer = dyn_referer.as_str();
         let is_head = method.eq_ignore_ascii_case("HEAD");
         let origin = referer.trim_end_matches('/');
-        let http = crate::http_client::stream_client();
         let mut req = if is_head {
             http.head(&target_url)
         } else {
@@ -1171,11 +1406,11 @@ async fn handle_conn(
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
         }
         let target_url = parse_query_param(query, "url").unwrap_or_default();
-        let Some(referer) = allowed_proxy_referer(&target_url) else {
+        let Some((dyn_referer, http)) = proxy_connection(&book_db, &target_url, false).await else {
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "").await;
         };
+        let referer = dyn_referer.as_str();
         let origin = referer.trim_end_matches('/');
-        let http = crate::http_client::client();
         let req = http
             .get(&target_url)
             .header("User-Agent", MAC_SAFARI_UA)
@@ -1191,8 +1426,8 @@ async fn handle_conn(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("image/jpeg")
                     .to_string();
-                match resp.bytes().await {
-                    Ok(bytes) if bytes.len() <= 8 * 1024 * 1024 => {
+                match crate::book_source::transport::read_limited(resp, 8 * 1024 * 1024).await {
+                    Ok(bytes) => {
                         return write_bytes_response(
                             &mut stream,
                             "200 OK",
@@ -1293,6 +1528,10 @@ mod tests {
         assert_eq!(
             allowed_proxy_referer("https://picx.zhimg.com/v2-abc_r.jpg"),
             Some("https://www.zhihu.com/")
+        );
+        assert_eq!(
+            allowed_proxy_referer("https://image.xyzcdn.net/test.jpg"),
+            Some("https://www.xiaoyuzhoufm.com/")
         );
         assert_eq!(
             allowed_proxy_referer("https://i.redd.it/demo.png"),
@@ -1427,5 +1666,139 @@ mod tests {
         assert!(range_resp.contains("Content-Type: video/mp4\r\n"), "range: {range_resp}");
         assert!(range_resp.contains("Content-Range: bytes 0-15/19\r\n"), "range: {range_resp}");
         assert!(range_resp.ends_with("\r\n\r\n0123456789abcdef"), "range: {range_resp}");
+    }
+
+    #[test]
+    fn source_proxy_requires_enabled_exact_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = BookDb::open(&dir.path().join("books.db"), dir.path()).unwrap();
+        let url = "https://novels.example.org";
+        let source = crate::book_source::schema::LegadoBookSource {
+            book_source_url: url.into(),
+            book_source_name: "合成书源".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        crate::book_source::db::upsert_sources(&db, &[source], "").unwrap();
+        let matches = |raw| source_proxy_origin(&db, &reqwest::Url::parse(raw).unwrap()).is_some();
+        assert!(matches("https://novels.example.org/cover"));
+        assert!(!matches("http://novels.example.org"));
+        assert!(!matches("https://novels.example.org:444"));
+        assert!(!matches("https://other.example.org"));
+        crate::book_source::db::set_source_enabled(&db, url, false).unwrap();
+        assert!(!matches(url));
+    }
+
+    #[test]
+    fn legado_manifest_and_book_route_guards() {
+        let dir = std::env::temp_dir().join(format!("sip-legado-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Mutex::new(BookDb::open(&dir.join("books.db"), &dir).unwrap()));
+
+        let make_item = |id: &str, title: &str| crate::book_db::BookItem {
+            id: id.to_string(),
+            file_path: String::new(),
+            file_name: format!("{title}.legado"),
+            format: "legado".to_string(),
+            file_size: 0,
+            file_hash: String::new(),
+            title: title.to_string(),
+            author: "作者".to_string(),
+            language: "zh-CN".to_string(),
+            cover_path: None,
+            status: "unread".to_string(),
+            progress_fraction: 0.0,
+            last_cfi: String::new(),
+            last_page: 1,
+            total_pages: 1,
+            current_chapter: "第1章".to_string(),
+            reading_seconds: 0,
+            is_starter: false,
+            starter_id: None,
+            linked_only: false,
+            source_tag: "book_source".to_string(),
+            added_at: 1,
+            last_read_at: 1,
+            highlight_count: 0,
+            description: String::new(),
+            tags: "网络书源".to_string(),
+            publisher: "阅友小说".to_string(),
+            isbn: String::new(),
+            rating: 0.0,
+            audio_path: String::new(),
+            sync_status: String::new(),
+            remote_path: String::new(),
+            meta_updated_at: 1,
+            serial_meta: None,
+        };
+
+        {
+            let g = db.lock();
+            g.upsert_book(&make_item("net:bd809853cd8971b9", "极品赘婿")).unwrap();
+            g.conn().execute(
+                "INSERT INTO legado_books (book_id, active_source_url, source_name, book_url, total_chapters)
+                 VALUES (?1, ?2, ?3, ?4, 1)",
+                rusqlite::params!["net:bd809853cd8971b9", "http://m.suixkan.com", "阅友小说", "http://m.suixkan.com/b/1.html"],
+            ).unwrap();
+            g.conn().execute(
+                "INSERT INTO legado_chapters (book_id, chapter_idx, title, chapter_url)
+                 VALUES (?1, 0, ?2, ?3)",
+                rusqlite::params!["net:bd809853cd8971b9", "第1章 尤物妻子，破碎婚姻", "http://m.suixkan.com/b/1/1.html"],
+            ).unwrap();
+
+            g.upsert_book(&make_item("net:nometa", "缺元数据")).unwrap();
+
+            g.upsert_book(&make_item("net:nochaps", "空目录")).unwrap();
+            g.conn().execute(
+                "INSERT INTO legado_books (book_id, active_source_url, source_name, book_url, total_chapters)
+                 VALUES (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params!["net:nochaps", "http://m.suixkan.com", "阅友小说", "http://m.suixkan.com/b/2.html"],
+            ).unwrap();
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (ok_resp, conflict_resp, nometa_resp, nochaps_resp) = rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let roots = Arc::new(Mutex::new(Vec::new()));
+
+            async fn do_get(
+                listener: &TcpListener,
+                addr: std::net::SocketAddr,
+                db: Arc<Mutex<BookDb>>,
+                roots: Arc<Mutex<Vec<String>>>,
+                data_dir: PathBuf,
+                path: &str,
+            ) -> String {
+                let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+                let mut client = TcpStream::connect(addr).await.unwrap();
+                let (server_stream, _) = listener.accept().await.unwrap();
+                let srv = tokio::spawn(async move {
+                    handle_conn(server_stream, db, "tok", roots, data_dir).await.unwrap();
+                });
+                client.write_all(req.as_bytes()).await.unwrap();
+                let mut buf = Vec::new();
+                client.read_to_end(&mut buf).await.unwrap();
+                srv.await.unwrap();
+                String::from_utf8_lossy(&buf).into_owned()
+            }
+
+            let ok = do_get(&listener, addr, Arc::clone(&db), Arc::clone(&roots), dir.clone(), "/legado-manifest/net%3Abd809853cd8971b9?token=tok").await;
+            let conflict = do_get(&listener, addr, Arc::clone(&db), Arc::clone(&roots), dir.clone(), "/book/net%3Abd809853cd8971b9?token=tok").await;
+            let nometa = do_get(&listener, addr, Arc::clone(&db), Arc::clone(&roots), dir.clone(), "/legado-manifest/net%3Anometa?token=tok").await;
+            let nochaps = do_get(&listener, addr, Arc::clone(&db), Arc::clone(&roots), dir.clone(), "/legado-manifest/net%3Anochaps?token=tok").await;
+            (ok, conflict, nometa, nochaps)
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok_resp.starts_with("HTTP/1.1 200 OK\r\n"), "ok: {ok_resp}");
+        assert!(ok_resp.contains("极品赘婿"), "ok body: {ok_resp}");
+        assert!(conflict_resp.starts_with("HTTP/1.1 409 Conflict\r\n"), "conflict: {conflict_resp}");
+        assert!(conflict_resp.contains("网络书源书籍请通过 /legado-manifest/ 协议读取"), "conflict body: {conflict_resp}");
+        assert!(nometa_resp.starts_with("HTTP/1.1 404 Not Found\r\n"), "nometa: {nometa_resp}");
+        assert!(nometa_resp.contains("缺少网络书源元数据"), "nometa body: {nometa_resp}");
+        assert!(nochaps_resp.starts_with("HTTP/1.1 404 Not Found\r\n"), "nochaps: {nochaps_resp}");
+        assert!(nochaps_resp.contains("当前书源目录为空"), "nochaps body: {nochaps_resp}");
     }
 }

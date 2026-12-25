@@ -1,6 +1,6 @@
 /**
- * [INPUT]: transcribe.cpp 0.6.0 的 C 接口、Q8_0 权重和待识别音频。
- * [OUTPUT]: 以原生词时间切分字幕。对高 token 密度语种（中日韩越阿）自适应收紧切片窗口（16–22s），对超长/截断/重复分段（17/18/19）按静音谷递归二分恢复，过短片段（21）自动跳过。按 SubCast 子进程协议输出语言、进度和带时间的句子。
+ * [INPUT]: transcribe.cpp 0.6.0 的 C 接口、Q8_0 权重和待识别音频（macOS arm64 / Windows x64）。
+ * [OUTPUT]: 以原生词时间切分字幕。Windows 下通过 SetDllDirectoryW 注册运行时目录并按 UTF-8 传路径（支持 TRANSCRIBE_BACKENDS=cpu 回退）。对高 token 密度语种（中日韩越阿）自适应收紧切片窗口（16–22s），对超长/截断/重复分段（17/18/19）按静音谷递归二分恢复，过短片段（21）自动跳过。按 SubCast 子进程协议输出语言、进度和带时间的句子。
  * [POS]: 分段前检查暂停标记。一次任务共用一个模型会话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -122,17 +122,36 @@ impl Drop for Decoder {
     }
 }
 
+#[cfg(windows)]
+fn prepare_windows_dll_search(root: &Path, dll_path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{Win32::System::LibraryLoader::SetDllDirectoryW, core::PCWSTR};
+    asr::place_runtime(dll_path);
+    let wide: Vec<u16> = root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // Plain Library::new resolves sibling DLLs (ggml*.dll) and backend plugins via SetDllDirectoryW.
+    unsafe { SetDllDirectoryW(PCWSTR(wide.as_ptr())) }?;
+    Ok(())
+}
+
 impl Decoder {
     fn open(model: &Path) -> Result<Self> {
         let data_dir = crate::state::sip_data_dir()?;
-        let root = crate::cohere::runtime_dir(&data_dir);
-        let dylib_path = root.join("libtranscribe.dylib");
+        let root = crate::cohere::strip_verbatim_prefix(&crate::cohere::runtime_dir(&data_dir));
+        let model = crate::cohere::strip_verbatim_prefix(model);
+        let dylib_path = root.join(crate::cohere::runtime_library_name());
         ensure!(
             dylib_path.is_file(),
             "缺少 Cohere 引擎组件，请在设置中重新下载或联网转写以自动补全"
         );
-        let path = CString::new(root.as_os_str().as_encoded_bytes())?;
-        let weights = CString::new(model.as_os_str().as_encoded_bytes())?;
+        #[cfg(windows)]
+        prepare_windows_dll_search(&root, &dylib_path)?;
+        // transcribe-path.h expects UTF-8 paths on Windows (converts via std::filesystem::u8path).
+        let path = CString::new(root.to_string_lossy().as_bytes())?;
+        let weights = CString::new(model.to_string_lossy().as_bytes())?;
         // 所有符号都来自按需校验缓存的签名版本。参数在调用期间存活。成功后才接管会话。
         unsafe {
             let lib = Library::new(&dylib_path)?;
@@ -156,6 +175,11 @@ impl Decoder {
             lib.get::<unsafe extern "C" fn(*mut Session)>(b"transcribe_session_params_init")?(
                 &mut session,
             );
+            if std::env::var("TRANSCRIBE_BACKENDS")
+                .is_ok_and(|v| v.trim().eq_ignore_ascii_case("cpu"))
+            {
+                load.backend = 1;
+            }
             session.threads =
                 std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 6) as i32);
             let free = *lib.get::<Free>(b"transcribe_session_free")?;
@@ -227,7 +251,13 @@ impl Decoder {
     fn format_error(&self, rc: i32) -> String {
         match rc {
             STATUS_OUT_OF_MEMORY => format!("Cohere 内存不足（{rc}）"),
-            STATUS_BACKEND_ERROR => format!("Cohere Metal 加速后端错误（{rc}）"),
+            STATUS_BACKEND_ERROR => {
+                if cfg!(target_os = "macos") {
+                    format!("Cohere Metal 加速后端错误（{rc}）")
+                } else {
+                    format!("Cohere 加速后端错误（{rc}）")
+                }
+            }
             STATUS_UNSUPPORTED_LANGUAGE => format!("Cohere 不支持所选语言（{rc}）"),
             _ => {
                 let detail = self.status_string.and_then(|f| unsafe {
@@ -609,6 +639,32 @@ pub fn main(audio: &str, model: &str, lang: &str, marker: &str) -> i32 {
         return 1;
     }
     0
+}
+
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+pub(crate) fn probe_runtime_abi(root: &Path) -> Result<i32> {
+    let root = crate::cohere::strip_verbatim_prefix(root);
+    let dll_path = root.join(crate::cohere::runtime_library_name());
+    ensure!(dll_path.is_file(), "missing {}", dll_path.display());
+    prepare_windows_dll_search(&root, &dll_path)?;
+    let path_c = CString::new(root.to_string_lossy().as_bytes())?;
+    unsafe {
+        let lib = Library::new(&dll_path)?;
+        let size = lib.get::<unsafe extern "C" fn(i32) -> usize>(b"transcribe_abi_struct_size")?;
+        ensure!(
+            size(0) == size_of::<Load>()
+                && size(1) == size_of::<Session>()
+                && size(2) == size_of::<Run>()
+                && size(7) == size_of::<Word>(),
+            "Cohere ABI struct size mismatch"
+        );
+        let init_backends =
+            lib.get::<unsafe extern "C" fn(*const c_char) -> i32>(b"transcribe_init_backends")?;
+        let rc = init_backends(path_c.as_ptr());
+        ensure!(rc == STATUS_OK, "transcribe_init_backends failed ({rc})");
+        let device_count = lib.get::<unsafe extern "C" fn() -> i32>(b"transcribe_device_count")?;
+        Ok(device_count())
+    }
 }
 
 #[cfg(test)]

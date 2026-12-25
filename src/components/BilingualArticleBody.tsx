@@ -30,13 +30,15 @@ import {
   type TranslatableBlock,
 } from "../utils/bilingual";
 import { applyDifficultWordsToDocument } from "../utils/difficultWords";
-import { applyHighlightsToDocument } from "../utils/textHighlights";
+import { normalizeText } from "../utils/highlightAnchor";
+import { applyHighlightsToDocument, extractDocumentPlainText } from "../utils/textHighlights";
 import { activeThemePalette } from "../utils/tokens";
 
 export interface BilingualArticleBodyProps {
   rawHtml: () => string;
   format?: () => BilingualSourceFormat;
   baseUrl?: () => string | null;
+  origPlainText?: () => string;
   translations: () => Record<string, string>;
   mode: () => BilingualDisplayMode;
   order: () => BilingualOrder;
@@ -51,6 +53,9 @@ export interface BilingualArticleBodyProps {
   contextMenu: () => TextViewProps["contextMenu"];
   onSelectionChange: TextViewProps["onSelectionChange"];
   onContextMenuSelect: TextViewProps["onContextMenuSelect"];
+  onRegisterBlockSelectForTest?: (
+    fn: (blockIdx: number, e: { text: string; start?: number | null; dragging: boolean }) => void
+  ) => void;
 }
 
 export interface PreparedBilingualItem {
@@ -238,6 +243,29 @@ export function buildUnifiedBilingualDocument(
   return { blocks };
 }
 
+export function computeBilingualBlockOffsets(
+  blockPlainTexts: readonly string[],
+  origPlainText?: string
+): number[] {
+  const origNorm = origPlainText ? normalizeText(origPlainText) : "";
+  const offsets: number[] = [];
+  let cursor = 0;
+  for (const rawBlock of blockPlainTexts) {
+    const blockNorm = normalizeText(rawBlock);
+    if (origNorm && blockNorm) {
+      const found = origNorm.indexOf(blockNorm, cursor);
+      if (found >= 0) {
+        offsets.push(found);
+        cursor = found + blockNorm.length;
+        continue;
+      }
+    }
+    offsets.push(cursor);
+    cursor += blockNorm.length + 1;
+  }
+  return offsets;
+}
+
 export function BilingualArticleBody(props: BilingualArticleBodyProps) {
   const revealedMap = signal<Record<number, boolean>>({});
 
@@ -274,6 +302,29 @@ export function BilingualArticleBody(props: BilingualArticleBodyProps) {
 
   const blockItems = () => preparedState().items;
   const allImages = () => preparedState().allImages;
+
+  // Map each split-layout block's local selection offset back to full-document original coordinates
+  // so repeated opening phrases across separate <TextView> blocks never collide at offset 0.
+  const blockStartOffsets = computed<number[]>(() =>
+    computeBilingualBlockOffsets(
+      blockItems().map((item) => extractDocumentPlainText(item.preparedDoc)),
+      props.origPlainText?.()
+    )
+  );
+
+  function makeBlockSelectionHandler(blockIdx: number): TextViewProps["onSelectionChange"] {
+    return (e) => {
+      const cb = props.onSelectionChange;
+      if (!cb) return;
+      if (e.dragging || !e.text.trim() || e.start == null) {
+        cb(e);
+        return;
+      }
+      const baseOffset = blockStartOffsets()[blockIdx] ?? 0;
+      cb({ ...e, start: baseOffset + e.start });
+    };
+  }
+  props.onRegisterBlockSelectForTest?.((idx, e) => makeBlockSelectionHandler(idx)?.(e));
 
   const isZhFirst = () => props.order() === "zh-first";
   const zhFont = () => {
@@ -360,7 +411,7 @@ export function BilingualArticleBody(props: BilingualArticleBodyProps) {
           selectable
           links="open"
           contextMenu={props.contextMenu()}
-          onSelectionChange={props.onSelectionChange}
+          onSelectionChange={makeBlockSelectionHandler(idx)}
           onContextMenuSelect={props.onContextMenuSelect}
           styles={mergedTextStyles()}
           class="text-foreground"
@@ -411,11 +462,12 @@ export function BilingualArticleBody(props: BilingualArticleBodyProps) {
 
                   <View style={isZhFirst() && Boolean(zh()) ? { opacity: 0.72 } : undefined}>
                     <TextView
+                      testID={`bilingual-blur-orig-${i}`}
                       document={blockDoc()}
                       selectable
                       links="open"
                       contextMenu={props.contextMenu()}
-                      onSelectionChange={props.onSelectionChange}
+                      onSelectionChange={makeBlockSelectionHandler(i)}
                       onContextMenuSelect={props.onContextMenuSelect}
                       onImagePress={({ image }) =>
                         openDocumentImageLightbox(allImages(), image.src, props.baseUrl?.())

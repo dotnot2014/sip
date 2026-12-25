@@ -49,6 +49,15 @@ import {
   type YoutubeStreamMode,
 } from "../utils/youtubePlayer";
 import { mediaSurface, playerAction, subtitleAt } from "../store/playback";
+import {
+  consumeEpisodeHandoff,
+  globalAudioPlaying,
+  globalAudioTime,
+  globalEpisode,
+  handoffEpisodeToMiniPlayer,
+  isGlobalEpisodeActive,
+  stopGlobalEpisode,
+} from "../store/globalAudio";
 import { MEDIA_RATES, RateMenu, SeekBar, VolumeMenu } from "./PlaybackControls";
 import { sipApi } from "../api/client";
 import {
@@ -342,7 +351,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
         break;
       }
       case "larger":case "smaller":
-        void updateSipTypography({subtitleFontSize:Math.max(12,Math.min(24,subFontSize()+(action==="larger"?1:-1)))});
+        void updateSipTypography({subtitleFontSize:Math.max(12,Math.min(32,subFontSize()+(action==="larger"?1:-1)))});
         break;
       case "captions":
         void updateSipTypography({subtitleMode:subMode()==="bilingual"?"zh":subMode()==="zh"?"en":"bilingual",videoSubtitleOverlay:true});
@@ -389,7 +398,15 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       embedBufferTimer=undefined;
     }
   }
+  let handoffAutoPlayTimer: ReturnType<typeof setTimeout> | undefined;
+  function clearHandoffAutoPlayTimer() {
+    if (handoffAutoPlayTimer !== undefined) {
+      clearTimeout(handoffAutoPlayTimer);
+      handoffAutoPlayTimer = undefined;
+    }
+  }
   function clearAllMediaTimers(){
+    clearHandoffAutoPlayTimer();
     clearNativeStallTimer();
     clearNativeWatchTimer();
     clearNativeExpiryTimer();
@@ -597,9 +614,23 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
     if (lastLoadedVideoId && resolvingStream()) {
       void sipApi.cancelAiJob({ requestId: `yt-stream:${lastLoadedVideoId}` }).catch(() => {});
     }
+    const det = untracked(() => activeEpisodeDetail());
+    const shouldHandoff = Boolean(
+      !untracked(() => paused()) &&
+      audioPlayer &&
+      det &&
+      !det.episode.videoId &&
+      (det.episode.audioUrl || det.study?.audioPath)
+    );
+    const handoffSec = shouldHandoff ? untracked(() => currentTime()) : 0;
+    const handoffDur = shouldHandoff ? untracked(() => duration()) : 0;
+    const handoffRate = shouldHandoff ? untracked(() => rate()) : 1;
     persistPosition(true);
     disposeAudio();
     playRequestId++;
+    if (shouldHandoff && det) {
+      handoffEpisodeToMiniPlayer(det, handoffSec, handoffDur, handoffRate);
+    }
   });
 
   // Reset media state on episode change & silently check official/shared transcript like SubCast
@@ -647,10 +678,39 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       audioError.set(null);
       nativeVideoError.set(null);
       embedWebViewRef = undefined;
-      savedPosition=det?.episode.progress ?? 0;
+      let handoffPos: number | null = null;
+      let handoffAutoPlay = false;
+      if (id) {
+        const consumed = untracked(() => consumeEpisodeHandoff(id));
+        if (consumed) {
+          handoffPos = consumed.seconds;
+          handoffAutoPlay = consumed.autoPlay;
+        } else if (untracked(() => globalEpisode()?.id) === id) {
+          handoffPos = untracked(() => globalAudioTime());
+          handoffAutoPlay = untracked(() => globalAudioPlaying());
+          untracked(() => stopGlobalEpisode({ silent: true }));
+        }
+      }
+      savedPosition = handoffPos !== null ? handoffPos : (det?.episode.progress ?? 0);
       currentTime.set(savedPosition);playhead.set(savedPosition);
       duration.set(det?.episode.duration ?? 0);
-      embedStartSec.set(Math.floor(det?.episode.progress ?? 0));
+      embedStartSec.set(Math.floor(savedPosition));
+      if (handoffAutoPlay && id && det) {
+        const targetId = id;
+        const targetSec = savedPosition;
+        const isPlayableAudio = !det.episode.videoId && Boolean(det.episode.audioUrl || det.study?.audioPath);
+        const isPlayableVideo = Boolean(det.episode.videoId);
+        if (isPlayableAudio || isPlayableVideo) {
+          clearHandoffAutoPlayTimer();
+          handoffAutoPlayTimer = setTimeout(() => {
+            handoffAutoPlayTimer = undefined;
+            if (lastLoadedId === targetId && untracked(() => paused()) && !audioPlayer) {
+              if (isPlayableVideo && targetSec > 0) seekTo(targetSec);
+              else togglePlay();
+            }
+          }, 0);
+        }
+      }
       notesOpen.set(false);
       enginePickerOpen.set(false);
       moreMenuOpen.set(false);
@@ -1038,7 +1098,11 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   function togglePlay() {
     const ep = activeEpisodeDetail()?.episode;
     if (!ep) return;
+    clearHandoffAutoPlayTimer();
     listening.cancelResume();
+    if (paused() && isGlobalEpisodeActive()) {
+      stopGlobalEpisode();
+    }
     if (ep.videoId && videoMode() === "embed") {
       if (embedError()) {
         embedError.set(null);
@@ -1121,7 +1185,11 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
         void p
           .play()
           .then(() => {
-            if (req !== playRequestId || paused()) {
+            if (req !== playRequestId) {
+              if (paused() && p === audioPlayer) p.pause();
+              return;
+            }
+            if (paused()) {
               if (p === audioPlayer) p.pause();
               return;
             }
@@ -1151,6 +1219,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   }
 
   function seekTo(seconds: number) {
+    clearHandoffAutoPlayTimer();
     const dur = duration();
     const sec = Math.max(0, dur > 0 ? Math.min(dur, seconds) : seconds);
     currentTime.set(sec);playhead.set(sec);
@@ -1190,7 +1259,11 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       void p
         .play()
         .then(() => {
-          if (req !== playRequestId || paused()) {
+          if (req !== playRequestId) {
+            if (paused() && p === audioPlayer) p.pause();
+            return;
+          }
+          if (paused()) {
             if (p === audioPlayer) p.pause();
             return;
           }
@@ -1437,7 +1510,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                 style={{
                   pointerEvents: "auto",
                   backgroundColor: subLook() === "box" ? "rgba(12, 11, 10, 0.78)" : "transparent",
-                  maxWidth: mediaFullscreen() ? 860 : 620,
+                  maxWidth: mediaFullscreen() ? 920 : 720,
                 }}
               >
                 <If when={zhFirst() && subMode() !== "en" && Boolean(displaySubtitle()?.zh)}>
@@ -1458,7 +1531,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                             ? subFontSize() + 5
                             : subFontSize();
                       return isEn()
-                        ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 32)
+                        ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 38)
                         : base;
                     };
                     const lineHeight = () => Math.round(finalOrigSize() * 1.4);
@@ -2450,7 +2523,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                         class="ml-1 rounded-md border border-border bg-secondary px-2 py-0.5 hover:opacity-85 active:opacity-75"
                       >
                         <Text class="text-[11px] font-medium text-sip-accent">
-                          ← 返回发现
+                          {previewSession()?.returnLabel ? `← ${previewSession()!.returnLabel}` : "← 返回发现"}
                         </Text>
                       </View>
                     </If>

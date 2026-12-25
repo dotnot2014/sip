@@ -1,6 +1,6 @@
 /**
  * [INPUT]: book_import 接收本地书籍。desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
- * [OUTPUT]: 字体入库由 book_fonts 提供。exports local book/cover importers, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
+ * [OUTPUT]: 拒绝持久化纯白封面。字体入库由 book_fonts 提供。exports local book/cover importers, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,6 +25,9 @@ pub fn save_book_cover_data_url(state: &SipState, book_id: &str, data_url: &str)
     let bytes = B64.decode(b64)?;
     if bytes.len() < 120 {
         return Ok(json!({ "ok": false }));
+    }
+    if crate::book_extract::is_blank_white_image_bytes(&bytes) {
+        return Ok(json!({ "ok": false, "reason": "blank_cover" }));
     }
     let db = state.book_db.lock();
     let cp = db
@@ -568,8 +571,195 @@ pub fn list_system_voices() -> Value {
 }
 
 #[cfg(target_os = "macos")]
+const MACOS_FILTERED_VOICES: &[&str] = &[
+    "Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News",
+    "Jester", "Junior", "Kathy", "Organ", "Ralph", "Superstar", "Trinoids", "Whisper",
+    "Wobble", "Zarvox", "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy",
+    "Shelley",
+];
+
+#[cfg(target_os = "macos")]
+fn voice_base_key(name: &str) -> String {
+    name.replace("(Premium)", "")
+        .replace("(Enhanced)", "")
+        .replace("(Compact)", "")
+        .trim()
+        .to_lowercase()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_friendly_voice_name(name: &str, lang: &str, quality: &str) -> String {
+    let lower = name.to_lowercase();
+    let region = if lang.starts_with("zh_CN") || lang.starts_with("zh-CN") {
+        "普通话"
+    } else if lang.starts_with("zh_TW") || lang.starts_with("zh-TW") {
+        "台湾国语"
+    } else if lang.starts_with("zh_HK") || lang.starts_with("zh-HK") {
+        "粤语"
+    } else if lang.starts_with("ja") {
+        "日语"
+    } else {
+        "英文"
+    };
+    let tag = match quality {
+        "premium" => "自然",
+        "enhanced" => "增强",
+        _ => "标准",
+    };
+    if lower.contains("yue") && lang.starts_with("zh") {
+        return format!("{region} · 悦（{tag}女声）");
+    }
+    if lower.contains("lilian") {
+        return format!("{region} · 丽莲（{tag}女声）");
+    }
+    if lower.contains("han") && lang.starts_with("zh") {
+        return format!("{region} · 翰（{tag}男声）");
+    }
+    if lower.contains("linfei") {
+        return format!("{region} · 林菲（Siri 自然女声）");
+    }
+    if lower.contains("yu-shu") || lower.contains("yushu") {
+        return format!("{region} · 雨舒（Siri {tag}女声）");
+    }
+    if lower.contains("li-mu") || lower.contains("limu") {
+        return format!("{region} · 李牧（Siri {tag}男声）");
+    }
+    if lower.contains("shufen") {
+        return format!("{region} · 淑芬（自然女声）");
+    }
+    if lower.contains("tingting") {
+        return format!("{region} · 婷婷（{tag}女声）");
+    }
+    if lower.contains("meijia") {
+        return format!("{region} · 美佳（{tag}女声）");
+    }
+    if lower.contains("sinji") {
+        return format!("{region} · 善怡（{tag}女声）");
+    }
+    if lower.contains("lili") {
+        return format!("{region} · 莉莉（{tag}女声）");
+    }
+    if lower.contains("samantha") {
+        return format!("{region} · 萨曼莎（{tag}女声）");
+    }
+    if lower.contains("daniel") {
+        return format!("{region} · 丹尼尔（{tag}男声）");
+    }
+    if lower.contains("zoe") {
+        return format!("{region} · 佐伊（{tag}女声）");
+    }
+    if lower.contains("evan") {
+        return format!("{region} · 埃文（{tag}男声）");
+    }
+    if lower.contains("nora") {
+        return format!("{region} · 诺拉（{tag}女声）");
+    }
+    let clean = name
+        .replace(" (Premium)", "")
+        .replace(" (Enhanced)", "")
+        .replace(" (Compact)", "")
+        .trim()
+        .to_string();
+    format!("{region} · {clean}（{tag}）")
+}
+
+#[cfg(target_os = "macos")]
+fn is_filtered_macos_voice(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if lower.contains("eloquence") || lower.contains("super-compact") {
+        return true;
+    }
+    let base = voice_base_key(name);
+    MACOS_FILTERED_VOICES.iter().any(|n| {
+        let nl = n.to_lowercase();
+        base == nl || lower.starts_with(&format!("{nl} ("))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn quality_rank(quality: &str) -> u8 {
+    match quality {
+        "premium" => 0,
+        "enhanced" => 1,
+        _ => 2,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn lang_rank(lang: &str) -> u8 {
+    if lang.starts_with("zh_CN") || lang.starts_with("zh-CN") {
+        0
+    } else if lang.starts_with("zh_TW") || lang.starts_with("zh-TW") {
+        1
+    } else if lang.starts_with("zh_HK") || lang.starts_with("zh-HK") {
+        2
+    } else if lang.starts_with("en_US")
+        || lang.starts_with("en-US")
+        || lang.starts_with("en_GB")
+        || lang.starts_with("en-GB")
+    {
+        3
+    } else if lang.starts_with("en") {
+        4
+    } else if lang.starts_with("ja") {
+        5
+    } else {
+        6
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn curate_macos_voices(raw: Vec<(String, String, String)>) -> Vec<Value> {
+    let mut best: std::collections::HashMap<(String, String), (String, String, String, String)> =
+        std::collections::HashMap::new();
+    for (name, lang, sample) in raw {
+        if name.is_empty() || lang.is_empty() || is_filtered_macos_voice(&name) {
+            continue;
+        }
+        if !(lang.starts_with("zh") || lang.starts_with("en") || lang.starts_with("ja")) {
+            continue;
+        }
+        let quality = if name.contains("Premium") {
+            "premium"
+        } else if name.contains("Enhanced") {
+            "enhanced"
+        } else {
+            "standard"
+        };
+        let key = (lang.clone(), voice_base_key(&name));
+        let replace = match best.get(&key) {
+            None => true,
+            Some((_, _, existing_q, existing_name)) => {
+                (quality_rank(quality), &name) < (quality_rank(existing_q), existing_name)
+            }
+        };
+        if replace {
+            best.insert(key, (name, lang, quality.to_string(), sample));
+        }
+    }
+    let mut list: Vec<_> = best.into_values().collect();
+    list.sort_by(|a, b| {
+        (lang_rank(&a.1), quality_rank(&a.2), &a.0)
+            .cmp(&(lang_rank(&b.1), quality_rank(&b.2), &b.0))
+    });
+    list.into_iter()
+        .map(|(name, lang, quality, sample)| {
+            let friendly = macos_friendly_voice_name(&name, &lang, &quality);
+            json!({
+                "id": name,
+                "name": name,
+                "friendlyName": friendly,
+                "lang": lang,
+                "quality": quality,
+                "sample": sample,
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
 pub fn list_system_voices() -> Value {
-    let mut voices = Vec::new();
+    let mut raw = Vec::new();
     if let Ok(out) = crate::desktop_process::command("say").args(["-v", "?"]).output() {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -585,24 +775,62 @@ pub fn list_system_voices() -> Value {
                 if name.is_empty() || lang.is_empty() {
                     continue;
                 }
-                let quality = if name.contains("Premium") {
-                    "premium"
-                } else if name.contains("Enhanced") {
-                    "enhanced"
-                } else {
-                    "standard"
-                };
-                voices.push(json!({
-                    "id": name,
-                    "name": name,
-                    "lang": lang,
-                    "quality": quality,
-                    "sample": parts.get(1).copied().unwrap_or("").trim(),
-                }));
+                let sample = parts.get(1).copied().unwrap_or("").trim();
+                raw.push((name.to_string(), lang.to_string(), sample.to_string()));
             }
         }
     }
-    json!({ "voices": voices })
+    json!({ "voices": curate_macos_voices(raw) })
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn sip_macos_set_tts_now_playing(
+        state: std::ffi::c_int,
+        title_utf8: *const std::ffi::c_char,
+        subtitle_utf8: *const std::ffi::c_char,
+        current_idx: std::ffi::c_int,
+        total_count: std::ffi::c_int,
+        rate: f64,
+    );
+}
+
+pub fn update_tts_now_playing(payload: &Value) -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        let state = match payload.get("state").and_then(Value::as_str).unwrap_or("stopped") {
+            "playing" => 1,
+            "paused" => 2,
+            _ => 0,
+        };
+        let title = payload
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Sip · 细品");
+        let subtitle = payload
+            .get("subtitle")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let current_idx = payload.get("index").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let total_count = payload.get("total").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let rate = payload.get("rate").and_then(Value::as_f64).unwrap_or(1.0);
+        if let (Ok(ctitle), Ok(csub)) = (CString::new(title), CString::new(subtitle)) {
+            unsafe {
+                sip_macos_set_tts_now_playing(
+                    state,
+                    ctitle.as_ptr(),
+                    csub.as_ptr(),
+                    current_idx,
+                    total_count,
+                    rate,
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = payload;
+    json!({ "ok": true })
 }
 
 pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Value> {
@@ -677,6 +905,24 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_voice_curation_filters_dedupes_and_labels() {
+        let curated = super::curate_macos_voices(vec![
+            ("Albert".into(), "en_US".into(), "".into()),
+            ("Eddy (Chinese (China mainland))".into(), "zh_CN".into(), "".into()),
+            ("Yue".into(), "zh_CN".into(), "".into()),
+            ("Yue (Premium)".into(), "zh_CN".into(), "".into()),
+            ("Samantha (Enhanced)".into(), "en_US".into(), "".into()),
+            ("Samantha".into(), "en_US".into(), "".into()),
+        ]);
+        assert_eq!(curated.len(), 2);
+        assert_eq!(curated[0]["id"], "Yue (Premium)");
+        assert_eq!(curated[0]["friendlyName"], "普通话 · 悦（自然女声）");
+        assert_eq!(curated[1]["id"], "Samantha (Enhanced)");
+        assert_eq!(curated[1]["friendlyName"], "英文 · 萨曼莎（增强女声）");
+    }
+
     #[test]
     fn windows_desktop_detects_only_matching_kindle_volumes() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on rusqlite, serde, serde_json, chrono, rss_db::{RssDb, HighlightItem}
- * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。
+ * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。复扫时保留浏览器的原定位和最新译文。旧文件缺少译文时沿用已存值。
  * [POS]: 显示名只在 Sip 内更新。目录、文件与来源 ID 保持不变。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -355,7 +355,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights
              WHERE source_id = ?1 AND deleted_at IS NULL
              ORDER BY position_order ASC, created_at ASC",
@@ -381,12 +382,59 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn upsert_external_highlight(&self, h: &HighlightItem) -> Result<()> {
+        // 管理块只可更新同一篇已有划线。手机或其他电脑带回的旧稿不能清除本机换译。
+        if h.external_id.starts_with("obs_managed:")
+            && let Some(previous) = self.get_highlight(&h.id)?
+        {
+            if previous.source_id != h.source_id {
+                return Ok(());
+            }
+            let (color, note) = crate::rss_db::clean_highlight_color_and_note(&h.color, &h.note);
+            // 旧版将多行显示为一行。外部编辑只改颜色时保留原换行。
+            let quote = if previous.quote_orig.replace('\n', " ") == h.quote_orig {
+                &previous.quote_orig
+            } else {
+                &h.quote_orig
+            };
+            let note = if previous.note.replace('\n', " ") == note {
+                &previous.note
+            } else {
+                &note
+            };
+            let browser = previous.external_id.starts_with("ext-hl:");
+            let translation = if h.quote_zh.is_empty() || (browser && !previous.quote_zh.is_empty())
+            {
+                &previous.quote_zh
+            } else {
+                &h.quote_zh
+            };
+            let anchor = if browser || h.anchor_json == "{}" {
+                &previous.anchor_json
+            } else {
+                &h.anchor_json
+            };
+            if previous.color == color
+                && *quote == previous.quote_orig
+                && *note == previous.note
+                && *translation == previous.quote_zh
+                && *anchor == previous.anchor_json
+            {
+                return Ok(());
+            }
+            self.conn().execute(
+                "UPDATE highlights SET color=?1, note=?2, quote_orig=?3, quote_zh=?4,
+                 anchor_json=?5 WHERE id=?6",
+                params![color, note, quote, translation, anchor, h.id],
+            )?;
+            return Ok(());
+        }
         if h.external_id.is_empty() {
             return self.insert_highlight(h);
         }

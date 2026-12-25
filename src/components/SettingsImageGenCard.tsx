@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore (unifiedSettings, notify), Icons, SipButton, SettingsSecretField
- * [OUTPUT]: exports SettingsImageGenCard for configuring conversational image generation engine (Volcengine Ark Seedream, custom OpenAI-compat/Jimeng API, local Codex CLI, Google Gemini, OpenAI, SiliconFlow), model catalog pull, and default aspect ratio
+ * [OUTPUT]: exports SettingsImageGenCard for configuring conversational image generation engine (Volcengine Ark Seedream, custom OpenAI-compat/Jimeng API, local Codex CLI, Google Gemini, OpenAI, SiliconFlow) and model catalog pull (style and aspect ratio live in ImageGenSetupDialog)
  * [POS]: Mounted inside SettingsAiScenarios below text scenario routing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,8 +23,6 @@ const IMAGE_ENGINES = [
   { id: "openai", label: "OpenAI", desc: "gpt-image-1 / dall-e-3" },
   { id: "siliconflow", label: "硅基流动", desc: "Kolors / Flux 等开源生图模型" },
 ] as const;
-
-const ASPECT_RATIOS = ["1:1", "16:9", "3:4", "4:3", "9:16"] as const;
 
 const IMAGE_MODEL_HINTS = [
   "image",
@@ -75,7 +73,6 @@ export function SettingsImageGenCard() {
   const customBaseUrl = signal("");
   const customApiKey = signal("");
   const editingCustomKey = signal(false);
-  const aspectRatio = signal("1:1");
 
   const saving = signal(false);
   const savedDone = signal(false);
@@ -91,7 +88,6 @@ export function SettingsImageGenCard() {
     selectedEngine.set(typeof s.imageProvider === "string" ? s.imageProvider : "");
     modelInput.set(typeof s.imageModel === "string" ? s.imageModel : "");
     customBaseUrl.set(typeof s.imageCustomBaseUrl === "string" ? s.imageCustomBaseUrl : "");
-    aspectRatio.set(typeof s.imageSize === "string" && s.imageSize ? s.imageSize : "1:1");
   });
 
   const activeEngineMeta = computed(
@@ -157,7 +153,6 @@ export function SettingsImageGenCard() {
         ...u.subcast,
         imageProvider: selectedEngine(),
         imageModel: modelInput().trim(),
-        imageSize: aspectRatio(),
         imageCustomBaseUrl: customBaseUrl().trim(),
       };
       const payload: {
@@ -335,38 +330,11 @@ export function SettingsImageGenCard() {
           </View>
         </If>
 
-        {/* Default Aspect Ratio + Save */}
+        {/* Save Row */}
         <View class="flex-row items-center justify-between gap-3 pt-1">
-          <View class="flex-row items-center gap-1.5">
-            <Text class="text-[11px] font-medium text-muted-foreground">默认比例</Text>
-            <Each of={[...ASPECT_RATIOS]}>
-              {(r) => {
-                const active = () => aspectRatio() === r();
-                return (
-                  <View
-                    onPress={() => aspectRatio.set(r())}
-                    role="button"
-                    style={{ cursor: "pointer" }}
-                    class={
-                      active()
-                        ? "rounded-md bg-primary px-2 py-0.5 active:opacity-75"
-                        : "rounded-md border border-border bg-card hover:bg-accent px-2 py-0.5 active:opacity-75"
-                    }
-                  >
-                    <Text
-                      class={
-                        active()
-                          ? "text-[11px] font-medium text-primary-foreground"
-                          : "text-[11px] text-muted-foreground"
-                      }
-                    >
-                      {r()}
-                    </Text>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
+          <Text class="text-[11px] text-muted-foreground">
+            风格与画幅可在「生成信息图」弹窗中随时选择并设为默认
+          </Text>
 
           <SipButton
             label="保存生图配置"

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
+ * [INPUT]: 输入框用当前会话标识隔离听写。导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
  * [OUTPUT]: 问答仅在打开或切换内容时回到底部。保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
  * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -13,7 +13,7 @@ import {sentenceFor} from "./WordCard";
 import { sipButtonTransition, sipColorTransition, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
 import { citeTimes,hasCue,playbackTime,showCiteStamps } from "../store/study";
 import { sipApi } from "../api/client";
 import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
@@ -27,6 +27,8 @@ import {
   askActiveEpisode,
   cancelEpisodeChatPrep,
   cancelMediaAiJob,
+  rewindActiveEpisodeChat,
+  stopActiveEpisodeChat,
   clipExternalLinkToFolder,
   companionPrefs,
   episodeChatPrep,
@@ -45,6 +47,7 @@ import {
   notifyFileSaved,
   openAiProviderSettings,
   openEpisode,
+  openPosterForQuote,
   openSettingsPage,
   requestChatFocus,
   resetTypographyScope,
@@ -77,10 +80,19 @@ import {
 } from "./Icons";
 import { MEDIA_PROMPTS, AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiArtifactMessage } from "./AiArtifactCard";
+import { hydrateSipUiStates } from "../store/sipUiState";
+import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
+  AiAnswerSelectionPill,
+  AiChatFindBar,
+  AiComposerQueueTray,
   AiFollowUpChips,
+  AiInterruptedContinueBanner,
+  AiMessageNavRail,
   AiMultiSelectActionBar,
+  AiNewRowsMarker,
+  AiPrevQuestionChip,
   AiScrollToBottomPill,
   AiSelectableMessageRow,
   AiSourceStack,
@@ -94,6 +106,21 @@ import {
   type AiComposerMode,
   type ImageAspectRatio,
 } from "./AiChatPrimitives";
+import {
+  buildMultiSelectPosterDraft,
+  composeFinalPrompt,
+  CONTINUE_GENERATION_PROMPT,
+  createChatDraftStore,
+  createChatQueueState,
+  dismissInterruptedRecovery,
+  estimateChatContextUsage,
+  findChatMatches,
+  formatCleanCopyText,
+  formatQuotedFollowUp,
+  getInterruptedRecovery,
+  isInterruptedReply,
+  type PastedTextBlock,
+} from "../utils/chatInteractions";
 import {
   AI_NOTE_TAG,
   cleanAiTurnContent,
@@ -110,7 +137,13 @@ import { expandSlashQuickPrompt } from "../utils/quickPrompts";
 import { useChatImageGen } from "../utils/useChatImageGen";
 import { mediaVideoSource } from "../utils/videoSource";
 import { useChatVideoGen } from "../utils/useChatVideoGen";
-import type { AiImageArtifactData } from "../utils/imageArtifacts";
+import {
+  getImageStylePreset,
+  normalizeInfographicStyle,
+  type AiImageArtifactData,
+  type InfographicStyleId,
+} from "../utils/imageArtifacts";
+import { ImageGenSetupDialog } from "./ImageGenSetupDialog";
 import { type VideoAction, detectVideoIntent, extractPublicTopicHint, shouldSuggestVideoForAnswer, type VideoAspectRatio } from "../utils/videoArtifacts";
 import { ImageGenErrorCard, ImageGenProgressBar } from "./AiImageArtifactCard";
 import { VideoGenErrorCard, VideoGenProgressBar } from "./VideoGenPopover";
@@ -168,7 +201,12 @@ function handleMediaLinkContextMenu(e: { id: string; url?: string | null }) {
 export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const selected=signal<{passage:Passage;bounds:Bounds}|null>(null);
   const closeSelection=()=>selected.set(null);
-  effect(()=>{props.detail().episode.id;props.activeTab();closeSelection();});
+  effect(()=>{
+    const id = props.detail().episode.id;
+    props.activeTab();
+    closeSelection();
+    if (id) void hydrateSipUiStates("media", id);
+  });
   function selectText(section:string,content:string,e:{dragging:boolean;text:string;start?:number|null;pageBounds?:Bounds|null}){
     const text=e.text.trim();
     if(e.dragging||!text||!e.pageBounds)return;
@@ -257,11 +295,87 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   }
   const aiDrawingTurnIdx = signal<number | null>(null);
   const mediaNoteSelection = createChatNoteSelectionState(mediaNoteScope, buildMediaSelectableTurns);
+  const mediaDraftStore = createChatDraftStore();
+  const mediaChatQueue = createChatQueueState();
+  const mediaAttachedQuote = signal<string | null>(null);
+  const mediaPastedBlocks = signal<PastedTextBlock[]>([]);
+  const mediaComposerFocused = signal(false);
+  const mediaDismissedContinueKey = signal<string | null>(null);
+  const mediaAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const mediaFindOpen = signal(false);
+  const mediaFindQuery = signal("");
+  const mediaFindIdx = signal(0);
+  const highlightedMediaTurnIdx = signal<number | null>(null);
+  let mediaComposerInputRef: InputRef | null = null;
+  let mediaHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   const localImageTurns = signal<Array<{ episodeId: string; role: "user" | "assistant"; content: string; model?: string; createdAt?: number }>>([]);
   const combinedMediaChat = computed(() => {
     const epId = props.detail().episode.id;
     const extra = localImageTurns().filter((t) => t.episodeId === epId);
     return [...props.detail().chat, ...extra];
+  });
+  const mediaFindMatches = computed(() =>
+    resetNextChat() ? [] : findChatMatches(combinedMediaChat(), mediaFindQuery())
+  );
+  const mediaNavItems = computed(() =>
+    resetNextChat()
+      ? []
+      : combinedMediaChat()
+          .map((t, i) => ({ turnIndex: i, role: t.role, label: t.content }))
+          .filter((t) => t.role === "user")
+          .map(({ turnIndex, label }) => ({ turnIndex, label }))
+  );
+  const mediaPromptHistory = computed(() =>
+    resetNextChat()
+      ? []
+      : combinedMediaChat()
+          .filter((t) => t.role === "user")
+          .map((t) => t.content)
+  );
+  const mediaContextUsage = computed(() => {
+    const d = props.detail();
+    const segChars = (d.transcript?.segments ?? []).reduce(
+      (sum, s) => sum + (s.text?.length ?? 0),
+      0
+    );
+    const sourceChars = segChars || (d.episode.notes?.length ?? 0);
+    return estimateChatContextUsage({
+      sourceChars,
+      turns: resetNextChat() ? [] : combinedMediaChat(),
+      modelName: activeChatModel(),
+    });
+  });
+
+  function flashMediaTurn(idx: number) {
+    highlightedMediaTurnIdx.set(idx);
+    mediaChatScroll.scrollToTurn(idx, true);
+    if (mediaHighlightTimer) clearTimeout(mediaHighlightTimer);
+    mediaHighlightTimer = setTimeout(() => {
+      highlightedMediaTurnIdx.set(null);
+    }, 1200);
+  }
+
+  function stepMediaFind(delta: 1 | -1) {
+    const matches = mediaFindMatches();
+    if (matches.length === 0) return;
+    const next = (mediaFindIdx() + delta + matches.length) % matches.length;
+    mediaFindIdx.set(next);
+    const hit = matches[next];
+    if (hit) flashMediaTurn(hit.turnIndex);
+  }
+
+  let prevFindQueryForMedia = "";
+  effect(() => {
+    const q = mediaFindQuery();
+    if (q === prevFindQueryForMedia) return;
+    prevFindQueryForMedia = q;
+    mediaFindIdx.set(0);
+    const first = untracked(() => mediaFindMatches())[0];
+    if (first) flashMediaTurn(first.turnIndex);
+  });
+
+  cleanup(() => {
+    if (mediaHighlightTimer) clearTimeout(mediaHighlightTimer);
   });
 
   function buildMediaSelectableTurns(): AiSelectableTurn[] {
@@ -411,35 +525,58 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     const t = escapeDismissTick();
     if (t !== lastEscMediaMs) {
       lastEscMediaMs = t;
-      if (mediaNoteSelection.active() && !mediaNoteSelection.savingMode()) {
+      if (mediaFindOpen()) {
+        mediaFindOpen.set(false);
+      } else if (mediaAnswerSelection()) {
+        mediaAnswerSelection.set(null);
+      } else if (mediaNoteSelection.active() && !mediaNoteSelection.savingMode()) {
         mediaNoteSelection.exit();
       }
     }
   });
 
   effect(() => {
-    const canBind = shownTab() === "chat" && !resetNextChat() && combinedMediaChat().length > 0;
+    const canBind = shownTab() === "chat";
     if (!canBind) return;
     return keymap.bind(
       {
         "mod+shift+s": () => {
-          if (mediaNoteSelection.active()) return;
+          if (resetNextChat() || combinedMediaChat().length === 0 || mediaNoteSelection.active()) return;
           mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i));
         },
+        "mod+shift+f": () => {
+          if (resetNextChat() || combinedMediaChat().length === 0) return;
+          mediaFindOpen.set(true);
+        },
+        "alt+pageup": () => mediaChatScroll.scrollBy(-360, false),
+        "alt+pagedown": () => mediaChatScroll.scrollBy(360, false),
+        "alt+home": () => mediaChatScroll.scrollToTop(true),
+        "alt+end": () => mediaChatScroll.jumpToBottom(true),
       },
       { when: "always" }
     );
   });
+
+  const imageSetupTarget = signal<{
+    mode: "create" | "redraw";
+    prompt: string;
+    rawPrompt: string;
+    turnIdx?: number;
+    style: InfographicStyleId;
+    ratio: ImageAspectRatio;
+  } | null>(null);
 
   async function runMediaImageGen(
     promptText: string,
     displayUserLabel?: string,
     turnIdx?: number,
     overrideRatio?: ImageAspectRatio,
-    rawPrompt?: string
+    rawPrompt?: string,
+    overrideStyle?: InfographicStyleId,
+    opts?: { isInfographic?: boolean; isDrawMode?: boolean; persistRatio?: boolean }
   ) {
     if (!promptText.trim() || mediaImageGen.busy()) return;
-    if (overrideRatio) mediaImageGen.setRatio(overrideRatio);
+    if (overrideRatio && opts?.persistRatio !== false) mediaImageGen.setRatio(overrideRatio);
     const d = props.detail();
     const epId = d.episode.id;
     if (turnIdx !== undefined) aiDrawingTurnIdx.set(turnIdx);
@@ -447,6 +584,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       role: "user",
       content: displayUserLabel || `/画图 ${promptText}`,
     });
+    mediaChatScroll.jumpToBottom(true);
+    setTimeout(() => mediaChatScroll.jumpToBottom(true), 80);
     try {
       const transcriptPreview = (d.transcript?.segments ?? [])
         .slice(0, 40)
@@ -460,6 +599,9 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
         body: d.guide || transcriptPreview,
         kindLabel: "节目",
         aspectRatio: overrideRatio,
+        style: overrideStyle,
+        isInfographic: opts?.isInfographic,
+        isDrawMode: opts?.isDrawMode,
         onOpen: () => {
           requestChatFocus(`media:${epId}`);
           void openEpisode(epId);
@@ -484,9 +626,31 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }
   }
 
-  function handleRedrawMediaImage(image: AiImageArtifactData, nextRatio: ImageAspectRatio) {
+  function openMediaImageRedraw(image: AiImageArtifactData) {
     const basePrompt = image.rawPrompt || image.prompt || `《${props.detail().episode.title}》核心视觉图解`;
-    void runMediaImageGen(basePrompt, `按 ${nextRatio} 重画图解`, undefined, nextRatio, basePrompt);
+    const style =
+      image.style && image.style !== "auto"
+        ? normalizeInfographicStyle(image.style)
+        : mediaImageGen.style();
+    imageSetupTarget.set({
+      mode: "redraw",
+      prompt: basePrompt,
+      rawPrompt: basePrompt,
+      style,
+      ratio: image.aspectRatio,
+    });
+  }
+
+  function openMediaImageCustomize(answer: string, turnIdx?: number) {
+    const prompt = buildDiagramPromptFromAnswer(answer, props.detail().episode.title);
+    imageSetupTarget.set({
+      mode: "create",
+      prompt,
+      rawPrompt: prompt,
+      turnIdx,
+      style: mediaImageGen.style(),
+      ratio: mediaImageGen.ratio(),
+    });
   }
 
   function handleMediaImageToVideo(image: AiImageArtifactData) {
@@ -499,10 +663,32 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   }
 
   async function submitMediaQuestion(raw?: string) {
-    const rawQ = (raw ?? questionInput()).trim();
-    if (!rawQ || liveChatStream() || liveChatPrep()) return;
-    if (!raw) questionInput.set("");
-    const q = expandSlashQuickPrompt(rawQ, "media") ?? rawQ;
+    const pasted = raw ? [] : mediaPastedBlocks();
+    const rawDraft = (raw ?? questionInput()).trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = raw
+      ? rawDraft
+      : composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    if (liveChatStream() || liveChatPrep()) {
+      if (!raw) {
+        mediaChatQueue.enqueue(rawQ, mediaAttachedQuote() ?? undefined);
+        questionInput.set("");
+        mediaAttachedQuote.set(null);
+        mediaPastedBlocks.set([]);
+        mediaDraftStore.clear(props.detail().episode.id);
+      }
+      return;
+    }
+    const attached = raw ? null : mediaAttachedQuote();
+    const expanded = expandSlashQuickPrompt(rawQ, "media") ?? rawQ;
+    const q = attached ? formatQuotedFollowUp(attached, expanded) : expanded;
+    if (!raw) {
+      questionInput.set("");
+      mediaAttachedQuote.set(null);
+      mediaPastedBlocks.set([]);
+      mediaDraftStore.clear(props.detail().episode.id);
+    }
+    mediaAnswerSelection.set(null);
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       const promptText = vidIntent.mode === "direct" ? vidIntent.prompt : q;
@@ -510,9 +696,15 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       return;
     }
     const intent = detectImageIntent(q);
-    if (aiChatMode() === "draw" || intent.mode === "direct") {
+    const explicitImageRequest =
+      aiChatMode() === "draw" ||
+      Boolean(parseImageCommand(q)) ||
+      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+    if (explicitImageRequest) {
       const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
-      await runMediaImageGen(promptText, q, undefined, undefined, q);
+      await runMediaImageGen(promptText, q, undefined, undefined, q, undefined, {
+        isDrawMode: aiChatMode() === "draw",
+      });
       return;
     }
     const shouldReset = resetNextChat();
@@ -532,6 +724,85 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       }
     }
   }
+
+  function queueMediaDraft() {
+    const pasted = mediaPastedBlocks();
+    const rawDraft = questionInput().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    mediaChatQueue.enqueue(rawQ, mediaAttachedQuote() ?? undefined);
+    questionInput.set("");
+    mediaAttachedQuote.set(null);
+    mediaPastedBlocks.set([]);
+    mediaDraftStore.clear(props.detail().episode.id);
+    mediaComposerInputRef?.focus();
+  }
+
+  function steerMediaDraft() {
+    const pasted = mediaPastedBlocks();
+    const rawDraft = questionInput().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    const attached = mediaAttachedQuote();
+    const epId = props.detail().episode.id;
+    if (epId) {
+      mediaChatQueue.pause();
+      stopActiveEpisodeChat(epId);
+      mediaDraftStore.clear(epId);
+    }
+    questionInput.set("");
+    mediaAttachedQuote.set(null);
+    mediaPastedBlocks.set([]);
+    const prompt = attached ? formatQuotedFollowUp(attached, rawQ) : rawQ;
+    void submitMediaQuestion(prompt);
+  }
+
+  function handleStopMediaChat() {
+    const epId = props.detail().episode.id;
+    if (!epId) return;
+    mediaChatQueue.pause();
+    stopActiveEpisodeChat(epId);
+  }
+
+  async function handleRewindMediaTurn(turnIdx: number) {
+    const target = combinedMediaChat()[turnIdx];
+    const ok = await rewindActiveEpisodeChat(turnIdx);
+    if (ok && target?.role === "user") {
+      localImageTurns.update((list) =>
+        list.filter((t) => t.episodeId !== props.detail().episode.id)
+      );
+      questionInput.set(target.content);
+      mediaComposerInputRef?.focus();
+    }
+  }
+
+  function handleMediaAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
+    if (e.dragging) return;
+    const text = (e.text || "").trim();
+    if (text.length < 2 || !e.pageBounds) {
+      mediaAnswerSelection.set(null);
+      return;
+    }
+    mediaAnswerSelection.set({ text, pageBounds: e.pageBounds });
+  }
+
+  function saveMediaSnippetAsNote(snippet: string) {
+    const clean = snippet.trim();
+    if (!clean) return;
+    const ts = extractFirstTimestampSec(clean);
+    void saveHighlight(
+      {
+        ...mediaSourceMeta(),
+        quoteOrig: clean.slice(0, 90),
+        quoteZh: "",
+        note: clean,
+        color: "sky",
+        timestampSec: ts?.seconds,
+        timeLabel: ts ? `${ts.label} · ${AI_NOTE_TAG}` : AI_NOTE_TAG,
+      },
+      "已存为笔记"
+    );
+  }
   const copiedDeep = signal(false);
   const pdfLabels = { deep: "精读", guide: "导读", chat: "问答" };
   type PdfKind = keyof typeof pdfLabels;
@@ -547,7 +818,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     if (pdfTimer !== undefined) clearTimeout(pdfTimer);
   });
   const mediaChatScroll = createChatAutoScroll({
-    isStreaming: () => Boolean(liveChatStream() || liveChatPrep()),
+    isStreaming: () => Boolean(liveChatStream() || liveChatPrep() || mediaImageGen.busy() || mediaVideoGen.busy()),
   });
   cleanup(() => {
     mediaChatScroll.dispose();
@@ -560,16 +831,67 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     return -1;
   });
 
-  // 只在打开问答或切换单集时回到底部；单集详情原地刷新不能把用户拉回底部。
-  let lastChatResetKey = "";
+  let lastDraftEpId = "";
+  effect(() => {
+    const epId = props.detail().episode.id;
+    if (epId === lastDraftEpId) return;
+    if (lastDraftEpId) {
+      mediaDraftStore.set(lastDraftEpId, untracked(() => questionInput()));
+    }
+    lastDraftEpId = epId;
+    questionInput.set(epId ? mediaDraftStore.get(epId) : "");
+    mediaAttachedQuote.set(null);
+    mediaAnswerSelection.set(null);
+    mediaPastedBlocks.set([]);
+    mediaDismissedContinueKey.set(null);
+    mediaFindOpen.set(false);
+    mediaFindQuery.set("");
+  });
+
+  effect(() => {
+    mediaChatScroll.syncTurnCount(combinedMediaChat().length);
+  });
+
+  let mediaFocusTimer: ReturnType<typeof setTimeout> | null = null;
+  let wasMediaChatTab = false;
+  effect(() => {
+    const isChat = shownTab() === "chat";
+    if (isChat && !wasMediaChatTab && !untracked(() => mediaNoteSelection.active() || mediaFindOpen())) {
+      if (mediaFocusTimer) clearTimeout(mediaFocusTimer);
+      mediaFocusTimer = setTimeout(() => {
+        mediaFocusTimer = null;
+        if (shownTab() === "chat" && !mediaNoteSelection.active() && !mediaFindOpen()) {
+          mediaComposerInputRef?.focus();
+        }
+      }, 60);
+    } else if (!isChat && mediaFocusTimer) {
+      clearTimeout(mediaFocusTimer);
+      mediaFocusTimer = null;
+    }
+    wasMediaChatTab = isChat;
+  });
+  cleanup(() => {
+    if (mediaFocusTimer) clearTimeout(mediaFocusTimer);
+  });
+
+  let wasMediaBusyForQueue = false;
+  effect(() => {
+    const busy = Boolean(liveChatStream() || liveChatPrep());
+    const epId = props.detail().episode.id;
+    if (wasMediaBusyForQueue && !busy && epId) {
+      const next = mediaChatQueue.dequeueNext();
+      if (next) {
+        void submitMediaQuestion(next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text);
+      }
+    }
+    wasMediaBusyForQueue = busy;
+  });
+
   effect(() => {
     const isChat = shownTab() === "chat";
     const epId = props.detail().episode.id;
-    const key = isChat && epId ? epId : "";
-    if (key === lastChatResetKey) return;
-    lastChatResetKey = key;
-    if (!key) return;
-    mediaChatScroll.resetToBottom();
+    if (!isChat || !epId) return;
+    mediaChatScroll.syncScope(`media:${epId}`);
   });
 
   let prevMediaEpForChat = "";
@@ -626,6 +948,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const subMode = computed(() => sipSettings().subtitleMode || "bilingual");
   const zhFirst = computed(() => (sipSettings().subtitleOrder || "zh-first") === "zh-first");
   const isSideLayout = computed(() => (sipSettings().mediaLayout || "side") === "side");
+  const readingFontSize = computed(() => sipSettings().fontSize || 17);
   const subFontSize = computed(() => sipSettings().subtitleFontSize || 15);
   const video = () => Boolean(props.detail().episode.videoId);
   const captionsOn = computed(() => video() ? sipSettings().videoSubtitleOverlay !== false : sipSettings().audioSubtitles !== false);
@@ -648,6 +971,25 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const liveChatPrep = computed(() => {
     const p = episodeChatPrep();
     return p && p.episodeId === props.detail().episode.id ? p : null;
+  });
+  const mediaInterruptedBanner = computed(() => {
+    if (liveChatStream() || liveChatPrep() || resetNextChat()) return null;
+    const epId = props.detail().episode.id;
+    if (!epId) return null;
+    const scopeKey = `media:${epId}`;
+    const recovery = getInterruptedRecovery(scopeKey);
+    if (recovery && mediaDismissedContinueKey() !== `${scopeKey}:rec`) {
+      return { key: `${scopeKey}:rec`, label: "上次回答在退出前未完成" };
+    }
+    const turns = combinedMediaChat();
+    const last = turns[turns.length - 1];
+    if (last && last.role === "assistant" && isInterruptedReply(last.content)) {
+      const k = `${scopeKey}:stop:${turns.length}`;
+      if (mediaDismissedContinueKey() !== k) {
+        return { key: k, label: "回答已停止，可一键接着写" };
+      }
+    }
+    return null;
   });
   const hasTranscript = computed(() => Boolean(props.detail().transcript?.segments?.length));
   const missingTranscriptHint = computed(() => {
@@ -901,7 +1243,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
   return (
     <View
-      class="bg-background flex-col overflow-hidden relative"
+      class="bg-sip-companion flex-col overflow-hidden relative"
       testID="media-companion"
       style={{ width: props.width(), flexShrink: 0, display: mediaFullscreen() ? "none" : "flex" }}
     >
@@ -1041,9 +1383,51 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                 />
 
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-[11px] font-medium text-muted-foreground">字幕字号</Text>
+                  <View class="flex-row items-center gap-1.5">
+                    <Text class="text-[11px] font-medium text-muted-foreground">正文字号</Text>
+                    <Text class="text-[10px] text-muted-foreground/80">同步全局</Text>
+                  </View>
                   <View class="flex-row items-center gap-2">
                     <View
+                      testID="transcript-font-dec"
+                      onPress={() =>
+                        void updateSipTypography({ fontSize: Math.max(14, readingFontSize() - 1) })
+                      }
+                      role="button"
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
+                      class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
+                    >
+                      <Text class="text-[12px] text-foreground">A-</Text>
+                    </View>
+                    <Text
+                      testID="transcript-font-value"
+                      class="text-[12px] font-mono text-foreground"
+                    >
+                      {readingFontSize()}px
+                    </Text>
+                    <View
+                      testID="transcript-font-inc"
+                      onPress={() =>
+                        void updateSipTypography({ fontSize: Math.min(24, readingFontSize() + 1) })
+                      }
+                      role="button"
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
+                      class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
+                    >
+                      <Text class="text-[12px] text-foreground">A+</Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {video() ? "画面字幕字号" : "随听字幕字号"}
+                  </Text>
+                  <View class="flex-row items-center gap-2">
+                    <View
+                      testID="player-sub-font-dec"
                       onPress={() =>
                         void updateSipTypography({ subtitleFontSize: Math.max(12, subFontSize() - 1) })
                       }
@@ -1054,12 +1438,16 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                     >
                       <Text class="text-[12px] text-foreground">A-</Text>
                     </View>
-                    <Text class="text-[12px] font-mono text-foreground">
+                    <Text
+                      testID="player-sub-font-value"
+                      class="text-[12px] font-mono text-foreground"
+                    >
                       {subFontSize()}px
                     </Text>
                     <View
+                      testID="player-sub-font-inc"
                       onPress={() =>
-                        void updateSipTypography({ subtitleFontSize: Math.min(24, subFontSize() + 1) })
+                        void updateSipTypography({ subtitleFontSize: Math.min(32, subFontSize() + 1) })
                       }
                       role="button"
                       activeStyle={sipPressStyle(false, 0.94)}
@@ -1750,7 +2138,26 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
       {/* Tab 4: AI Q&A (SubCast-style clean intro + real-time streaming answers) */}
       <If when={shownTab() === "chat"}>
-        <View class="flex-1 flex-col overflow-hidden">
+        <View
+          class="flex-1 flex-col overflow-hidden"
+          onKeyDown={(e) => {
+            if (
+              mediaComposerFocused() ||
+              mediaFindOpen() ||
+              mediaNoteSelection.active() ||
+              e.defaultPrevented ||
+              e.isComposing ||
+              e.modifiers.platform ||
+              e.modifiers.control ||
+              e.modifiers.alt ||
+              e.key.length !== 1
+            ) {
+              return;
+            }
+            mediaComposerInputRef?.focus();
+            mediaComposerInputRef?.insertText(e.key);
+          }}
+        >
           <View class="flex-1 relative overflow-hidden">
           <Scroll
             testID="media-scroll-chat"
@@ -1812,15 +2219,21 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             >
               <Each of={combinedMediaChat()}>
                 {(turn, idx) => (
+                  <View class="gap-2">
+                    <If when={mediaChatScroll.unreadStartIndex() === idx()}>
+                      <AiNewRowsMarker />
+                    </If>
                   <AiSelectableMessageRow
                     rowRef={(r) => {
                       if (idx() === latestMediaUserIdx()) mediaChatScroll.anchorRef(r);
                     }}
                     onLayout={(e) => {
+                      mediaChatScroll.onTurnLayout(idx(), e);
                       if (idx() === latestMediaUserIdx()) mediaChatScroll.onAnchorLayout(e);
                     }}
                     selecting={() => mediaNoteSelection.active()}
                     selected={() => mediaNoteSelection.isSelected(idx())}
+                    highlighted={() => highlightedMediaTurnIdx() === idx()}
                     onToggle={(shift) =>
                       mediaNoteSelection.toggle(
                         idx(),
@@ -1828,10 +2241,25 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         combinedMediaChat().map((_, i) => i)
                       )
                     }
+                    onContextEdit={
+                      turn().role === "user"
+                        ? () => {
+                            questionInput.set(turn().content);
+                            mediaComposerInputRef?.focus();
+                          }
+                        : undefined
+                    }
+                    onContextRewind={
+                      turn().role === "user"
+                        ? () => void handleRewindMediaTurn(idx())
+                        : undefined
+                    }
+                    rewindFollowingCount={() => Math.max(0, combinedMediaChat().length - idx() - 1)}
                     onContextSaveSingle={() => void saveMediaSingleTurn(idx(), "pair")}
                     onContextMultiSelect={() => mediaNoteSelection.enter([idx()])}
                     onContextCopy={() => {
-                      void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                      const cleaned = formatCleanCopyText(cleanAiTurnContent(turn())) || cleanAiTurnContent(turn());
+                      void Clipboard.write({ text: cleaned });
                       notify("已复制内容");
                     }}
                     class={
@@ -1847,11 +2275,24 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                           markdown={() =>
                             citeTimes(turn().content, props.detail(), showCiteStamps())
                           }
+                          cardScope={{
+                            surface: "media",
+                            scopeId: props.detail().episode.id,
+                            messageId: `media-${idx()}`,
+                            sourceTitle: props.detail().episode.title,
+                            sourceAuthor: props.detail().show?.title,
+                            sourceUrl: props.detail().episode.link || props.detail().episode.audioUrl || undefined,
+                            anchorValidator: {
+                              mediaDurationSec: props.detail().episode.duration || undefined,
+                            },
+                          }}
+                          onDiscussItem={(prompt) => void submitMediaQuestion(prompt)}
                           onLinkPress={jumpToCue}
                           onSeekSeconds={props.onSeek}
                           onEditVideo={runMediaVideoGen}
-                          onRedrawImage={handleRedrawMediaImage}
+                          onOpenImageRedraw={openMediaImageRedraw}
                           onImageToVideo={handleMediaImageToVideo}
+                          onSelectionChange={handleMediaAnswerSelection}
                           onImagePress={({ image }) =>
                             openMarkdownImageLightbox(turn().content, image.src)
                           }
@@ -1896,29 +2337,27 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       <If when={!mediaNoteSelection.active()}>
                         <AiAnswerActionBar
                           modelLabel={() => turn().model || "AI"}
-                          content={() => turn().content}
+                          content={() => projectMarkdownWithSipUi(turn().content, "markdown")}
+                          speechContent={() => projectMarkdownWithSipUi(turn().content, "speech")}
                           drawing={() => aiDrawingTurnIdx() === idx()}
                           imageRatio={() => mediaImageGen.ratio()}
-                          onDrawDiagram={(overrideRatio) =>
-                            void runMediaImageGen(
-                              buildDiagramPromptFromAnswer(
-                                turn().content,
-                                props.detail().episode.title
-                              ),
-                              overrideRatio
-                                ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                                : "将上面的回答画成知识图解",
-                              idx(),
-                              overrideRatio
-                            )
+                          imageStyle={() => mediaImageGen.style()}
+                          onDrawDiagram={() =>
+                            openMediaImageCustomize(turn().content, idx())
                           }
                           videoGenerating={() => mediaVideoGen.busy()}
                           suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                           onGenerateVideo={() => mediaVideoGen.popoverOpen.set(true)}
+                          onRegenerate={
+                            idx() > 0 && combinedMediaChat()[idx() - 1]?.role === "user"
+                              ? () => void submitMediaQuestion(combinedMediaChat()[idx() - 1]!.content)
+                              : undefined
+                          }
                           saved={() => mediaNoteSelection.wasSaved({ ...turn(), index: idx() })}
                           onSaveNote={() => void saveMediaSingleTurn(idx(), "pair")}
                           onSaveAnswerOnly={() => void saveMediaSingleTurn(idx(), "answer_only")}
                           onEnterMultiSelect={() => mediaNoteSelection.enter([idx()])}
+                          readAloudOwnerId={() => `media-chat:${props.detail().episode.id}:${idx()}`}
                           onSaveAllChat={() =>
                             mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i))
                           }
@@ -1926,6 +2365,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       </If>
                     </If>
                   </AiSelectableMessageRow>
+                  </View>
                 )}
               </Each>
             </If>
@@ -1992,6 +2432,18 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                     }
                     streaming={() => true}
                     streamingCaret={<AiStreamCaret />}
+                    cardScope={{
+                      surface: "media",
+                      scopeId: props.detail().episode.id,
+                      messageId: `media-${combinedMediaChat().length}`,
+                      sourceTitle: props.detail().episode.title,
+                      sourceAuthor: props.detail().show?.title,
+                      preview: true,
+                      anchorValidator: {
+                        mediaDurationSec: props.detail().episode.duration || undefined,
+                      },
+                    }}
+                    onDiscussItem={(prompt) => void submitMediaQuestion(prompt)}
                     onLinkPress={jumpToCue}
                     onSeekSeconds={props.onSeek}
                     onImagePress={({ image }) =>
@@ -2036,6 +2488,25 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               />
             </If>
 
+            <If when={mediaInterruptedBanner()}>
+              {(banner) => (
+                <AiInterruptedContinueBanner
+                  message={() => banner().label}
+                  onContinue={() => {
+                    const epId = props.detail().episode.id;
+                    if (epId) dismissInterruptedRecovery(`media:${epId}`);
+                    mediaDismissedContinueKey.set(banner().key);
+                    void submitMediaQuestion(CONTINUE_GENERATION_PROMPT);
+                  }}
+                  onDismiss={() => {
+                    const epId = props.detail().episode.id;
+                    if (epId) dismissInterruptedRecovery(`media:${epId}`);
+                    mediaDismissedContinueKey.set(banner().key);
+                  }}
+                />
+              )}
+            </If>
+
             <If when={!mediaNoteSelection.active() && !resetNextChat() && !liveChatStream() && !liveChatPrep() && combinedMediaChat().length > 0}>
               <AiFollowUpChips
                 suggestions={() => ["提炼 3 条可执行建议", "这段观点有哪些局限？", "核心论点背后的依据是什么？"]}
@@ -2049,13 +2520,88 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             />
             <View style={{ height: mediaChatScroll.spacerHeight() }} />
           </Scroll>
+          <AiMessageNavRail
+            items={() => mediaNavItems()}
+            activeTurnIndex={mediaChatScroll.activeTurnIndex}
+            onJump={(turnIdx) => flashMediaTurn(turnIdx)}
+          />
+          <AiPrevQuestionChip
+            target={() =>
+              mediaFindOpen() ? null : mediaChatScroll.prevQuestionAbove(combinedMediaChat())
+            }
+            onJump={(turnIdx) => {
+              mediaChatScroll.dismissPrevQuestionForTurn(turnIdx);
+              flashMediaTurn(turnIdx);
+            }}
+          />
+          <AiChatFindBar
+            open={() => mediaFindOpen()}
+            query={() => mediaFindQuery()}
+            onQueryChange={(q) => mediaFindQuery.set(q)}
+            matchCount={() => mediaFindMatches().length}
+            activeIndex={() => mediaFindIdx()}
+            onPrev={() => stepMediaFind(-1)}
+            onNext={() => stepMediaFind(1)}
+            onClose={() => {
+              mediaFindOpen.set(false);
+              mediaFindQuery.set("");
+              mediaComposerInputRef?.focus();
+            }}
+          />
           <AiScrollToBottomPill
             testID="media-chat-jump-bottom"
             visible={mediaChatScroll.showJumpPill}
             streaming={() => Boolean(liveChatStream() || liveChatPrep())}
+            unreadCount={() => mediaChatScroll.unreadCount(combinedMediaChat().length)}
             onPress={() => mediaChatScroll.jumpToBottom(true)}
           />
+          <AiAnswerSelectionPill
+            selection={() => mediaAnswerSelection()}
+            onQuoteAsk={(text) => {
+              mediaAttachedQuote.set(text);
+              mediaComposerInputRef?.focus();
+            }}
+            onSaveNote={(text) => saveMediaSnippetAsNote(text)}
+            onDismiss={() => mediaAnswerSelection.set(null)}
+          />
           </View>
+
+          <ImageGenSetupDialog
+            open={() => Boolean(imageSetupTarget())}
+            onClose={() => imageSetupTarget.set(null)}
+            mode={() => imageSetupTarget()?.mode ?? "create"}
+            contentTitle={() => props.detail().episode.title}
+            contentKindLabel={() => "音视频"}
+            initialStyle={() => imageSetupTarget()?.style ?? mediaImageGen.style()}
+            initialRatio={() => imageSetupTarget()?.ratio ?? mediaImageGen.ratio()}
+            busy={() => mediaImageGen.busy()}
+            onGenerate={({ style, ratio, extraInstruction, saveAsDefault }) => {
+              const target = imageSetupTarget();
+              if (!target) return;
+              imageSetupTarget.set(null);
+              if (saveAsDefault) {
+                mediaImageGen.setStyle(style);
+                mediaImageGen.setRatio(ratio);
+              }
+              const styleLabel = getImageStylePreset(style).label;
+              const finalPrompt = extraInstruction
+                ? `${target.prompt}\n\n补充要求：${extraInstruction}`
+                : target.prompt;
+              const userLabel =
+                target.mode === "redraw"
+                  ? `按「${styleLabel} · ${ratio}」重画信息图`
+                  : `按「${styleLabel} · ${ratio}」将上面的回答画成信息图`;
+              void runMediaImageGen(
+                finalPrompt,
+                userLabel,
+                target.turnIdx,
+                ratio,
+                target.rawPrompt,
+                style,
+                { isInfographic: true, persistRatio: saveAsDefault }
+              );
+            }}
+          />
 
           <VideoGenSetupDialog
             open={() => mediaVideoGen.popoverOpen()}
@@ -2087,47 +2633,112 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
           <If
             when={mediaNoteSelection.active()}
             else={
-              <AiUnifiedComposer
-                scope="media"
-                value={() => questionInput()}
-                onChange={(v) => questionInput.set(v)}
-                onSubmit={() => submitMediaQuestion()}
-                placeholder={() => "就这期节目提问，或让 AI 画图解…"}
-                busy={() => Boolean(liveChatStream() || liveChatPrep())}
-                mode={() => aiChatMode()}
-                onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") mediaVideoGen.popoverOpen.set(false); }}
-                ratio={() => mediaImageGen.ratio()}
-                onRatioChange={(r) => mediaImageGen.setRatio(r)}
-                imageStyle={() => mediaImageGen.style()}
-                onImageStyleChange={(s) => mediaImageGen.setStyle(s)}
-                onToggleVideoConfig={() => mediaVideoGen.popoverOpen.update((v) => !v)}
-                videoConfigOpen={() => mediaVideoGen.popoverOpen()}
-                quickPrompts={() => MEDIA_PROMPTS}
-                onPickPrompt={(p) => submitMediaQuestion(p)}
-                hasTurns={() => !resetNextChat() && combinedMediaChat().length > 0}
-                onEnterMultiSelect={() =>
-                  mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i))
-                }
-                exportingPdf={() => exportingPdf("chat")}
-                onExportPdf={() => {
-                  const d = props.detail();
-                  const html = buildChatPdfHtml(
-                    d.episode.title,
-                    d.show?.title || d.episode.showTitle || "",
-                    d.chat,
-                    d.episode.link
-                  );
-                  void runExportPdf("chat", html);
-                }}
-                onClear={() => {
-                  mediaNoteSelection.exit();
-                  resetNextChat.set(true);
-                  localImageTurns.update((list) =>
-                    list.filter((t) => t.episodeId !== props.detail().episode.id)
-                  );
-                  notify("下一条消息将开启新对话");
-                }}
-              />
+              <View class="flex-col">
+                <AiComposerQueueTray
+                  items={mediaChatQueue.items}
+                  paused={mediaChatQueue.paused}
+                  onResume={() => {
+                    mediaChatQueue.resume();
+                    if (!liveChatStream() && !liveChatPrep()) {
+                      const next = mediaChatQueue.dequeueNext();
+                      if (next) {
+                        void submitMediaQuestion(
+                          next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text
+                        );
+                      }
+                    }
+                  }}
+                  onClear={() => mediaChatQueue.clear()}
+                  onMoveUp={(id) => mediaChatQueue.moveUp(id)}
+                  onRemove={(id) => mediaChatQueue.remove(id)}
+                  onSendNow={(id) => {
+                    const entry = mediaChatQueue.pullForEdit(id);
+                    if (!entry) return;
+                    const epId = props.detail().episode.id;
+                    if (epId) {
+                      mediaChatQueue.pause();
+                      stopActiveEpisodeChat(epId);
+                    }
+                    void submitMediaQuestion(
+                      entry.quote ? formatQuotedFollowUp(entry.quote, entry.text) : entry.text
+                    );
+                  }}
+                  onEdit={(id) => {
+                    const entry = mediaChatQueue.pullForEdit(id);
+                    if (entry) {
+                      questionInput.set(entry.text);
+                      mediaAttachedQuote.set(entry.quote ?? null);
+                      mediaComposerInputRef?.focus();
+                    }
+                  }}
+                />
+                <AiUnifiedComposer
+                  voiceTarget={() => mediaFullscreen() || mediaFindOpen() ? "" : props.detail().episode.id}
+                  scope="media"
+                  value={() => questionInput()}
+                  onChange={(v) => questionInput.set(v)}
+                  onSubmit={() => void submitMediaQuestion()}
+                  onStop={handleStopMediaChat}
+                  onQueueSubmit={queueMediaDraft}
+                  onSteerSubmit={steerMediaDraft}
+                  pastedBlocks={() => mediaPastedBlocks()}
+                  onAddPastedBlock={(blk) => mediaPastedBlocks.update((prev) => [...prev, blk])}
+                  onRemovePastedBlock={(id) =>
+                    mediaPastedBlocks.update((prev) => prev.filter((b) => b.id !== id))
+                  }
+                  promptHistory={() => mediaPromptHistory()}
+                  contextUsage={() => mediaContextUsage()}
+                  onFocusedChange={(f) => mediaComposerFocused.set(f)}
+                  onUserTyping={() => mediaChatScroll.clearUnread()}
+                  placeholder={() => "就这期节目提问，或让 AI 画图解…"}
+                  busy={() => Boolean(liveChatStream() || liveChatPrep())}
+                  mode={() => aiChatMode()}
+                  onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") mediaVideoGen.popoverOpen.set(false); }}
+                  ratio={() => mediaImageGen.ratio()}
+                  onRatioChange={(r) => mediaImageGen.setRatio(r)}
+                  imageStyle={() => mediaImageGen.style()}
+                  onImageStyleChange={(s) => mediaImageGen.setStyle(s)}
+                  onToggleVideoConfig={() => mediaVideoGen.popoverOpen.update((v) => !v)}
+                  videoConfigOpen={() => mediaVideoGen.popoverOpen()}
+                  quickPrompts={() => MEDIA_PROMPTS}
+                  onPickPrompt={(p) => void submitMediaQuestion(p)}
+                  hasTurns={() => !resetNextChat() && combinedMediaChat().length > 0}
+                  onOpenFind={() => mediaFindOpen.set(true)}
+                  onEnterMultiSelect={() =>
+                    mediaNoteSelection.enter(combinedMediaChat().map((_, i) => i))
+                  }
+                  exportingPdf={() => exportingPdf("chat")}
+                  onExportPdf={() => {
+                    const d = props.detail();
+                    const html = buildChatPdfHtml(
+                      d.episode.title,
+                      d.show?.title || d.episode.showTitle || "",
+                      d.chat,
+                      d.episode.link
+                    );
+                    void runExportPdf("chat", html);
+                  }}
+                  onClear={() => {
+                    mediaNoteSelection.exit();
+                    mediaChatQueue.clear();
+                    mediaAttachedQuote.set(null);
+                    mediaPastedBlocks.set([]);
+                    mediaFindOpen.set(false);
+                    mediaFindQuery.set("");
+                    resetNextChat.set(true);
+                    localImageTurns.update((list) =>
+                      list.filter((t) => t.episodeId !== props.detail().episode.id)
+                    );
+                    mediaChatScroll.resetToBottom();
+                    notify("下一条消息将开启新对话");
+                  }}
+                  attachedQuote={() => mediaAttachedQuote()}
+                  onClearQuote={() => mediaAttachedQuote.set(null)}
+                  inputRef={(r) => {
+                    mediaComposerInputRef = r;
+                  }}
+                />
+              </View>
             }
           >
             <AiMultiSelectActionBar
@@ -2141,6 +2752,23 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               onMergeSave={() => void saveMediaTurnsMerged()}
               onAiRefineSave={() => void saveMediaTurnsRefined()}
               onSaveEach={() => void saveMediaTurnsEach()}
+              onSharePoster={() => {
+                const pickedIds = new Set(mediaNoteSelection.selectedIndices());
+                const picked = buildMediaSelectableTurns().filter((t) =>
+                  pickedIds.has(t.index)
+                );
+                if (picked.length === 0) return;
+                const d = props.detail();
+                openPosterForQuote(
+                  buildMultiSelectPosterDraft({
+                    turns: picked,
+                    sourceTitle: d.episode.title,
+                    sourceAuthor: d.show?.title || d.episode.showTitle || "Sip 音视频伴读",
+                    shareUrl: d.episode.link ?? undefined,
+                  })
+                );
+                mediaNoteSelection.exit();
+              }}
               onClose={() => mediaNoteSelection.exit()}
             />
           </If>

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (signal, Text, View), sipApi, appStore (notify, settingsSubTab, sipSettings, updateSipTypography), xBookmarks store (refreshXStatus), socialMeta (SHOW_XHS_UI_ENTRY), PlatformIcon, SipButton, SocialXTab, SocialPlatformTab, SocialMorePlatformsTab, SocialLoginDialog, JikeFollowsDialog, and Icons
- * [OUTPUT]: 公众号设置使用本机冷却状态同步检测按钮。exports SettingsSocialPanel social platform center ([X] [微博] [即刻] [知乎] [公众号] [Reddit] [YouTube] [B 站] [更多平台], with feature-flagged [小红书]) uniting login, inline per-platform subscriptions, X Bookmarks, and collapsed advanced options
+ * [OUTPUT]: Pinterest 账号和公开订阅共用独立标签。公众号设置使用本机冷却状态同步检测按钮。exports SettingsSocialPanel social platform center ([X] [微博] [即刻] [知乎] [公众号] [Reddit] [YouTube] [B 站] [更多平台], with feature-flagged [小红书]) uniting login, inline per-platform subscriptions, X Bookmarks, and collapsed advanced options
  * [POS]: Mounted as Settings › 社交平台 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,7 +24,9 @@ import {
 } from "./JikeFollowsDialog";
 import { PlatformIcon } from "./PlatformIcon";
 import { SipButton } from "./SipButton";
+import { SocialEveryInfraTab } from "./SocialEveryInfraTab";
 import { SocialLoginDialog } from "./SocialLoginDialog";
+import { PinterestSettings, pinterestSessionActive } from "./PinterestAccount";
 import { SocialMorePlatformsTab } from "./SocialMorePlatformsTab";
 import { SocialPlatformTab, type ManagedSocialPlatform } from "./SocialPlatformTab";
 import { SocialVideoTab, YouTubeBrandIcon } from "./SocialVideoTab";
@@ -34,7 +36,7 @@ import { bilibiliAuth, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { refreshTedAuthStatus, tedAuth } from "./TedLoginDialog";
 import { refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
 
-export type SocialTabId = "x" | "weibo" | "jike" | "zhihu" | "wechat" | "reddit" | "youtube" | "bilibili" | "ted" | "xiaohongshu" | "more";
+export type SocialTabId = "pinterest" | "x" | "weibo" | "jike" | "zhihu" | "wechat" | "reddit" | "youtube" | "bilibili" | "ted" | "xiaohongshu" | "everyinfra" | "more";
 type LoginPlatformId = "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit";
 type TestPlatformId =
   | "weibo"
@@ -44,6 +46,7 @@ type TestPlatformId =
   | "xiaohongshu"
   | "wechat"
   | "wechat_dajiala"
+  | "everyinfra"
   | "bluesky"
   | "reddit"
   | "github"
@@ -56,11 +59,13 @@ const SOCIAL_TABS: { id: SocialTabId; label: string }[] = [
   { id: "jike", label: "即刻" },
   { id: "zhihu", label: "知乎" },
   { id: "wechat", label: "公众号" },
+  { id: "pinterest", label: "Pinterest" },
   { id: "reddit", label: "Reddit" },
   { id: "youtube", label: "YouTube" },
   { id: "bilibili", label: "B 站" },
   { id: "ted", label: "TED" },
   ...(SHOW_XHS_UI_ENTRY ? [{ id: "xiaohongshu" as const, label: "小红书" }] : []),
+  { id: "everyinfra", label: "EveryInfra" },
   { id: "more", label: "更多平台" },
 ];
 
@@ -106,11 +111,13 @@ export function SettingsSocialPanel() {
       raw === "jike" ||
       raw === "zhihu" ||
       raw === "wechat" ||
+      raw === "pinterest" ||
       raw === "reddit" ||
       raw === "youtube" ||
       raw === "bilibili" ||
       raw === "ted" ||
       (SHOW_XHS_UI_ENTRY && raw === "xiaohongshu") ||
+      raw === "everyinfra" ||
       raw === "more"
     ) {
       return raw;
@@ -172,6 +179,8 @@ export function SettingsSocialPanel() {
         return Boolean(c.zhihuCookieConfigured);
       case "wechat":
         return Boolean(c.wechatMpConfigured || c.wechatDajialaConfigured);
+      case "pinterest":
+        return pinterestSessionActive();
       case "reddit":
         return Boolean(c.redditCookieConfigured);
       case "youtube":
@@ -182,6 +191,8 @@ export function SettingsSocialPanel() {
         return Boolean(tedAuth()?.signedIn);
       case "xiaohongshu":
         return Boolean(c.xhsCookieConfigured);
+      case "everyinfra":
+        return Boolean(c.everyinfraConfigured);
       default:
         return false;
     }
@@ -444,6 +455,20 @@ export function SettingsSocialPanel() {
         <SocialVideoTab platform={activeTab() as "youtube" | "bilibili" | "ted"} />
       </If>
 
+      <If when={activeTab() === "everyinfra"}>
+        <SocialEveryInfraTab
+          cfg={() => cfg()}
+          saving={() => saving()}
+          testingPlatform={() => testingPlatform()}
+          testResults={() => testResults()}
+          onRunTest={() => void runTest("everyinfra")}
+          onSavePatch={savePatch}
+        />
+      </If>
+
+      <If when={activeTab() === "pinterest"}>
+        <PinterestSettings />
+      </If>
       <If when={activeTab() === "more"}>
         <SocialMorePlatformsTab
           cfg={() => cfg()}

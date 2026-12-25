@@ -119,6 +119,8 @@ fn expand_platforms(on: &str, online: bool) -> Vec<String> {
             "hackernews" => "hn",
             "podcasts" => "podcast",
             "blog" => "blogs",
+            "tg" => "telegram",
+            "gnews" | "googlenews" => "google_news",
             other => other,
         };
         if norm.is_empty() {
@@ -546,23 +548,113 @@ pub async fn query_single_platform(
                 }
                 (hits, notice)
             }
-            "x" | "weibo" | "zhihu" | "jike" | "xhs" => {
+            "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+            | "douyin" | "sspai" | "arxiv" | "google_news" => {
                 let mut hits = Vec::new();
-                if let Ok(v) = social::search_people(&state, &query, Some(&platform), Some(limit)).await {
-                    let arr = v["people"].as_array().or_else(|| v["results"].as_array()).or_else(|| v["items"].as_array()).cloned().unwrap_or_default();
-                    for p in arr.into_iter().take(limit) {
+                let mut notice = None;
+                if let Ok(v) = social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                    notice = v["notice"].as_str().map(str::to_string);
+                    for it in v["items"].as_array().cloned().unwrap_or_default() {
                         hits.push(UnifiedHit {
                             platform: platform.clone(),
-                            kind: "person".into(),
-                            id: p["id"].as_str().unwrap_or("").to_string(),
-                            title: p["name"].as_str().unwrap_or("").to_string(),
-                            author: p["handle"].as_str().unwrap_or("").to_string(),
-                            snippet: p["bio"].as_str().unwrap_or("").to_string(),
-                            url: p["inputUrl"].as_str().unwrap_or("").to_string(),
-                            published: String::new(),
-                            metrics: p["followers"].as_str().unwrap_or("").to_string(),
-                            subscribable: true,
+                            kind: it["mediaKind"].as_str().unwrap_or("article").to_string(),
+                            id: it["id"].as_str().unwrap_or("").to_string(),
+                            title: it["title"].as_str().unwrap_or("").to_string(),
+                            author: it["author"].as_str().unwrap_or("").to_string(),
+                            snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                            url: it["url"].as_str().unwrap_or("").to_string(),
+                            published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                            metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                            subscribable: false,
                         });
+                    }
+                }
+                (hits, notice)
+            }
+            "telegram" | "substack" => {
+                let mut hits = Vec::new();
+                let mut notice = None;
+                if want_posts {
+                    if let Ok(v) = social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                        notice = v["notice"].as_str().map(str::to_string);
+                        for it in v["items"].as_array().cloned().unwrap_or_default() {
+                            hits.push(UnifiedHit {
+                                platform: platform.clone(),
+                                kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                id: it["id"].as_str().unwrap_or("").to_string(),
+                                title: it["title"].as_str().unwrap_or("").to_string(),
+                                author: it["author"].as_str().unwrap_or("").to_string(),
+                                snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                url: it["url"].as_str().unwrap_or("").to_string(),
+                                published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                subscribable: false,
+                            });
+                        }
+                    }
+                }
+                if want_channels {
+                    if let Ok(v) = social::search_people(&state, &query, Some(&platform), Some(limit.min(8))).await {
+                        let arr = v["results"].as_array().or_else(|| v["people"].as_array()).cloned().unwrap_or_default();
+                        for p in arr.into_iter().take(limit.min(8)) {
+                            hits.push(UnifiedHit {
+                                platform: platform.clone(),
+                                kind: "channel".into(),
+                                id: p["id"].as_str().unwrap_or("").to_string(),
+                                title: p["name"].as_str().unwrap_or("").to_string(),
+                                author: p["handle"].as_str().unwrap_or("").to_string(),
+                                snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                published: String::new(),
+                                metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                subscribable: true,
+                            });
+                        }
+                    }
+                }
+                (hits, notice)
+            }
+            "x" | "weibo" | "zhihu" | "jike" | "xhs" => {
+                let mut hits = Vec::new();
+                if want_posts
+                    && platform != "jike"
+                    && sip_native::everyinfra::is_configured(&state)
+                {
+                    let norm_p = if platform == "xhs" { "xiaohongshu" } else { platform.as_str() };
+                    if let Ok(v) = social_discover::search_platform_content(&state, norm_p, &query, limit).await {
+                        for it in v["items"].as_array().cloned().unwrap_or_default() {
+                            hits.push(UnifiedHit {
+                                platform: norm_p.to_string(),
+                                kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                id: it["id"].as_str().unwrap_or("").to_string(),
+                                title: it["title"].as_str().unwrap_or("").to_string(),
+                                author: it["author"].as_str().unwrap_or("").to_string(),
+                                snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                url: it["url"].as_str().unwrap_or("").to_string(),
+                                published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                subscribable: false,
+                            });
+                        }
+                    }
+                }
+                if want_channels {
+                    if let Ok(v) = social::search_people(&state, &query, Some(&platform), Some(limit)).await {
+                        let arr = v["people"].as_array().or_else(|| v["results"].as_array()).or_else(|| v["items"].as_array()).cloned().unwrap_or_default();
+                        for p in arr.into_iter().take(limit) {
+                            hits.push(UnifiedHit {
+                                platform: platform.clone(),
+                                kind: "person".into(),
+                                id: p["id"].as_str().unwrap_or("").to_string(),
+                                title: p["name"].as_str().unwrap_or("").to_string(),
+                                author: p["handle"].as_str().unwrap_or("").to_string(),
+                                snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                published: String::new(),
+                                metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                subscribable: true,
+                            });
+                        }
                     }
                 }
                 (hits, None)

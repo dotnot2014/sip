@@ -406,7 +406,10 @@ export function formatTtsVoiceLabel(
   if (!voice) return `${engLabel} · 默认`;
   if (engine === "macos" || engine === "system") {
     const found = macVoices.find((v) => v.id === voice || v.name === voice);
-    const short = (found?.name || voice).replace(/\s*\((Enhanced|Premium)\)/i, "").trim();
+    if (found?.friendlyName) {
+      return found.friendlyName.slice(0, 18);
+    }
+    const short = (found?.name || voice).replace(/\s*\((Enhanced|Premium|Compact)\)/i, "").trim();
     return `${engLabel} · ${short.slice(0, 14)}`;
   }
   const cat = TTS_VOICE_CATALOG[engine];

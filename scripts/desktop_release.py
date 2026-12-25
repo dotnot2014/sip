@@ -2,7 +2,7 @@
 """
 [INPUT]: main 上的已验证提交、候选版本与构建号、两条只读 CI 构建任务。
 [OUTPUT]: 本机和云端共用同次 Linux 压缩包与 AppImage 的核验流程。本机按产物编号缓存 AppImage 原始 ZIP。每次复核 GitHub 摘要并重新解包。
-[POS]: Windows 打包后先临时下载。检查通过且来源复核一致后才接收文件。此模块不发布 Release。
+[POS]: 自动主干只接收回执内的任务。Windows 打包后先临时下载。检查通过且来源复核一致后才接收文件。此模块不发布 Release。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import hashlib
@@ -91,6 +91,7 @@ def start(platform, source, candidate):
         if reusable:
             print(f"复用 {platform} 构建 {row['html_url']}", flush=True)
             return
+    require(not os.getenv("SIP_CI_SOURCE"), "自动任务过期或未通过。请重跑本次主干派发，禁止静默替换构建编号")
     record.parent.mkdir(parents=True, exist_ok=True)
     # 派发只执行一次。禁止用「最近一条任务」猜测构建来源。
     response = subprocess.check_output(

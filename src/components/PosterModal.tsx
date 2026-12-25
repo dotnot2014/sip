@@ -30,7 +30,7 @@ export function PosterModal(props: PosterOptions) {
   const Host=canvas.Host;
   const render=props.renderPoster ?? canvas.render;
   const shelf=signal(0);
-  const theme=signal("forest"), font=signal("auto"), ratio=signal("3:4"), logo=signal(true);
+  const theme=signal("forest"), font=signal("auto"), ratio=signal("3:4"), logo=signal(true), showContext=signal(true);
   const result=signal<PosterResult|null>(null), path=signal(""), error=signal("");
   const saving=signal(false), copying=signal(false), copied=signal(false);
   const size=signal({width:380,height:510});
@@ -72,7 +72,7 @@ export function PosterModal(props: PosterOptions) {
     const current=++seq;
     result.set(null); error.set(""); path.set(""); copied.set(false); saving.set(false);
     if(!draft)return;
-    const op=render({...draft,theme:theme(),ratio:ratio(),showLogo:logo(),fontId:font()});
+    const op=render({...draft,theme:theme(),ratio:ratio(),showLogo:logo(),fontId:font(),showContext:showContext()});
     latest=op;
     void op.then(image=>{if(current===seq)result.set(image);},
       reason=>{if(current===seq)error.set(String(reason));});
@@ -90,6 +90,7 @@ export function PosterModal(props: PosterOptions) {
         theme.set(/^[\x20-\x7e\s]+$/.test(draft.quoteOrig)?"forest":"dappled-washi");font.set("auto");
         ratio.set(sipSettings().posterRatio||"3:4");
         logo.set(sipSettings().posterShowLogo!==false);
+        showContext.set(Boolean(draft.contextBefore||draft.contextAfter));
       }
       refresh();
     });
@@ -176,6 +177,9 @@ export function PosterModal(props: PosterOptions) {
             <Text class={caption}>比例</Text>
             <ArtRatio value={ratio} change={v=>{ratio.set(v);refresh();}}/>
           </View>
+          <If when={Boolean(posterDraft()?.contextBefore || posterDraft()?.contextAfter)}>
+            <ArtToggle label="显示原文语境" id="poster-context" value={showContext} change={v=>{showContext.set(v);refresh();}}/>
+          </If>
           <ArtToggle label="显示 Sip 标志" id="poster-logo" value={logo} change={v=>{logo.set(v);refresh();}}/>
         </Scroll>
     </SipDialog></>;

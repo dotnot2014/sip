@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Text, View), SocialContentItem, platformBadgeMeta, SipButton, Icons
- * [OUTPUT]: exports DiscoverSearchModeToggle (Accounts/Channels vs Posts/Content switcher) and DiscoverContentResults (platform live content search results with Read/Preview and Follow-Author actions)
+ * [OUTPUT]: exports DiscoverSearchModeToggle (Accounts/Channels vs Posts/Notes switcher) and DiscoverContentResults (platform live content search results with optional settings CTA on configuration notices)
  * [POS]: DiscoverView 展示单平台搜索。上层渲染重试提示，失败时隐藏空结果。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,7 @@ export function DiscoverSearchModeToggle(props: {
   accountCount: () => number;
   contentCount: () => number;
   platformLabel: () => string;
+  contentLabel?: () => string;
 }) {
   return (
     <View
@@ -65,7 +66,7 @@ export function DiscoverSearchModeToggle(props: {
                 : "text-[12px] text-muted-foreground"
             }
           >
-            {`帖子 / 内容${props.contentCount() > 0 ? ` (${props.contentCount()})` : ""}`}
+            {`${props.contentLabel ? props.contentLabel() : "帖子 / 内容"}${props.contentCount() > 0 ? ` (${props.contentCount()})` : ""}`}
           </Text>
         </View>
       </View>
@@ -85,12 +86,25 @@ export function DiscoverContentResults(props: {
   query: () => string;
   onOpenContent: (item: SocialContentItem) => void;
   onSubscribeAuthor: (item: SocialContentItem) => void;
+  onOpenSettings?: () => void;
 }) {
+  const showSettingsCta = () => {
+    const n = props.notice() ?? "";
+    return Boolean(props.onOpenSettings) && (n.includes("EveryInfra") || n.includes("设置"));
+  };
   return (
     <View testID="discover-content-results" class="flex-col gap-2.5">
       <If when={Boolean(props.notice())}>
-        <View class="rounded-xl border border-border bg-card px-4 py-3">
-          <Text class="text-[12px] text-muted-foreground">{props.notice()}</Text>
+        <View class="rounded-xl border border-border bg-card px-4 py-3 flex-row items-center justify-between gap-3">
+          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground">{props.notice()}</Text>
+          <If when={showSettingsCta()}>
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="去配置"
+              onPress={() => props.onOpenSettings?.()}
+            />
+          </If>
         </View>
       </If>
 

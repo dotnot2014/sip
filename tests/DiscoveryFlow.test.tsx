@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubscriptionManagement 提供目录故障、单条退订与试读的离线宿主。
- * [OUTPUT]: 核对媒体语言、AI 和视频筛选。核对博客筛选总数、翻页与重试。验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
+ * [OUTPUT]: 核对小红书精读返回的原列表和位置。核对媒体语言、AI 和视频筛选。核对博客筛选总数、翻页与重试。验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
  * [POS]: 探索发现的端到端回归。只修改测试宿主的内存清单。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -63,6 +63,52 @@ test("滚动、跨栏目与搜索恢复原位，清空筛选可继续键入", as
   await app.wait(340);
   expect(app.value(search)).toBe("");
   expect(Math.abs(app.layout(anchor)!.y - scrolled) < 6).toBe(true);
+});
+
+test("小红书精读用按钮和快捷键返回同一批笔记与滚动位置", async () => {
+  using app = await discover({ "test.directory": "xhs" });
+  await app.setViewport(1080, 720);
+  const scope = "id:discover-ei-chip-xiaohongshu";
+  const search = "id:discover-search-input";
+  const note = "text:露营 第1批笔记 5";
+  await app.waitFor(scope);
+  await app.press(scope);
+  await app.type(search, "露营");
+  await app.waitFor(note);
+  await app.wait(200);
+  const top = app.layout(note)!.y;
+  await app.scroll("id:discover-scroll", 320);
+  await app.wait(330);
+  const y = app.layout(note)!.y;
+  expect(top - y > 100).toBe(true);
+  for (const shortcut of [true, false]) {
+    await app.press(note);
+    await app.waitFor("id:article-preview-banner");
+    if (shortcut) await app.keyboard.press("mod+[");
+    else await app.press("text:← 返回搜索结果");
+    await app.waitFor(note);
+    await app.wait(330);
+    expect(app.value(search)).toBe("露营");
+    expect(app.accessibility(scope)?.selected).toBe(true);
+    expect(Math.abs(app.layout(note)!.y - y) < 6).toBe(true);
+  }
+  await app.press("id:discover-search-clear");
+  expect(app.shows(note)).toBe(false);
+  await app.type(search, "徒步");
+  await app.waitFor("text:徒步 第2批笔记 0");
+});
+
+test("小红书换词后迟到的笔记不打断新搜索", async () => {
+  using app = await discover({ "test.directory": "xhs" });
+  await app.waitFor("id:discover-ei-chip-xiaohongshu");
+  await app.press("id:discover-ei-chip-xiaohongshu");
+  await app.type("id:discover-search-input", "露营");
+  await app.waitFor("text:露营 第1批笔记 0");
+  await app.press("text:露营 第1批笔记 0");
+  await app.press("id:discover-search-clear");
+  await app.type("id:discover-search-input", "骑行");
+  await app.waitFor("text:骑行 第2批笔记 0");
+  expect(app.shows("id:article-preview-banner")).toBe(false);
 });
 
 test("空目录可以直接进入搜索", async () => {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pure string transformations with zero external dependencies
- * [OUTPUT]: exports repairStreamingMarkdown to heal incomplete Markdown syntax (fences, inline code, bold, italic, strikethrough, trailing broken links/images, display math) during live AI token streaming
+ * [OUTPUT]: exports repairStreamingMarkdown and repairCjkBareUrls to heal incomplete Markdown syntax (fences, tables, inline code, bold, italic, strikethrough, trailing broken links/images, display math) and prevent bare URLs from swallowing trailing CJK text/punctuation
  * [POS]: Shared streaming Markdown stabilizer consumed by AiArtifactMessage across Article, Media, and Book AI Q&A panels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -170,6 +170,127 @@ function repairTrailingLinkOrImage(line: string): string {
   return line;
 }
 
+function countTableCells(line: string): number {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|")) return 0;
+  let body = trimmed.slice(1);
+  if (body.endsWith("|") && !isEscaped(body, body.length - 1)) {
+    body = body.slice(0, -1);
+  }
+  let cells = 1;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "|" && !isEscaped(body, i)) cells++;
+  }
+  return cells;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|")) return false;
+  return /^\|(?:\s*:?-{2,}:?\s*\|?)+\s*$/.test(trimmed);
+}
+
+/** Stabilizes trailing live-streamed Markdown tables so raw pipes do not flicker before row close. */
+function repairTrailingTable(md: string): string {
+  const lines = md.split(/\r?\n/);
+  let end = lines.length - 1;
+  while (end >= 0 && lines[end]!.trim() === "") end--;
+  if (end < 0) return md;
+  let start = end;
+  while (start >= 0 && lines[start]!.trim().startsWith("|")) start--;
+  start += 1;
+  const count = end - start + 1;
+  if (count <= 0) return md;
+
+  const header = lines[start]!;
+  const headerTrimmed = header.trim();
+  const headerClosed = headerTrimmed.endsWith("|") && headerTrimmed.length > 1;
+  const headerCols = countTableCells(header);
+  if (headerCols < 2) return md;
+
+  if (count === 1) {
+    if (!headerClosed) return md;
+    const sep = `| ${Array.from({ length: headerCols }, () => "---").join(" | ")} |`;
+    const next = lines.slice();
+    next.splice(start + 1, 0, sep);
+    return next.join("\n");
+  }
+
+  const sepLine = lines[start + 1]!;
+  if (!isTableSeparatorLine(sepLine)) return md;
+
+  const next = lines.slice();
+  if (!sepLine.trim().endsWith("|")) {
+    next[start + 1] = `${sepLine.trimEnd()} |`;
+  }
+  if (count >= 3) {
+    const lastIdx = end;
+    const lastLine = next[lastIdx]!;
+    const lastTrim = lastLine.trim();
+    const hasTrailingPipe = lastTrim.endsWith("|") && !isEscaped(lastTrim, lastTrim.length - 1);
+    const bodyCols = countTableCells(lastLine);
+    if (!hasTrailingPipe || bodyCols < headerCols) {
+      let patched = lastLine.trimEnd();
+      if (!hasTrailingPipe) patched += " |";
+      const missing = Math.max(0, headerCols - bodyCols);
+      for (let c = 0; c < missing; c++) {
+        patched += "   |";
+      }
+      next[lastIdx] = patched;
+    }
+  }
+  return next.join("\n");
+}
+
+const CJK_OR_FULLWIDTH_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF，。；：！？、）】」』》]/;
+
+/**
+ * Separates bare `https?://...` URLs from immediately following CJK characters or full-width
+ * punctuation (inspired by Cindy's remarkTruncateCjkUrls) so auto-linkers never swallow Chinese
+ * prose into the URL path. Leaves fenced code blocks, inline code, and `[label](url)` untouched.
+ */
+export function repairCjkBareUrls(markdown: string): string {
+  if (!markdown || !/https?:\/\//.test(markdown)) return markdown;
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  let fenceMarker = "";
+  const out = lines.map((line) => {
+    const fm = FENCE_LINE.exec(line);
+    if (fm) {
+      const marker = fm[1]![0]!;
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = fm[1]!;
+      } else if (
+        marker === fenceMarker[0] &&
+        fm[1]!.length >= fenceMarker.length &&
+        /^[ \t]*$/.test(fm[2] ?? "")
+      ) {
+        inFence = false;
+        fenceMarker = "";
+      }
+      return line;
+    }
+    if (inFence) return line;
+    // Skip splitting inside backtick inline code spans
+    const parts = line.split(/(`[^`]*`)/g);
+    return parts
+      .map((part, i) => {
+        if (i % 2 === 1) return part;
+        return part.replace(
+          /(\]\([^)\n]*\))|(https?:\/\/[^\s<>`"'()[\]\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF，。；：！？、）】」』》]+)([\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF，。；：！？、）】」』》])/g,
+          (match, mdLink: string | undefined, url: string | undefined, trailing: string | undefined) => {
+            if (mdLink) return mdLink;
+            if (!url || !trailing || !CJK_OR_FULLWIDTH_RE.test(trailing)) return match;
+            return `${url} ${trailing}`;
+          }
+        );
+      })
+      .join("");
+  });
+  return out.join("\n");
+}
+
 function repairTrailingDisplayMath(md: string): string {
   let count = 0;
   for (let i = 0; i < md.length - 1; i++) {
@@ -211,5 +332,5 @@ export function repairStreamingMarkdown(markdown: string): string {
     tail = balanceStrike(tail);
   }
 
-  return repairTrailingDisplayMath(head + tail);
+  return repairCjkBareUrls(repairTrailingDisplayMath(repairTrailingTable(head + tail)));
 }

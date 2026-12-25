@@ -24,6 +24,19 @@ test("5 套四字界面主题命名互异，默认启用霜银琥珀", () => {
   expect(new Set(allChars).size).toBe(20);
 });
 
+test("每套主题都提供独立于正文与侧栏的极淡伴读底色 sip-companion", () => {
+  const hexRe = /^#[0-9A-Fa-f]{6}$/;
+  for (const t of SIP_THEMES) {
+    for (const mode of ["light", "dark"] as const) {
+      const p = t[mode];
+      expect(hexRe.test(p.companion)).toBe(true);
+      expect(p.companion.toLowerCase()).not.toBe(p.paper.toLowerCase());
+      expect(p.companion.toLowerCase()).not.toBe(p.list.toLowerCase());
+      expect(t.nshTheme.cssVars?.[mode]?.["sip-companion"]).toBe(p.companion);
+    }
+  }
+});
+
 test("设置页支持切换 5 套界面主题与浅色/深色/跟随系统，侧栏支持一键切换明暗", async () => {
   using app = await open("./Subscriptions.tsx", { locale: "zh-CN" });
   await app.setViewport(1380, 860);

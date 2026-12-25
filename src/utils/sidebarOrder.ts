@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on types (MediaShow, ObsidianSource, PersonalFeed, QiaomuSource, SidebarSortMode)
- * [OUTPUT]: exports SidebarSubKind, SidebarMember, SidebarDragItem, MeasuredDropTarget, ResolvedDrop, makeSubKey, folderBucketKey, branchBucketKey, sortSidebarItems, sortSidebarFolders, computeReorderedKeys, resolveSidebarDrop, SidebarModality, SIDEBAR_MODALITY_GROUPS, sidebarModalityOf (按形态分组：文章 / 播客 / 视频 / 动态)
+ * [OUTPUT]: exports SidebarSubKind, SidebarMember, SidebarDragItem, MeasuredDropTarget, ResolvedDrop (incl. nest-folder with 2-level depth guard), makeSubKey, folderBucketKey, branchBucketKey, sortSidebarItems, sortSidebarFolders, computeReorderedKeys, resolveSidebarDrop, SidebarModality, SIDEBAR_MODALITY_GROUPS, sidebarModalityOf (按形态分组：文章 / 播客 / 视频 / 动态)
  * [POS]: Pure sorting, bucket indexing, and drag-and-drop hit-testing engine for SidebarSubscriptions and tests
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -31,6 +31,8 @@ export type SidebarDragItem =
   | {
       dragKind: "folder";
       folderName: string;
+      parentFolder?: string;
+      hasChildren?: boolean;
       label: string;
     }
   | {
@@ -48,6 +50,8 @@ export interface MeasuredDropTarget {
   id: string;
   targetKind: "folder" | "sub" | "branch";
   folderName?: string;
+  parentFolder?: string;
+  hasChildren?: boolean;
   subKey?: string;
   subKind?: SidebarSubKind;
   bucket: string;
@@ -60,6 +64,10 @@ export type ResolvedDrop =
       action: "reorder-folder";
       targetFolder: string;
       position: "before" | "after";
+    }
+  | {
+      action: "nest-folder";
+      parentFolder: string;
     }
   | {
       action: "move-into-folder";
@@ -199,7 +207,12 @@ export function resolveSidebarDrop(
 
   if (drag.dragKind === "folder") {
     const folderTargets = targets
-      .filter((t) => t.targetKind === "folder" && t.folderName)
+      .filter(
+        (t) =>
+          t.targetKind === "folder" &&
+          t.folderName &&
+          (!drag.hasChildren || !t.parentFolder)
+      )
       .sort((a, b) => a.top - b.top);
     if (folderTargets.length === 0) return null;
 
@@ -207,11 +220,24 @@ export function resolveSidebarDrop(
     const direct = folderTargets.find((t) => pointerY >= t.top && pointerY <= t.bottom);
     if (direct) {
       if (direct.folderName === drag.folderName) return null;
-      const mid = (direct.top + direct.bottom) / 2;
+      const h = Math.max(1, direct.bottom - direct.top);
+      const rel = (pointerY - direct.top) / h;
+      if (
+        !direct.parentFolder &&
+        !drag.hasChildren &&
+        drag.parentFolder !== direct.folderName &&
+        rel >= 0.32 &&
+        rel <= 0.68
+      ) {
+        return {
+          action: "nest-folder",
+          parentFolder: direct.folderName!,
+        };
+      }
       return {
         action: "reorder-folder",
         targetFolder: direct.folderName!,
-        position: pointerY < mid ? "before" : "after",
+        position: rel < 0.5 ? "before" : "after",
       };
     }
 

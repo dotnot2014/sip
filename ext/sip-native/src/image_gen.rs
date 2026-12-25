@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SipState 提供设置和目录。reqwest 调用云端接口。subcast-core 与 OAR 运行独立 Codex 生图进程。
+ * [INPUT]: visualBrief 标识已通过原图生成的绘图方案。SipState 提供设置和目录。reqwest 调用云端接口。subcast-core 与 OAR 运行独立 Codex 生图进程。
  * [OUTPUT]: 提供对话生图、取消、模型查询和画幅映射。desktop_files 将成图路径转换为 file URL。
  * [POS]: 连接问答界面与各绘图引擎。生图与只读问答使用独立进程。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -609,7 +609,73 @@ fn save_codex_image(out_dir: &Path, image: agents::ImageResponse) -> Result<(Pat
     ))
 }
 
-fn should_enhance_image_prompt(raw: &str) -> bool {
+const ANTI_CLUTTER_RULE: &str = "严禁使用粗黑手绘圆角框堆叠 01/02/03 流水账、严禁在文字背后涂抹脏橙色荧光笔刷底纹、严禁廉价黑线稿卡通小人 clipart、严禁彩虹杂色与大段文字墙。";
+
+pub(crate) fn style_director_spec(style_id: Option<&str>) -> (&'static str, &'static str) {
+    match style_id.map(str::trim).unwrap_or("") {
+        "swiss_editorial" | "infographic" | "editorial" => (
+            "Swiss Grid 现代编辑杂志风（Monocle / The Economist）",
+            "底色使用暖米纸感 #F6F4EF，网格采用 1px 极细分割线 #D8D3C8，标题为高对比度墨黑 #18181B（出版衬线/无衬线强层级），全图仅用单一赤陶红 #C84B31 作为核心结论与数字强调色，严控 ≥35% 呼吸留白。",
+        ),
+        "apple_bento" | "minimal" => (
+            "Apple / Linear Bento Grid 便当盒风",
+            "底色使用极浅冷灰 #F5F6F8，内容拆入纯白无描边微阴影圆角模块 #FFFFFF，采用不对称错落 Bento 网格，以超大号 KPI 数字作为视觉锚点，单一克莱因蓝 #0066FF 点缀重点，像素级对齐。",
+        ),
+        "nyt_data" => (
+            "NYT Graphics / FiveThirtyEight 数据新闻风",
+            "底色使用洁净报纸白 #FAFAF9，文字深炭黑 #111827，数据直接标注在迷你柱状图/比例条/对照条上（禁止冗余图例），使用钢蓝 #2563EB 与朱红 #DC2626 做克制双色语义对比，配极细坐标基线与充足留白。",
+        ),
+        "isometric_tech" => (
+            "Stripe / Wired 精密等距轴测科技风",
+            "底色使用洁净灰蓝 #F4F7FA，使用 30° 精密轴测等距矢量模块与清晰数据流向连线呈现分层结构，深海军蓝 #0F172A 标题搭配青蓝 #0284C7 节点高亮，画面整洁精密、无杂乱装饰。",
+        ),
+        "dark_keynote" => (
+            "Apple Keynote 深色高对比发布会风",
+            "底色使用曜石深炭 #0B0F17，模块为 1px 微亮边暗色玻璃卡片 #151B26，纯白锐利大字标题 #F8FAFC 与高对比数字层次，仅用柔和琥珀金 #F59E0B 做焦点光晕与重点标注。",
+        ),
+        "blueprint" => (
+            "建筑/工业精密工程蓝图风",
+            "底色使用深普鲁士蓝 #0E2A47 配极细淡白工程坐标网格，图形采用精准纯白矢量技术线稿、剖面示意图与尺寸引线标注，关键参数与核心节点用琥珀黄 #F59E0B 标出。",
+        ),
+        "risograph" => (
+            "独立设计杂志 Risograph 孔版套印风",
+            "底色使用再生米纸 #F7F2E8，带有细腻印刷油墨颗粒与网点肌理，仅用限量群青 #1D4ED8、珊瑚红 #E11D48 与少量暖黄半透明叠印几何构图，文字边缘锐利清晰。",
+        ),
+        "clean_sketchnote" | "whiteboard" => (
+            "清雅建筑师针管笔视觉笔记（MUJI Clean Note）",
+            "底色使用洁净象牙纸 #FDFBF7，使用 0.5mm 极细深灰针管笔克制线条与整齐留白分区，以淡鼠尾草绿 #4D7C6F 轻薄水彩局部点缀，中文端正雅致，绝不用粗黑马克笔涂鸦。",
+        ),
+        _ => (
+            "高审美视觉隐喻与编辑排版风",
+            "根据内容选择最合适的克制色彩体系（浅纸感底或深炭灰底）与单一强调色，构图干净、≥30% 留白。",
+        ),
+    }
+}
+
+fn is_explicit_infographic_style(style_id: Option<&str>) -> bool {
+    matches!(
+        style_id.map(str::trim),
+        Some(
+            "swiss_editorial"
+                | "apple_bento"
+                | "nyt_data"
+                | "isometric_tech"
+                | "dark_keynote"
+                | "blueprint"
+                | "risograph"
+                | "clean_sketchnote"
+                | "infographic"
+                | "editorial"
+                | "minimal"
+                | "whiteboard"
+        )
+    )
+}
+
+fn should_enhance_image_prompt(raw: &str, style_id: Option<&str>) -> bool {
+    if is_explicit_infographic_style(style_id) {
+        return true;
+    }
     let trimmed = raw.trim();
     if trimmed.chars().count() >= 90 {
         return true;
@@ -636,8 +702,9 @@ async fn enhance_image_prompt(
     raw_prompt: &str,
     provider_id: &str,
     aspect_ratio: &str,
+    style_id: Option<&str>,
 ) -> String {
-    if !should_enhance_image_prompt(raw_prompt) {
+    if !should_enhance_image_prompt(raw_prompt, style_id) {
         return raw_prompt.to_string();
     }
     let Ok(resolved) = subcast_core::settings::resolve_chat_provider(&state.subcast, None, None)
@@ -652,33 +719,56 @@ async fn enhance_image_prompt(
 
     let engine_hint = match provider_id {
         "doubao" | "image-custom" => {
-            "目标引擎为 Seedream / 即梦：请用流畅紧凑的自然中文描述（120~240字），核心主体放最前，严禁堆砌英文标签；所有要绘制在画面中的中文标题与短标签必须用英文双引号 \"...\" 精确包住。"
+            "目标引擎为 Seedream / 即梦：请用流畅紧凑的自然中文描述（160~280字），核心构图与色板放最前，严禁堆砌英文标签；所有要绘制在画面中的中文标题与短标签必须用英文双引号 \"...\" 精确包住。"
         }
         "cli-codex" | "openai" => {
-            "目标引擎为 GPT-Image / Codex 内置生图：请明确空间构图分区、网格留白边界与层级对比，所有画面文字用双引号 \"...\" 精确给出，强调杂志级中文排版的清晰可读性。"
+            "目标引擎为 GPT-Image / Codex 内置生图：请明确精确色值、网格分区、留白边界、字号层级对比与图解元素，所有画面文字用双引号 \"...\" 精确给出，强调出版级中文排版的清晰锐利。"
         }
         "google-gemini" => {
-            "目标引擎为 Google Gemini 原生多模态生图：请强调整洁的前景/主体/背景分层、实体物理视觉隐喻与高对比度双引号中文标题。"
+            "目标引擎为 Google Gemini 原生多模态生图：请强调整洁的前景/主体/背景层次、精确色值与网格结构、克制图表隐喻与高对比度双引号中文标题。"
         }
         _ => {
             "请输出清晰、具象、高审美的信息图/配图描述，画面内中文文字用双引号 \"...\" 精确包住。"
         }
     };
 
-    let system = format!(
-        r#"你是顶级的视觉隐喻架构师与信息图生图提示词导演（精通编辑杂志风、瑞士网格与中文视觉排版）。
+    let (style_name, style_visuals) = style_director_spec(style_id);
+    let system = if is_explicit_infographic_style(style_id) {
+        format!(
+            r#"你是世界级的信息可视化与平面设计总监（精通瑞士网格、NYT 数据新闻、Apple Bento、Monocle 编辑杂志与中文排版）。
+你的任务是把用户的需求（及可能附带的文章/播客/书籍正文摘录）浓缩成**一段可直接发给生图模型的高品质最终信息图提示词**。
+
+【指定风格（必须严格遵守，不可跑偏）】：
+- 风格定位：{style_name}
+- 视觉规范：{style_visuals}
+- 负面禁令：{ANTI_CLUTTER_RULE}
+
+【内容与排版铁律】：
+1. {engine_hint}
+2. **信息架构提炼（拒绝文字墙）**：
+   - **主标题**：1 句结论型标题，**6~14 个汉字**，用 `"..."` 包住；
+   - **数字锚点**：从原文提取 1~3 个真实关键数字/比例（严禁编造数字），放大展示；
+   - **核心模块**：仅保留 **3~4 个模块化区块**，每块含 1 个短标题（≤8 字）+ 1 句精炼短句（≤16 字），优先配迷你对比条/比例条/流程箭头/极简几何图标而非卡通小人；
+   - **收束洞见**：底部 1 句点睛结论（≤18 字），用 `"..."` 包住；
+   - 绝对不要把大段散文、长句子或网址塞进画面！
+3. **构图与留白**：明确画幅比例 {aspect_ratio}，按指定风格的网格骨架排版，强制 **≥30%~35% 呼吸留白**，保持严格对齐与出版级克制美感。
+4. **只输出最终给生图模型的纯文本提示词本身**，不要输出标题、解释、Markdown 围栏或多余客套。"#
+        )
+    } else {
+        format!(
+            r#"你是顶级的视觉隐喻架构师与信息图生图提示词导演（精通编辑杂志风、瑞士网格与中文视觉排版）。
 你的任务是把用户的需求（及可能附带的文章/播客/书籍正文摘录）浓缩成**一段可直接发给生图模型的高品质最终提示词**。
 
 【核心规则】：
 1. {engine_hint}
 2. **视觉隐喻优先**：把抽象观点转化为 1 个具象、令人眼前一亮的物理/空间隐喻（如精密玻璃齿轮、悬浮杂志卡片、等距微缩实验室、光束分流棱镜），绝不画枯燥的纯文字 PPT。
-3. **严格控字防乱码**：
-   - 画面主标题严格控制在 **6~12 个汉字**，用 `"..."` 包住；
-   - 最多 **3~4 个核心节点短标签**，每个标签 **4~8 个汉字**，用 `"..."` 包住；
-   - 绝对不要把大段散文、长句子或网址塞进画面！
-4. **构图与留白**：明确画幅比例 {aspect_ratio}、构图骨架（如 Bento 网格 / 左右对比 / 阶梯演进 / 中心放射），强制 **≥ 30% 呼吸留白**、温润浅米白或高级深炭灰纸感底色、单一强调色点缀（如焦糖橙或宝石青）。
-5. **只输出最终给生图模型的纯文本提示词本身**，不要输出标题、解释、Markdown 围栏或多余客套。"#
-    );
+3. **风格参考**：{style_visuals}
+4. **严格控字防乱码**：画面内如需文字，主标题严格控制在 **6~12 个汉字**，最多 **3~4 个短标签**（每个 4~8 字），均用 `"..."` 包住；绝不塞入长句子。
+5. **构图与留白**：明确画幅比例 {aspect_ratio}，强制 **≥30% 呼吸留白**。
+6. **负面禁令**：{ANTI_CLUTTER_RULE}
+7. **只输出最终给生图模型的纯文本提示词本身**，不要输出标题、解释、Markdown 围栏或多余客套。"#
+        )
+    };
 
     let clipped: String = raw_prompt.chars().take(2400).collect();
     let msgs = [llm::Message {
@@ -765,8 +855,17 @@ pub async fn generate_chat_image(state: &SipState, payload: &Value) -> Result<Va
     });
     let _cancel_guard = ImageCancelGuard(request_id);
 
+    let style_id = payload["style"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let run_generation = async {
-        let effective_prompt = enhance_image_prompt(state, raw_prompt, &provider_id, &aspect_ratio).await;
+        let effective_prompt = if payload["visualBrief"].as_bool() == Some(true) {
+            raw_prompt.to_owned()
+        } else {
+            enhance_image_prompt(state, raw_prompt, &provider_id, &aspect_ratio, style_id).await
+        };
 
         let (path, revised) = if provider_id == "cli-codex" {
             generate_codex_builtin(&effective_prompt, &aspect_ratio, Some(&model), &out_dir).await?
@@ -951,5 +1050,31 @@ mod tests {
         assert!(cancel_image_job(rid));
         assert!(token.is_cancelled());
         assert!(!cancel_image_job("nonexistent-image-job"));
+    }
+
+    #[test]
+    fn defines_distinct_publication_grade_infographic_styles() {
+        let ids = [
+            "swiss_editorial",
+            "apple_bento",
+            "nyt_data",
+            "isometric_tech",
+            "dark_keynote",
+            "blueprint",
+            "risograph",
+            "clean_sketchnote",
+        ];
+        let mut visuals = std::collections::HashSet::new();
+        for id in ids {
+            let (name, spec) = style_director_spec(Some(id));
+            assert!(!name.is_empty());
+            assert!(!spec.is_empty());
+            assert!(visuals.insert(spec), "duplicate style spec for {id}");
+            assert!(should_enhance_image_prompt("画一张图", Some(id)));
+        }
+        assert!(ANTI_CLUTTER_RULE.contains("粗黑手绘圆角框"));
+        assert!(ANTI_CLUTTER_RULE.contains("荧光笔"));
+        assert!(!should_enhance_image_prompt("一只橘猫", None));
+        assert!(!should_enhance_image_prompt("一只橘猫", Some("auto")));
     }
 }

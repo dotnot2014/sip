@@ -1,0 +1,11 @@
+{
+  "name": "sip-clip-benchmark",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "webxtract": "0.0.6",
+    "playwright-core": "1.66.1",
+    "esbuild": "0.28.2",
+    "marked": "18.4.4"
+  }
+}

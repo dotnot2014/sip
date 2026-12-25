@@ -1,6 +1,6 @@
 """
 [INPUT]: 本地 README 和模拟的 GitHub Release。
-[OUTPUT]: 用真实 README 标记验证完整版与 OTA 的 AppImage 选择、下载页校验及原有同步边界。
+[OUTPUT]: 验证双架构 Homebrew 更新。用真实 README 标记验证完整版与 OTA 的 AppImage 选择、下载页校验及原有同步边界。
 [POS]: 发版后同步脚本的离线回归测试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -271,6 +271,44 @@ class SyncTests(unittest.TestCase):
                 (site / "package-lock.json").write_bytes(b'{"lockfileVersion":4}')
                 self.assertTrue(ensure(site))
                 fake_run.assert_called_once()
+
+
+class TapChecks(unittest.TestCase):
+    data = dict(version="1.2.3", tag="v1.2.3", dmgSha256="a" * 64, intelSha="b" * 64)
+
+    def test_both_release_checksums_are_required(self):
+        body = f'version "1.2.3"\nsha256 arm:   "{"a" * 64}",\n       intel: "{"b" * 64}"'
+        with patch.object(subprocess, "check_output", return_value=body.encode()):
+            self.assertTrue(sync["cask_matches"](self.data))
+            self.assertFalse(sync["cask_matches"](dict(self.data, intelSha="c"*64)))
+            self.assertFalse(sync["cask_matches"](dict(self.data, dmgSha256="d"*64)))
+            self.assertFalse(sync["cask_matches"](dict(self.data, version="1.2.4")))
+
+    def test_read_only_never_dispatches(self):
+        fn = sync["sync_cask"]
+        run = Mock()
+        with patch.dict(fn.__globals__, cask_matches=Mock(return_value=False), run=run):
+            with self.assertRaises(ValueError):
+                fn(self.data, True)
+            with self.assertRaises(ValueError):
+                fn(dict(self.data, tag="v1.2.3-ota.22"), False)
+        run.assert_not_called()
+
+    def test_dispatch_only_sip_and_recheck(self):
+        fn = sync["sync_cask"]
+        repo = sync["TAP"]
+        run = Mock(return_value=f"https://github.com/{repo}/actions/runs/123")
+        matches = Mock(side_effect=[False, True])
+        task = dict(id=123, head_branch="main", event="workflow_dispatch",
+                    path=".github/workflows/sync-casks.yml", head_repository={"full_name": repo},
+                    status="completed", conclusion="success")
+        with patch.dict(fn.__globals__, github=Mock(return_value=dict(tag_name="v1.2.3")),
+                        cask_matches=matches, run=run), \
+                patch.object(subprocess, "check_output", return_value=json.dumps(task).encode()):
+            fn(self.data, False)
+        run.assert_called_once_with("gh", "workflow", "run", "sync-casks.yml",
+                                    "--repo", repo, "--ref", "main", "-f", "app=sip")
+        self.assertEqual(matches.call_count, 2)
 
 
 class LiveChecks(unittest.TestCase):

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh (computed, effect, signal), sipApi, appStore (unifiedSettings, notify), activity store (upsertClientActivity), imageArtifacts (ImageAspectRatio, ImageStylePresetId, applyImageStyleToPrompt, extractImageRatioFromText, extractImageStyleFromText, hydrateImagePrefsFromSettings, serializeImageArtifactBlock, sharedImageRatio, sharedImageStyle, setSharedImageRatio, setSharedImageStyle), AiChatPrimitives (enrichImagePromptWithContext)
- * [OUTPUT]: exports ChatImageJobState, StartChatImageInput, imageJobsByTarget, activeBackgroundImageCount, useChatImageGen hook scoped by targetKey with non-blocking background execution, Activity Center sync, automatic NL ratio/style detection, and inline retry
+ * [INPUT]: visualBrief 指定本轮读图后的完整绘图方案。depends on nsh (computed, effect, signal), sipApi, appStore (unifiedSettings, notify), activity store (upsertClientActivity), imageArtifacts (ImageAspectRatio, InfographicStyleId, ImageStylePresetId, applyImageStyleToPrompt, extractImageRatioFromText, getImageStylePreset, hydrateImagePrefsFromSettings, resolveEffectiveImageStyle, serializeImageArtifactBlock, sharedImageRatio, sharedImageStyle, setSharedImageRatio, setSharedImageStyle), AiChatPrimitives (enrichImagePromptWithContext)
+ * [OUTPUT]: exports ChatImageJobState, StartChatImageInput, imageJobsByTarget, activeBackgroundImageCount, useChatImageGen hook scoped by targetKey with non-blocking background execution, Activity Center sync, automatic NL ratio/style detection, default style resolution, and inline retry
  * [POS]: Shared per-target asynchronous background image-generation controller for Article, Media, and Book AI chat panels (parallels useChatVideoGen so drawing never blocks chat input or leaks across articles)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,14 +13,16 @@ import { enrichImagePromptWithContext } from "../components/AiChatPrimitives";
 import {
   applyImageStyleToPrompt,
   extractImageRatioFromText,
-  extractImageStyleFromText,
+  getImageStylePreset,
   hydrateImagePrefsFromSettings,
+  resolveEffectiveImageStyle,
   serializeImageArtifactBlock,
   setSharedImageRatio,
   setSharedImageStyle,
   sharedImageRatio,
   sharedImageStyle,
   type ImageAspectRatio,
+  type InfographicStyleId,
   type ImageStylePresetId,
 } from "./imageArtifacts";
 
@@ -28,15 +30,20 @@ export interface StartChatImageInput {
   /** Stable per-item scope key, e.g. "article:<id>", "media:<id>", "book:<id>". */
   targetKey?: string;
   prompt: string;
-  /** User-facing raw prompt (without context/style wrapper) preserved for one-click ratio re-draws. */
+  /** User-facing raw prompt (without context/style wrapper) preserved for one-click ratio/style re-draws. */
   rawPrompt?: string;
   title?: string;
   body?: string;
   kindLabel?: string;
   aspectRatio?: ImageAspectRatio;
   style?: ImageStylePresetId;
+  /** True when launched from the "画图解" button or style redraw actions. */
+  isInfographic?: boolean;
+  /** True when composer is explicitly in Draw mode. */
+  isDrawMode?: boolean;
   /** Skip enrichImagePromptWithContext when prompt is already self-contained (e.g. from answer diagram). */
   skipContextEnrich?: boolean;
+  visualBrief?: boolean;
   onOpen?: () => void;
   onSuccess: (markdown: string, modelLabel: string, targetKey: string) => void;
   onError: (errorMarkdown: string, targetKey: string) => void;
@@ -145,9 +152,16 @@ export function useChatImageGen(getTargetKey?: () => string) {
     const effectiveRatio: ImageAspectRatio =
       input.aspectRatio ?? detectedRatio ?? sharedImageRatio();
 
-    const detectedStyle = extractImageStyleFromText(rawPrompt);
-    const effectiveStyle: ImageStylePresetId =
-      input.style ?? (sharedImageStyle() !== "auto" ? sharedImageStyle() : detectedStyle ?? "auto");
+    const effectiveStyle: ImageStylePresetId = resolveEffectiveImageStyle({
+      explicitStyle: input.style,
+      rawPrompt,
+      defaultStyle: sharedImageStyle(),
+      isInfographic: input.isInfographic,
+      isDrawMode: input.isDrawMode,
+    });
+    const styleBadge =
+      effectiveStyle !== "auto" ? `「${getImageStylePreset(effectiveStyle).label}」` : "";
+    const mediaNoun = input.visualBrief ? "新图" : effectiveStyle !== "auto" ? "信息图" : "图解";
 
     const displayTitle = input.title?.trim() || "当前内容";
     const requestId = `image:${key}:${Date.now().toString(36)}`;
@@ -160,7 +174,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
       prompt: rawPrompt,
       aspectRatio: effectiveRatio,
       style: effectiveStyle,
-      stageMessage: `正在后台绘制 ${effectiveRatio} 图解…`,
+      stageMessage: `正在后台绘制${styleBadge}${effectiveRatio} ${mediaNoun}…`,
       status: "running",
       retryInput: { ...input, aspectRatio: effectiveRatio, style: effectiveStyle },
     });
@@ -169,7 +183,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
       id: activityId,
       kind: "ai",
       title: `AI 生图 · ${displayTitle}`,
-      message: `正在生成 ${effectiveRatio} 图片…`,
+      message: `正在生成${styleBadge}${effectiveRatio} ${mediaNoun}…`,
       status: "running",
       progress: 0.35,
       targetKey: key,
@@ -180,7 +194,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
 
     try {
       const styledPrompt = applyImageStyleToPrompt(basePrompt, effectiveStyle);
-      const finalPrompt = input.skipContextEnrich
+      const finalPrompt = input.visualBrief || input.skipContextEnrich
         ? styledPrompt
         : enrichImagePromptWithContext(styledPrompt, {
             title: input.title,
@@ -190,8 +204,10 @@ export function useChatImageGen(getTargetKey?: () => string) {
 
       const res = await sipApi.generateChatImage({
         prompt: finalPrompt,
+        visualBrief: input.visualBrief,
         requestId,
         aspectRatio: effectiveRatio,
+        style: effectiveStyle !== "auto" ? effectiveStyle : undefined,
       });
 
       if (cancelledImageRequests.has(requestId)) {
@@ -222,7 +238,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
         id: activityId,
         kind: "ai",
         title: `AI 生图 · ${displayTitle}`,
-        message: `${effectiveRatio} 图解已生成`,
+        message: `${styleBadge}${effectiveRatio} ${mediaNoun}已生成`,
         status: "done",
         progress: 1,
         targetKey: key,
@@ -242,7 +258,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
           : undefined,
       });
       input.onSuccess(artifactMarkdown, modelLabel, key);
-      notify(`图解已生成（${effectiveRatio}），可在卡片下方一键换比例或保存`);
+      notify(`${styleBadge}${effectiveRatio} ${mediaNoun}已生成，可在卡片下方一键换风格或比例`);
     } catch (e) {
       if (cancelledImageRequests.has(requestId)) {
         cancelledImageRequests.delete(requestId);
@@ -294,7 +310,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
   return {
     ratio: sharedImageRatio,
     setRatio: setSharedImageRatio,
-    style: sharedImageStyle,
+    style: sharedImageStyle as () => InfographicStyleId,
     setStyle: setSharedImageStyle,
     currentJob,
     busy,

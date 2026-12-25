@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 所有中文订阅和命令面板用例指定 zh-CN。SubscriptionManagement.tsx 提供离线全模态订阅宿主。
- * [OUTPUT]: 验证离线推荐手动重试。验证订阅包自适应换列。验证列表查找与退出。验证全局搜索同词去重和频道、内容搜索的失败提示。验证搜索换词、失败重试和批量写入部分失败后的撤销范围。验证目录与已订阅源分离、探索发现书店式浏览/预览/Readwise榜单/返回、Cmd+K 回车直接搜索、X 书签显隐开关、设置页全类型订阅筛选/退订/恢复，以及侧栏直达订阅整理台（平台/状态筛选、反选、批量静默/标已读/确认退订与一键撤销）。
+ * [OUTPUT]: 控制搜索定时器，区分立即提交与停顿后的重试。验证离线推荐手动重试。验证订阅包自适应换列。验证列表查找与退出。验证全局搜索同词去重和频道、内容搜索的失败提示。验证搜索换词、失败重试和批量写入部分失败后的撤销范围。验证目录与已订阅源分离、探索发现书店式浏览/预览/Readwise榜单/返回、Cmd+K 回车直接搜索、X 书签显隐开关、设置页全类型订阅筛选/退订/恢复，以及侧栏直达订阅整理台（平台/状态筛选、反选、批量静默/标已读/确认退订与一键撤销）。
  * [POS]: 订阅管理工作流自动化 UI 回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -294,8 +294,20 @@ test("批量移组部分失败仅保留失败项，重试时不重复已完成�
   expect(app.shows("id:sub-batch-move")).toBe(false);
 });
 
+// -- 先提交，再让 220 毫秒的自动搜索定时器运行。后台调度不应把回车变成第二次请求。 --
+async function submitBeforeDebounce(app: Awaited<ReturnType<typeof open>>, input: string, text: string) {
+  const clock = app.clock!;
+  clock.pause();
+  try {
+    await app.type(input, text);
+    await app.submit(input);
+  } finally {
+    clock.resume();
+  }
+}
+
 test("发现换词立即移除旧卡片，晚到响应不回填，搜索失败能原词重试", async () => {
-  using app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN" });
+  using app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN", clock: {} });
   await app.setViewport(1080, 680);
   await app.waitFor("text:探索发现");
   await app.press("text:探索发现");
@@ -310,8 +322,7 @@ test("发现换词立即移除旧卡片，晚到响应不回填，搜索失败�
   await app.type(field, "slow");
   await app.submit(field);
   await app.clear(field);
-  await app.type(field, "timeout");
-  await app.submit(field);
+  await submitBeforeDebounce(app, field, "timeout");
   await app.waitFor("id:discover-search-retry");
   await app.wait(450);
   expect(app.shows("text:Latent Space Notes")).toBe(false);
@@ -399,15 +410,31 @@ test("全局搜索在新词等待期丢弃旧响应，回车不重复提交", as
   expect(app.shows("text:重复请求")).toBe(false);
 });
 
+test("发现频道自动搜索断网后，按回车重试相同的查询", async () => {
+  using app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN", clock: {} });
+  await app.setViewport(1080, 680);
+  await app.waitFor("id:sidebar-discover-btn");
+  await app.press("id:sidebar-discover-btn");
+  const input = "id:discover-search-input";
+  await app.waitFor(input);
+  await app.type(input, "yt:offline");
+  await app.wait(300);
+  await app.waitFor("id:discover-search-retry");
+  expect(app.value(input)).toBe("offline");
+  await app.submit(input);
+  await app.waitFor("id:discover-media-empty");
+  expect(app.shows("id:discover-search-retry")).toBe(false);
+});
+
 test("发现频道和内容搜索区分网络失败与零条结果，保留查询供重试", async () => {
-  using app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN" });
+  using app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN", clock: {} });
   await app.setViewport(1080, 680);
   await app.waitFor("text:探索发现");
   await app.press("text:探索发现");
   const input = "id:discover-search-input";
   await app.waitFor(input);
-  await app.type(input, "yt:offline");
-  await app.submit(input);
+  await submitBeforeDebounce(app, input, "yt:offline");
+  await app.wait(300);
   await app.waitFor("id:discover-search-retry");
   expect(app.value(input)).toBe("offline");
   expect(app.shows("id:discover-media-empty")).toBe(false);

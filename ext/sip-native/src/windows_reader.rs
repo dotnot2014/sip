@@ -1,7 +1,7 @@
 /**
  * [INPUT]: windows_webview 负责 STA。windows_cookies 提供 Sip 登录目录和代理参数。
  * [OUTPUT]: fetch 载入动态页面并返回已解析的站点 JSON 字符串。
- * [POS]: wk_cookies 的 Windows 读取端。只有受信站点的专用提取脚本复用登录态。
+ * [POS]: wk_cookies 的 Windows 读取端。Pinterest 画板与其他受信站点的专用脚本复用登录态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::{
@@ -39,7 +39,8 @@ fn use_session(url: &Url, bootstrap: &str) -> bool {
         && matches!(
             url.host_str(),
             Some(
-                "www.ted.com"
+                "www.pinterest.com"
+                    | "www.ted.com"
                     | "www.bilibili.com"
                     | "space.bilibili.com"
                     | "www.youtube.com"
@@ -118,6 +119,10 @@ mod tests {
 
     #[test]
     fn windows_desktop_scopes_sessions_to_trusted_origins() {
+        let boards = web_url("https://www.pinterest.com/me/").unwrap();
+        assert!(use_session(&boards, ""));
+        assert!(!use_session(&boards, "article"));
+        assert!(!can_follow(&boards, "https://pinterest.com.example.org/", true));
         let ted = web_url("https://www.ted.com/dashboard/learning-hub").unwrap();
         assert!(use_session(&ted, ""));
         assert!(!use_session(&ted, "defuddle"));

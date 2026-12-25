@@ -1,6 +1,6 @@
 /**
  * [INPUT]: detectAgents 声明是否为后台发现。用 videoArtifacts 的任务和作品类型约束视频接口。depends on SipEngine from "sip-native" and domain interfaces from ../types
- * [OUTPUT]: writeWindowPlacementLog 写入主窗口位置诊断日志。importTranscript 上传字幕文件文本替换单集字幕。独立登录窗打开、读取和关闭共用一次登录会话。支持书内查词仅访问本地词典。从已选对话提炼笔记。区分自动与手动登录检查。getWechatCircuitStatus 读取本机冷却秒数。shortcutPointer 用 NSH 坐标返回按键时的鼠标位置。exportPdf 透传本次阅读的字体名。简报 deferTranslation 让首屏只等本机结果。 previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。queryDiscovery 提供目录分页和匹配总数。latestWindowsRelease 返回可下载的正式版本号和大小。listSystemVoices 返回本机可用音色。downloadCaptionPreview 按原文、译文和行序绘制字幕。查询本机字幕和画质上限，随导出请求提交选择。getSavedCounts 读取站内两类收藏数。listEpisodes 可仅查收藏。换篇附带期次日期，原生端拒绝过期选择。文章与节目可按 afterId 续页。listEpisodes 在分页前按标题、播放状态和分组筛选。shutdownAgentPool 在应用退出时释放本机 Agent。batchMarkArticlesRead 按文章 ID 标记列表已读。getArticle 允许预取时关闭已读写入。`generateXhsSlides`/`generateArticleXhsSlides`/`generateBookXhsSlides` 支持 `streamKey` 流式进度/取消与 `aiWarning` 诊断回传；新增 getSettingsWriteEpoch/bumpSettingsWriteEpoch 拦截 saveSettings 写入代次以防止慢返回读取覆盖最新设置；新增 listSystemFonts 与 deleteBookFont 字体接口（importBookFont 支持 applyToBook）。study 按单集连接原生精听操作。按快照标识恢复上一版单集。缓存分类清理与单集识别控制。文章列表（`listArticles`）与节目接口均提供 `offset` 偏移量与 `hasMore` 后续页标识，个人源与动态源刷新直接返回 `personalFeeds`。 独立保存 Cohere 选择。分组移动/拖拽排序与订阅桶排序（`reorderFolders`/`saveSubscriptionOrder`）返回保存后的顺序。新增 translateBilingualParagraphs 批量双语对照翻译、hydrateWeiboArticle 微博长文按需水合、restorePersonalFeeds 与 batchMarkSourcesRead 订阅批量整理接口。exports typed async sipApi methods covering local folders, Bootstrap, walk preview translation, RSS, Discovery, Media/ASR, Knowledge Highlights, WeRead book modes and chapters, poster preview and save, 选文翻译、查词、生词出处与复习、设置
+ * [OUTPUT]: writeWindowPlacementLog 写入主窗口位置诊断日志。importTranscript 上传字幕文件文本替换单集字幕。传递本轮看图创作意图、原图编号和新图方案。Pinterest 读取本机会话与待选画板。听写按本次录音编号启动、读取音量、结束或取消。学习回顾和主动提醒开关独立。pause_auto 取消自动消息。全文接口返回正文和可选视频、封面。主动消息传递界面语言。助理按需返回独立的下一句预测。追问传递语言、独立的学习材料和重试共用的轮次编号。文章偏好可附原句。按已确认的原句查另一篇未读段落。限时选读和观点对照直接从本地选材。点击历史划线时重查来源。本地练习按编号指定划线或抽取下一题。剪藏回执带最近一条划线编号。独立登录窗打开、读取和关闭共用一次登录会话。支持书内查词仅访问本地词典。从已选对话提炼笔记。区分自动与手动登录检查。getWechatCircuitStatus 读取本机冷却秒数。shortcutPointer 用 NSH 坐标返回按键时的鼠标位置。exportPdf 透传本次阅读的字体名。简报 deferTranslation 让首屏只等本机结果。 previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。queryDiscovery 提供目录分页和匹配总数。latestWindowsRelease 返回可下载的正式版本号和大小。listSystemVoices 返回本机可用音色。downloadCaptionPreview 按原文、译文和行序绘制字幕。查询本机字幕和画质上限，随导出请求提交选择。getSavedCounts 读取站内两类收藏数。listEpisodes 可仅查收藏。换篇附带期次日期，原生端拒绝过期选择。文章与节目可按 afterId 续页。listEpisodes 在分页前按标题、播放状态和分组筛选。shutdownAgentPool 在应用退出时释放本机 Agent。batchMarkArticlesRead 按文章 ID 标记列表已读。getArticle 允许预取时关闭已读写入。`generateXhsSlides`/`generateArticleXhsSlides`/`generateBookXhsSlides` 支持 `streamKey` 流式进度/取消与 `aiWarning` 诊断回传；新增 getSettingsWriteEpoch/bumpSettingsWriteEpoch 拦截 saveSettings 写入代次以防止慢返回读取覆盖最新设置；新增 listSystemFonts 与 deleteBookFont 字体接口（importBookFont 支持 applyToBook）。study 按单集连接原生精听操作。按快照标识恢复上一版单集。缓存分类清理与单集识别控制。文章列表（`listArticles`）与节目接口均提供 `offset` 偏移量与 `hasMore` 后续页标识，个人源与动态源刷新直接返回 `personalFeeds`。 独立保存 Cohere 选择。分组移动/拖拽排序与订阅桶排序（`reorderFolders`/`saveSubscriptionOrder`）返回保存后的顺序。新增 translateBilingualParagraphs 批量双语对照翻译、hydrateWeiboArticle 微博长文按需水合、restorePersonalFeeds 与 batchMarkSourcesRead 订阅批量整理接口。exports typed async sipApi methods covering local folders, Bootstrap, walk preview translation, RSS, Discovery, Media/ASR, Knowledge Highlights, WeRead book modes and chapters, poster preview and save, 选文翻译、查词、生词出处与复习、设置
  * [POS]: Single IPC gateway between TSX store/components and the Rust ext/sip-native engine
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,6 +16,15 @@ import type {
   AgentModelOption,
   AgentPoolStatus,
   AmbientConnection,
+  AssistantAskEffects,
+  AssistantConfig,
+  AssistantMemoryFiles,
+  AssistantMessage,
+  AssistantPersonaOverride,
+  AssistantStatePayload,
+  AssistantNextStep,
+  AssistantPickCard,
+  AssistantStudy,
   ArticleArchiveStatus,
   BookAppearance,
   BookAudioState,
@@ -47,6 +56,14 @@ import type {
   JikeFollowingResult,
   KindleConfig,
   KindleSyncResult,
+  LegadoExploreSource,
+  LegadoPurifyRule,
+  LegadoSearchCandidate,
+  LegadoSearchGroup,
+  LegadoSourceImportPreview,
+  LegadoSourceItem,
+  LegadoSourceSummary,
+  LegadoSwitchCandidate,
   LocalAgentInfo,
   LocalAsrModel,
   MacOsVoiceItem,
@@ -146,6 +163,12 @@ async function rpc<T>(route: string, body: Record<string, unknown> = {}): Promis
   }
 }
 
+export interface ArticleFulltextResult {
+  contentHtml: string;
+  videoUrl?: string | null;
+  image?: string | null;
+}
+
 interface BatchReadResult {
   count: number;
   personalFeeds: PersonalFeed[];
@@ -168,6 +191,7 @@ export const sipApi = {
       qiaomuSources: QiaomuSource[];
       personalFeeds: PersonalFeed[];
       folders?: string[];
+      folderParents?: Record<string, string>;
       showGroups?: Record<string, string>;
       shows: MediaShow[];
       mediaCollections?: { linkCount: number; localCount: number };
@@ -238,6 +262,19 @@ export const sipApi = {
       session?: BookChatSession;
       sessions?: BookChatSession[];
     }>("/chat/append", payload),
+
+  truncateChatTurns: (payload: {
+    targetKey: string;
+    keepCount: number;
+    sessionId?: string;
+  }) =>
+    rpc<{
+      ok: boolean;
+      chat?: ChatTurn[];
+      sessionId?: string;
+      session?: BookChatSession;
+      sessions?: BookChatSession[];
+    }>("/chat/truncate", payload),
 
   readAiStream: (key: string, offset?: number) =>
     rpc<{
@@ -316,6 +353,9 @@ export const sipApi = {
   previewRss: (url: string, title?: string) =>
     rpc<RssPreviewResult>("/rss/preview", { url, title }),
 
+  previewWebArticle: (url: string) =>
+    rpc<{ ok: boolean; article: RssArticle }>("/web/preview-article", { url }),
+
   subscribeRss: (url: string, title?: string, group?: string) =>
     rpc<{ feed: PersonalFeed; count: number; personalFeeds: PersonalFeed[] }>("/rss/personal/subscribe", {
       url,
@@ -374,22 +414,43 @@ export const sipApi = {
     rpc<{ personalFeeds: PersonalFeed[] }>("/rss/personal/delete", { id }),
 
   listFolders: () =>
-    rpc<{ folders: string[]; showGroups: Record<string, string> }>("/rss/folders/list"),
+    rpc<{
+      folders: string[];
+      folderParents?: Record<string, string>;
+      showGroups: Record<string, string>;
+    }>("/rss/folders/list"),
 
-  moveFolder: (name: string, up: boolean) => rpc<{ folders: string[] }>("/rss/folders/move", { name, up }),
+  moveFolder: (name: string, up: boolean) =>
+    rpc<{ folders: string[]; folderParents?: Record<string, string> }>("/rss/folders/move", {
+      name,
+      up,
+    }),
 
   reorderFolders: (folders: string[]) =>
-    rpc<{ folders: string[] }>("/rss/folders/reorder", { folders }),
+    rpc<{ folders: string[]; folderParents?: Record<string, string> }>("/rss/folders/reorder", {
+      folders,
+    }),
 
   saveSubscriptionOrder: (
     payload: { bucket: string; keys: string[] } | { orders: Record<string, string[]> }
   ) => rpc<{ subscriptionOrder: Record<string, string[]> }>("/rss/subscriptions/order", payload),
 
-  createFolder: (name: string) => rpc<{ folders: string[] }>("/rss/folders/create", { name }),
+  createFolder: (name: string, parent?: string) =>
+    rpc<{ folders: string[]; folderParents?: Record<string, string> }>("/rss/folders/create", {
+      name,
+      ...(parent ? { parent } : {}),
+    }),
+
+  setFolderParent: (name: string, parent: string | null) =>
+    rpc<{ folders: string[]; folderParents: Record<string, string> }>("/rss/folders/set-parent", {
+      name,
+      parent,
+    }),
 
   renameFolder: (oldName: string, newName: string) =>
     rpc<{
       folders: string[];
+      folderParents?: Record<string, string>;
       personalFeeds: PersonalFeed[];
       showGroups: Record<string, string>;
       qiaomuSources?: QiaomuSource[];
@@ -400,6 +461,7 @@ export const sipApi = {
   deleteFolder: (name: string, deleteFeeds = false) =>
     rpc<{
       folders: string[];
+      folderParents?: Record<string, string>;
       personalFeeds: PersonalFeed[];
       showGroups: Record<string, string>;
       qiaomuSources?: QiaomuSource[];
@@ -420,7 +482,12 @@ export const sipApi = {
     ),
 
   importOpml: (xml: string) =>
-    rpc<{ added: number; personalFeeds: PersonalFeed[] }>("/rss/opml/import", { xml }),
+    rpc<{
+      added: number;
+      personalFeeds: PersonalFeed[];
+      folders?: string[];
+      folderParents?: Record<string, string>;
+    }>("/rss/opml/import", { xml }),
 
   exportOpml: () => rpc<{ xml: string }>("/rss/opml/export"),
 
@@ -431,9 +498,11 @@ export const sipApi = {
     providerId?: string,
     model?: string,
     streamKey?: string,
-    article?: RssArticle
+    article?: RssArticle,
+    deriveImage = false
   ) =>
-    rpc<{ answer: string; model: string; chat?: ChatTurn[] }>("/rss/article/ask", {
+    rpc<{ answer: string; model: string; chat?: ChatTurn[]; imageBrief?: string | null; imageNumbers?: number[] }>("/rss/article/ask", {
+      deriveImage,
       id,
       question,
       history,
@@ -1060,11 +1129,13 @@ export const sipApi = {
 
   // ── Conversational Image Generation ────────────────────────────────────────
   generateChatImage: (payload: {
+    visualBrief?: boolean;
     prompt: string;
     requestId?: string;
     providerId?: string;
     model?: string;
     aspectRatio?: string;
+    style?: string;
     baseUrl?: string;
   }) =>
     rpc<{
@@ -1227,6 +1298,9 @@ export const sipApi = {
   updateHighlightNote: (id: string, note: string) =>
     rpc<{ ok: boolean }>("/knowledge/highlight/note", { id, note }),
 
+  updateHighlightColor: (id: string, color: string) =>
+    rpc<{ ok: boolean; color: string }>("/knowledge/highlight/color", { id, color }),
+
   deleteHighlight: (id: string) =>
     rpc<{ ok: boolean }>("/knowledge/highlight/delete", { id }),
 
@@ -1244,6 +1318,10 @@ export const sipApi = {
     episodeTitle: string;
     timeLabel: string;
     shareUrl: string;
+    contextBefore?: string;
+    contextAfter?: string;
+    note?: string;
+    showContext?: boolean;
   }) => rpc<PosterResult>("/knowledge/poster", payload),
 
   savePoster: (dataUri: string) => rpc<{filePath: string}>("/knowledge/poster/save", {dataUri}),
@@ -1302,12 +1380,19 @@ export const sipApi = {
     episodeId?: string;
     episodeTitle?: string;
     showTitle?: string;
+    sourceKind?: string;
+    sourceUrl?: string;
+    familiarity?: number;
+    surface?: string;
     start?: number;
     end?: number;
   }) => rpc<VocabBookResponse>("/vocab/add", payload),
 
   rateVocabWord: (id: string, grade: number) =>
     rpc<{ updated: VocabWord; book: VocabBookResponse }>("/vocab/rate", { id, grade }),
+
+  setVocabFamiliarity: (id: string, level: number) =>
+    rpc<{ updated: VocabWord; book: VocabBookResponse }>("/vocab/familiarity", { id, level }),
 
   deleteVocabWord: (id: string) => rpc<VocabBookResponse>("/vocab/delete", { id }),
 
@@ -1570,6 +1655,94 @@ export const sipApi = {
   qiaomuEbookDownload: (payload: { candidateId: string; title?: string; author?: string }) =>
     rpc<{ book: BookItem }>("/books/qiaomu/download", payload),
 
+  listBookSources: () =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/list"),
+
+  sniffBookSourceJson: (text: string) =>
+    rpc<{ isLegadoSource: boolean }>("/books/sources/sniff", { text }),
+
+  previewBookSourceImport: (payload: { json?: string; path?: string; url?: string }) =>
+    rpc<LegadoSourceImportPreview>("/books/sources/import", { ...payload, mode: "preview" }),
+
+  importBookSources: (payload: { json?: string; path?: string; url?: string }) =>
+    rpc<{
+      added: number;
+      updated: number;
+      skipped: number;
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/import", { ...payload, mode: "import" }),
+
+  toggleBookSource: (sourceUrl: string, enabled: boolean) =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/toggle", { sourceUrl, enabled }),
+
+  deleteBookSource: (sourceUrl: string) =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/delete", { sourceUrl }),
+
+  healthCheckBookSources: (sourceUrl?: string) =>
+    rpc<{
+      results: { sourceUrl: string; ok: boolean; latencyMs?: number; needsVerify?: boolean; error?: string }[];
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/health-check", { sourceUrl }),
+
+  openBookSourceVerify: (sourceUrl: string) =>
+    rpc<{ opened: boolean; url: string; name: string }>("/books/sources/verify-open", { sourceUrl }),
+
+  completeBookSourceVerify: (sourceUrl: string) =>
+    rpc<{
+      syncedCookies: number;
+      check: { sourceUrl: string; ok: boolean; latencyMs?: number; error?: string }[];
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/verify-complete", { sourceUrl }),
+
+  searchBookSources: (query: string, limit = 8) =>
+    rpc<{
+      groups: LegadoSearchGroup[];
+      searchedSources: number;
+      errors: { source: string; error: string; needsVerify?: boolean }[];
+    }>("/books/sources/search", { query, limit }),
+
+  listExploreBookSources: () =>
+    rpc<{ sources: LegadoExploreSource[]; hiddenVerifyCount?: number; hiddenBrokenCount?: number }>("/books/sources/explore-list"),
+
+  fetchExploreBooks: (sourceUrl: string, categoryUrl: string, page = 1) =>
+    rpc<{ books: LegadoSearchCandidate[]; latencyMs: number }>("/books/sources/explore-books", { sourceUrl, categoryUrl, page }),
+
+  addBookFromSource: (payload: { sourceUrl: string; bookUrl: string; title?: string; author?: string; intro?: string; coverUrl?: string }) =>
+    rpc<{ bookId: string; title: string; chapterCount: number; sourceName?: string; autoSwitchedFrom?: string }>("/books/sources/add-book", payload),
+
+  checkSerialBookUpdates: (bookId?: string) =>
+    rpc<{ updatedBooks: number; newChapters: number }>("/books/sources/check-updates", { bookId }),
+
+  listSwitchCandidates: (bookId: string, chapterIdx: number) =>
+    rpc<{ candidates: LegadoSwitchCandidate[] }>("/books/sources/switch-candidates", { bookId, chapterIdx }),
+
+  applySwitchSource: (payload: { bookId: string; sourceUrl: string; bookUrl: string; chapterIdx: number }) =>
+    rpc<{ matchedIdx: number; matchedTitle: string; sourceName: string; totalChapters: number }>("/books/sources/switch-apply", payload),
+
+  cacheLegadoChapters: (bookId: string, startIdx: number, count = 50) =>
+    rpc<{ cachedAdded: number; failed: number }>("/books/sources/cache-chapters", { bookId, startIdx, count }),
+
+  solidifyLegadoToEpub: (bookId: string, onlyCached = true) =>
+    rpc<{ bookId: string; epubPath: string; fileSize: number; chapterCount: number }>("/books/sources/solidify-epub", { bookId, onlyCached }),
+
+  listPurifyRules: (scope?: string) =>
+    rpc<{ rules: LegadoPurifyRule[] }>("/books/sources/purify/list", { scope }),
+
+  addPurifyRule: (payload: { scope: string; name?: string; pattern: string; replacement?: string; isRegex?: boolean; bookId?: string; chapterIdx?: number }) =>
+    rpc<{ rule: LegadoPurifyRule }>("/books/sources/purify/add", payload),
+
+  deletePurifyRule: (id: string) =>
+    rpc<{ deleted: string }>("/books/sources/purify/delete", { id }),
+
+  searchLegadoCachedChapters: (bookId: string, query: string) =>
+    rpc<{ hits: { cfi: string; page: number; chapter: string; excerpt: string }[]; cachedChapters: number; totalChapters: number }>("/books/sources/search-cached", { bookId, query }),
+
+  getLegadoRecapContext: (bookId: string, chapterIdx: number, mode: "recap" | "characters") =>
+    rpc<{ horizonChapter: number; includedChapters: number; prompt: string; contextText: string }>("/books/sources/recap-context", { bookId, chapterIdx, mode }),
+
   calibreDetect: (path?: string) =>
     rpc<{ found: boolean; path: string }>("/calibre/detect", { path }),
 
@@ -1727,6 +1900,15 @@ export const sipApi = {
     rpc<BookAudioState>("/books/audio/state", { bookId }),
 
   listSystemVoices: () => rpc<{ voices: MacOsVoiceItem[] }>("/tts/system-voices"),
+
+  updateTtsNowPlaying: (payload: {
+    state: "playing" | "paused" | "stopped";
+    title?: string;
+    subtitle?: string;
+    index?: number;
+    total?: number;
+    rate?: number;
+  }) => rpc<{ ok: boolean }>("/tts/now-playing", payload),
 
   synthesizeBookTts: (payload: {
     text: string;
@@ -1888,10 +2070,10 @@ export const sipApi = {
     mode?: "highlights" | "full";
   }) => rpc<ObsidianExportResult>("/obsidian/export", payload),
 
-  getObsidianRevision: () =>
+  getObsidianRevision: (openOnly = false) =>
     rpc<{
       revision: number;
-      pendingClip?: {
+      pendingClip?: { openInSip: true; practiceHighlightId: string; ts?: number } | {
         sourceId: string;
         sourceName: string;
         title: string;
@@ -1899,9 +2081,10 @@ export const sipApi = {
         imageCount?: number;
         highlightsImported?: number;
         openInSip?: boolean;
+        focusHighlightId?: string | null;
         ts?: number;
       } | null;
-    }>("/obsidian/revision"),
+    }>("/obsidian/revision", { openOnly }),
 
   updateArticleMeta: (payload: {
     id: string;
@@ -2066,7 +2249,7 @@ export const sipApi = {
     }>("/x/enrich-link", { id }),
 
   fetchArticleFulltext: (url: string, id?: string) =>
-    rpc<{ contentHtml: string }>("/rss/article-fulltext", { url, id }),
+    rpc<ArticleFulltextResult>("/rss/article-fulltext", { url, id }),
 
   translateBilingualParagraphs: (
     paragraphs: string[],
@@ -2099,6 +2282,7 @@ export const sipApi = {
     wechatMpToken?: string;
     wechatDajialaKey?: string;
     wechatDajialaVerifycode?: string;
+    everyinfraApiKey?: string;
     xTimelinePreferOfficialApi?: boolean;
   }) => rpc<SocialConfigStatus>("/social/config/save", patch),
 
@@ -2129,7 +2313,17 @@ export const sipApi = {
       { platform }
     ),
 
-  clearSocialWebview: (platform: "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit") =>
+  pinterestBoards: () =>
+    rpc<{ account: string; boards: { title: string; url: string }[]; partial: boolean; hidden: boolean }>(
+      "/social/pinterest-boards"
+    ),
+
+  pinterestSession: (nativeSession?: number) =>
+    rpc<{ supported: boolean; hasSession: boolean; windowOpen: boolean; loadFailed: boolean }>(
+      "/social/pinterest-session", { nativeSession }
+    ),
+
+  clearSocialWebview: (platform: "pinterest" | "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit") =>
     rpc<{ ok: boolean; clearedCookies: number }>("/social/clear-webview", { platform }),
 
   openNativeSocialLogin: (url: string, title: string) =>
@@ -2139,9 +2333,9 @@ export const sipApi = {
     rpc<{ ok: boolean }>("/social/close-native-login", { nativeSession }),
 
   testSocialConnection: (
-    platform: "weibo" | "x" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "wechat_dajiala" | "bluesky" | "reddit" | "github" | "hn" | "v2ex"
+    platform: "weibo" | "x" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "wechat_dajiala" | "everyinfra" | "bluesky" | "reddit" | "github" | "hn" | "v2ex"
   ) =>
-    rpc<{ ok: boolean; ms: number; message: string; fetchMode?: string; notice?: string | null; circuitOpen?: boolean; circuitRemainingSecs?: number }>(
+    rpc<{ ok: boolean; ms: number; message: string; fetchMode?: string; notice?: string | null; circuitOpen?: boolean; circuitRemainingSecs?: number; balanceUsd?: number; rateLimitRpm?: number }>(
       "/social/test",
       { platform }
     ),
@@ -2315,6 +2509,16 @@ export const sipApi = {
     rpc<{ text: string; model: string }>("/stats/portrait", { range, streamKey }),
 
   // ── Media Shadowing & Native A4 PDF Export ────────────────────────────────
+  // -- 语音输入只传引擎和录音编号。音频留在原生端。 --
+  voiceStatus: () => rpc<import("../types").ShadowStatus>("/voice/status"),
+  voiceStart: (token: string, kind: "local" | "cloud", id: string) =>
+    rpc<{ ok: boolean }>("/voice/start", { token, kind, id }),
+  voiceLevel: (token: string) =>
+    rpc<{ level: number; complete: boolean }>("/voice/level", { token }),
+  voiceFinish: (token: string) =>
+    rpc<{ text: string }>("/voice/finish", { token, language: "auto" }),
+  voiceCancel: (token: string) => rpc<{ ok: boolean }>("/voice/cancel", { token }),
+
   shadowStatus: (model?: string) =>
     rpc<import("../types").ShadowStatus>("/media/shadow/status", { model: model ?? "" }),
 
@@ -2436,4 +2640,157 @@ export const sipApi = {
 
   revealPath: (path: string) =>
     rpc<{ ok: boolean; path: string }>("/system/reveal-path", { path }),
+
+  // ── Personal Learning Assistant (Personas, Layered Memory & Heartbeat) ────
+  getAssistantState: () =>
+    rpc<AssistantStatePayload>("/assistant/state"),
+
+  getHighlightSource: (id: string) =>
+    rpc<{ source: AssistantNextStep | null; anchorJson?: string; sourceKind?: string }>("/assistant/highlight-source", { id }),
+
+  getHighlightPractice: (excludeKey?: string, highlightId?: string) =>
+    rpc<{ nextStep: AssistantNextStep | null }>("/assistant/highlight-practice",
+      highlightId === undefined ? { excludeKey } : { highlightId }),
+
+  getAssistantRelatedPassage: (id: string, startQuote: string) =>
+    rpc<{ pick: AssistantPickCard | null }>("/assistant/related-passage", { id, startQuote }),
+
+  getAssistantNextStep: () =>
+    rpc<{ nextStep: AssistantNextStep | null }>("/assistant/next-step"),
+
+  actAssistantNextStep: (payload: {
+    key: string;
+    action: "open" | "recalled" | "snooze" | "skip" | "more_like" | "not_interested";
+    targetKind?: string;
+    targetId?: string;
+    sourceId?: string;
+    title?: string;
+    startQuote?: string;
+    snoozeHours?: number;
+  }) =>
+    rpc<{ ok: boolean; nextStep: AssistantNextStep | null }>("/assistant/next-step/action", payload),
+
+  updateAssistantConfig: (payload: {
+    onboarded?: boolean;
+    activePersonaId?: string;
+    personaOverride?: { id?: string } & AssistantPersonaOverride;
+    heartbeatEnabled?: boolean;
+    learningHistoryEnabled?: boolean;
+    quietHoursStart?: number;
+    quietHoursEnd?: number;
+    dailyProactiveCap?: number;
+    memoryMarkdown?: string;
+    heartbeatMarkdown?: string;
+    userProfileMarkdown?: string;
+  }) =>
+    rpc<AssistantStatePayload>("/assistant/update-config", payload),
+
+  markAssistantSeen: () =>
+    rpc<{ ok: boolean; unreadCount: number }>("/assistant/mark-seen"),
+
+  askAssistant: (payload: {
+    question: string;
+    quickRead?: boolean;
+    compareRead?: boolean;
+    composerPrediction?: boolean;
+    language?: string;
+    study?: AssistantStudy;
+    studyTurnId?: string;
+    clientMessageId?: string;
+    providerId?: string;
+    model?: string;
+    streamKey?: string;
+    personaId?: string;
+  }) =>
+    rpc<{
+      answer: string;
+      model: string;
+      message: AssistantMessage;
+      messages: AssistantMessage[];
+      memoryMarkdown: string;
+      heartbeatMarkdown: string;
+      userProfileMarkdown?: string;
+      prediction?: string | null;
+      effects?: AssistantAskEffects;
+    }>("/assistant/ask", payload),
+
+  enrichAssistantRefs: (urls: string[]) =>
+    rpc<{
+      items: Record<
+        string,
+        {
+          title?: string | null;
+          subtitle?: string | null;
+          cover?: string | null;
+          durationSec?: number | null;
+          platform?: string;
+          aspect?: string;
+        }
+      >;
+    }>("/assistant/enrich-refs", { urls }),
+
+  getAiCardStates: (payload: { surface: string; scopeId: string }) =>
+    rpc<{
+      items: Array<{
+        cardKey: string;
+        contentHash: string;
+        kind: string;
+        stateJson: string;
+        updatedAt: number;
+      }>;
+    }>("/ai/card-state/batch", payload),
+
+  saveAiCardState: (payload: {
+    cardKey: string;
+    surface: string;
+    scopeId: string;
+    messageId: string;
+    contentHash: string;
+    kind: string;
+    stateJson: string;
+  }) => rpc<{ ok: boolean }>("/ai/card-state/save", payload),
+
+  addAiCardBinding: (payload: {
+    cardKey: string;
+    itemId: string;
+    targetKind: string;
+    targetId: string;
+    anchorJson?: string;
+  }) => rpc<{ ok: boolean }>("/ai/card-binding/add", payload),
+
+  evolveAiCard: (payload: {
+    kind: string;
+    currentCode: string;
+    directive: string;
+    providerId?: string;
+    model?: string;
+  }) => rpc<{ evolvedCode: string; model?: string }>("/ai/card-evolve", payload),
+
+  clearAssistantChat: () =>
+    rpc<{ ok: boolean; messages: AssistantMessage[] }>("/assistant/clear"),
+
+  rewindAssistantChat: (keepCount: number) =>
+    rpc<{ ok: boolean; messages: AssistantMessage[] }>("/assistant/rewind", { keepCount }),
+
+  runAssistantHeartbeat: (payload?: { language?: string; force?: boolean; kind?: "auto" | "daily_pick" | "summary" | "pause_auto" }) =>
+    rpc<{
+      status: string;
+      spoke: boolean;
+      message?: AssistantMessage;
+      messages?: AssistantMessage[];
+      unreadCount: number;
+      config: AssistantConfig;
+    }>("/assistant/heartbeat", payload ?? {}),
+
+  uploadAssistantAvatar: (payload: string | { sourcePath?: string; fileName?: string; base64?: string }) =>
+    rpc<{ ok: boolean; path: string; fileUrl: string }>(
+      "/assistant/upload-avatar",
+      typeof payload === "string" ? { sourcePath: payload } : payload
+    ),
+
+  getAssistantMemoryFiles: () =>
+    rpc<AssistantMemoryFiles>("/assistant/memory-files"),
+
+  refreshAssistantProfile: (useAi = false) =>
+    rpc<{ ok: boolean; userProfileMarkdown: string; dossier: string }>("/assistant/refresh-profile", { useAi }),
 };

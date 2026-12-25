@@ -39,7 +39,7 @@ export function SettingsAnkiCard() {
               ankiUrl.set(v);
             }}
             placeholder="http://127.0.0.1:8765"
-            class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px]"
+            class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
           />
         </View>
         <View class="flex-1">
@@ -50,7 +50,7 @@ export function SettingsAnkiCard() {
               ankiDeck.set(v);
             }}
             placeholder="牌组名（如 Sip · 细品生词本）"
-            class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px]"
+            class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
           />
         </View>
       </View>

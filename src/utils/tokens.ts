@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopPlatform 统一系统识别。uiTypography 提供界面中英混排字体栈与缩放。depends on colorScheme, setColorScheme, setFontScale, setTheme, signal, type Theme from "nsh"
- * [OUTPUT]: exports 5 built-in 4-char UI themes (SIP_THEMES, default 霜银琥珀 frost-amber), SipThemeId, SipColorMode, applySipAppearance, reactive currentThemeId/currentColorMode/currentUiTypography/activeThemePalette, reactive SIP_ACCENT, SIP_LAYOUT geometry tokens (including COLLAPSED_RAIL_W: 80), and SIP_BACKDROP vibrancy presets
+ * [OUTPUT]: exports 5 built-in 4-char UI themes (SIP_THEMES, default 霜银琥珀 frost-amber), SipThemeId, SipColorMode, applySipAppearance, reactive currentThemeId/currentColorMode/currentUiTypography/activeThemePalette, reactive SIP_ACCENT, `sip-companion` whisper-faint companion surface token, SIP_LAYOUT geometry tokens (including COLLAPSED_RAIL_W: 80), and SIP_BACKDROP vibrancy presets
  * [POS]: Single source of truth for Sip's multi-theme color system, Light/Dark appearance switching, cross-column baseline geometry, and macOS vibrancy
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -33,6 +33,7 @@ export const DEFAULT_SIP_COLOR_MODE: SipColorMode = "system";
 
 export interface SipThemePalette {
   paper: string;
+  companion: string;
   list: string;
   card: string;
   border: string;
@@ -84,6 +85,7 @@ function mapPaletteToCssVars(p: SipThemePalette, isDark: boolean): Record<string
     "sidebar-ring": p.accentDot,
     "sip-accent": p.accentText,
     "sip-dot": p.accentDot,
+    "sip-companion": p.companion,
   };
 }
 
@@ -123,6 +125,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     isDefault: true,
     light: {
       paper: "#FFFFFF",
+      companion: "#FAFBFC",
       list: "#F6F7F9",
       card: "#EFF1F5",
       border: "#EAEEF4",
@@ -135,6 +138,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     },
     dark: {
       paper: "#0F1115",
+      companion: "#12151A",
       list: "#15181E",
       card: "#1C2028",
       border: "#232833",
@@ -153,6 +157,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     description: "瑞士纯黑白灰，零彩色干扰，把色彩留给封面",
     light: {
       paper: "#FFFFFF",
+      companion: "#FAFAFA",
       list: "#F5F5F5",
       card: "#ECECEC",
       border: "#ECECEC",
@@ -165,6 +170,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     },
     dark: {
       paper: "#0E0E0E",
+      companion: "#111111",
       list: "#141414",
       card: "#1C1C1C",
       border: "#242424",
@@ -183,6 +189,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     description: "原生冷银石墨 × 深海出版靛蓝，精密锐利",
     light: {
       paper: "#FFFFFF",
+      companion: "#FAFBFD",
       list: "#F4F6F9",
       card: "#EBEEF3",
       border: "#E8EDF5",
@@ -195,6 +202,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     },
     dark: {
       paper: "#0D1017",
+      companion: "#10141C",
       list: "#131822",
       card: "#1B2230",
       border: "#212A3A",
@@ -213,6 +221,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     description: "温润骨瓷暖白 × 官窑朱砂正红，书卷气而不发黄",
     light: {
       paper: "#FAF9F5",
+      companion: "#F7F5F0",
       list: "#F3F1EB",
       card: "#EAE7DF",
       border: "#EBE7E0",
@@ -225,6 +234,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     },
     dark: {
       paper: "#131211",
+      companion: "#161513",
       list: "#1A1816",
       card: "#23201E",
       border: "#2B2825",
@@ -243,6 +253,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     description: "极淡矿物青瓷 × 墨玉松青，长文久读更护眼",
     light: {
       paper: "#FFFFFF",
+      companion: "#F9FBFA",
       list: "#F2F6F4",
       card: "#E8EEEC",
       border: "#E7EEEC",
@@ -255,6 +266,7 @@ export const SIP_THEMES: readonly SipThemePreset[] = [
     },
     dark: {
       paper: "#0E1312",
+      companion: "#111615",
       list: "#141A18",
       card: "#1C2422",
       border: "#212B29",

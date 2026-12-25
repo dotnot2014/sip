@@ -1,5 +1,5 @@
 //! [INPUT]: 翻译引擎设置、原文及目标语言。net 提供共享客户端。
-//! [OUTPUT]: 按引擎优先级翻译单行和多行文本。导出分片和分批工具。
+//! [OUTPUT]: 按引擎优先级翻译单行和多行文本。返回实际提供译文的引擎。导出分片和分批工具。
 //! [POS]: 免费翻译入口。独立计算各服务的请求上限，保留原文行序。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //!
@@ -790,8 +790,17 @@ pub async fn translate_lines_with_engine(
     tl: &str,
     engine: FreeEngine,
 ) -> Result<Vec<String>> {
+    translate_lines_with_source(lines, tl, engine).await.map(|(lines, _)| lines)
+}
+
+/// 返回实际成功的引擎，避免把备选服务的译文标成首选引擎。
+pub async fn translate_lines_with_source(
+    lines: &[String],
+    tl: &str,
+    engine: FreeEngine,
+) -> Result<(Vec<String>, FreeEngine)> {
     if lines.is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], engine));
     }
     let mut last_err = None;
     for (idx, &candidate) in engine_order(engine).iter().enumerate() {
@@ -812,7 +821,7 @@ pub async fn translate_lines_with_engine(
             FreeEngine::Deepl => run_deepl_lines(lines, tl).await,
         };
         match res {
-            Ok(v) if v.len() == lines.len() => return Ok(v),
+            Ok(v) if v.len() == lines.len() => return Ok((v, candidate)),
             Ok(_) => last_err = Some(anyhow!("翻译结果数量不匹配")),
             Err(e) => last_err = Some(e),
         }
@@ -826,6 +835,15 @@ pub async fn translate_single_with_engine(
     tl: &str,
     engine: FreeEngine,
 ) -> Result<(String, String)> {
+    translate_single_with_source(text, tl, engine).await.map(|(text, lang, _)| (text, lang))
+}
+
+/// 选区翻译把引擎偏好与实际回包来源分开。
+pub async fn translate_single_with_source(
+    text: &str,
+    tl: &str,
+    engine: FreeEngine,
+) -> Result<(String, String, FreeEngine)> {
     let mut last_err = None;
     for (idx, &candidate) in engine_order(engine).iter().enumerate() {
         let explicit = idx == 0 && engine != FreeEngine::Auto;
@@ -861,7 +879,7 @@ pub async fn translate_single_with_engine(
             FreeEngine::Deepl => deepl_single(text, tl).await,
         };
         match res {
-            Ok((t, det)) if !t.trim().is_empty() => return Ok((t.trim().to_string(), det)),
+            Ok((t, det)) if !t.trim().is_empty() => return Ok((t.trim().to_string(), det, candidate)),
             Ok(_) => last_err = Some(anyhow!("翻译返回为空")),
             Err(e) => last_err = Some(e),
         }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AudioPlayer 离线窗口、字幕时间索引和中英句对。
- * [OUTPUT]: 精读、卡片和导读并存时核对四个入口的导出字体。验证换位与专注往返不重开音频。覆盖跳句、校准、断句、开关、窄窗和译文流入。
+ * [OUTPUT]: 核对问答听写。精读、卡片和导读并存时核对四个入口的导出字体。验证换位与专注往返不重开音频。覆盖跳句、校准、断句、开关、窄窗和译文流入。
  * [POS]: 与视频播放器交互测试互补，单独验证音频播放器下方的随听字幕。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -174,6 +174,11 @@ test("媒体 PDF · 精读、导读、问答、字幕按各自偏好传递字体
   await app.press("text:PDF");
   await check("导读","Noto Serif SC/");
   await app.press("label:问答");
+  await app.waitFor("id:ai-voice-mic");
+  await app.press("id:ai-voice-mic");
+  await app.waitFor("id:ai-voice-recording");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.value("id:ai-composer-input") === "主动复述");
   await app.waitFor("id:ai-composer-tools");
   await app.press("id:ai-composer-tools");
   await app.press("text:导出对话为 PDF");

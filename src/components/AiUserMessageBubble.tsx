@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
- * [OUTPUT]: exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
- * [POS]: Shared user-turn bubble reused by MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
+ * [INPUT]: AssistantExcerpt 在助理引文内展开长划线。收起时通知会话定位当前问题。depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
+ * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble with optional fontFamily sync)
+ * [POS]: Shared user-turn bubble reused by AssistantConversation, MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal, Text, View } from "nsh";
+import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
 import {
   BookOpen,
   ChevronDown,
@@ -128,28 +129,40 @@ function isLongUserPrompt(raw: string): boolean {
 export function AiUserMessageBubble(props: {
   content: () => string;
   jumped?: () => boolean;
+  highlighted?: () => boolean;
   sourceQuote?: () => string | null | undefined;
+  fullSourceQuote?: boolean;
+  onSourceFold?: () => void;
   canJumpSource?: () => boolean;
   onJumpSource?: () => void;
   fontSize?: () => number;
   lineHeight?: () => number;
+  fontFamily?: () => string;
 }) {
   const expanded = signal(false);
 
   const preset = () => summarizeBuiltInPrompt(props.content());
   const longText = () => !preset() && isLongUserPrompt(props.content());
   const hasQuote = () => Boolean(props.sourceQuote?.());
+  const excerpt = createStudyExcerpt(() => props.fullSourceQuote ? props.sourceQuote?.() || "" : "");
+  const isLit = () => Boolean(props.jumped?.() || props.highlighted?.());
   const fontSize = () => props.fontSize?.() ?? 13;
   const lineHeight = () => props.lineHeight?.() ?? Math.round(fontSize() * 1.54);
+  const textStyle = () => {
+    const ff = props.fontFamily?.();
+    return ff
+      ? { fontSize: fontSize(), lineHeight: lineHeight(), fontFamily: ff }
+      : { fontSize: fontSize(), lineHeight: lineHeight() };
+  };
 
   return (
     <View
       testID="ai-user-bubble"
       class={
-        props.jumped?.()
+        isLit()
           ? hasQuote()
-            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 gap-1.5"
-            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 max-w-[90%] gap-1.5"
+            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 gap-1.5"
+            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 max-w-[90%] gap-1.5"
           : hasQuote()
             ? "self-stretch rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
             : "self-end rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 max-w-[90%] gap-1.5"
@@ -157,7 +170,11 @@ export function AiUserMessageBubble(props: {
     >
       <If when={hasQuote()}>
         <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
-          <Text class="line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground">
+          <StudyExcerptToggle excerpt={excerpt} testID="assistant-quote-expand" onFold={props.onSourceFold} />
+          <Text testID="ai-user-source-quote" style={props.fullSourceQuote ? textStyle() : undefined} class={props.fullSourceQuote
+            ? excerpt.collapsed() ? "line-clamp-4 text-[13px] leading-[20px] text-foreground/85"
+              : "text-[13px] leading-[20px] text-foreground/85"
+            : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
             “{props.sourceQuote?.()}”
           </Text>
           <If when={Boolean(props.canJumpSource?.() && props.onJumpSource)}>
@@ -183,7 +200,7 @@ export function AiUserMessageBubble(props: {
                   ? "text-foreground line-clamp-4"
                   : "text-foreground"
               }
-              style={{ fontSize: fontSize(), lineHeight: lineHeight() }}
+              style={textStyle()}
             >
               {props.content()}
             </Text>

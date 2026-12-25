@@ -1,13 +1,19 @@
-# [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
+# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [OUTPUT]: 运行原文分句与定位回归。已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Linux Release
+run-name: ${{ inputs.source && format('Sip main candidate {0}', inputs.source) || '' }}
 on:
   workflow_dispatch:
     inputs:
       candidate:
         description: "Version and build for release.sh, for example 0.4.3+23. Never publishes."
+        required: false
+        default: ""
+        type: string
+      source:
+        description: "Automatic candidate only. Expected full main commit SHA."
         required: false
         default: ""
         type: string
@@ -27,9 +33,18 @@ env:
   CARGO_INCREMENTAL: "0"
   SIP_CANDIDATE: ${{ inputs.candidate }}
   SIP_BUILD_APPIMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && '1' || '0' }}
+concurrency:
+  group: ${{ inputs.source && format('sip-auto-linux-{0}', inputs.source) || format('build-linux-{0}', github.run_id) }}
+  cancel-in-progress: ${{ inputs.source != '' }}
+
 jobs:
   desktop-tests:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+    if: >-
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -52,14 +67,18 @@ jobs:
         run: |
           command -v gio
           python3 scripts/pack-hackerbooks.py --sample
-          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- book_import:: desktop_files:: image_gen:: --include-ignored
+          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- learning_assistant::passages:: book_import:: desktop_files:: image_gen:: --include-ignored
           cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
 
   build:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-')
-      && !contains(github.event.release.body, '<!-- sip:desktop-bundled -->'))
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-')
+        && !contains(github.event.release.body, '<!-- sip:desktop-bundled -->')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -102,19 +121,43 @@ jobs:
             .nsh/rust-describe/.built
             target/describe/nsh-app-*-describe
             target/runner/nsh-app-*-linux-app
+      - name: Align NSH and icon dependencies after cache restore
+        run: python3 -B scripts/check-build-cache.py seed
+
       - name: Measure restored Rust libraries
         if: inputs.release_tag == ''
         env:
           CACHE_HIT: ${{ steps.rust.outputs.cache-hit }}
           NATIVE_CACHE_HIT: ${{ steps.native.outputs.cache-hit }}
         run: python3 scripts/check-build-cache.py before package
-      - name: Install GTK and Native Shell
+      - name: Refresh Ubuntu package lists
+        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+      - name: Install GTK, WebKit and media libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev libdbus-1-dev pkg-config libudev-dev libxdo-dev libayatana-appindicator3-dev libgtk-4-dev libwebkitgtk-6.0-dev libasound2-dev libssl-dev libfontconfig-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb xauth dbus-x11 fonts-noto-cjk gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-          curl -fsSL https://nsh.dev/install.sh -o "$RUNNER_TEMP/install.sh"
-          sh "$RUNNER_TEMP/install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          packages=(
+            clang libclang-dev libdbus-1-dev pkg-config libudev-dev
+            libxdo-dev libayatana-appindicator3-dev libgtk-4-dev libwebkitgtk-6.0-dev libasound2-dev
+            libssl-dev libfontconfig-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb
+            xauth dbus-x11 fonts-noto-cjk gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          )
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y "${packages[@]}"
+      - name: Install verified Linux Native Shell
+        timeout-minutes: 7
+        env:
+          # 官方发行版的文件摘要。更新 NSH_VERSION 时同步核对。
+          NSH_LINUX_SHA256: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+        run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/sip-nsh.XXXXXXXX")"
+          archive=nsh-linux-x86_64.tar.gz
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --connect-timeout 15 \
+            "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/$archive" -o "$archive"
+          echo "$NSH_LINUX_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          test -x nsh/bin/nsh
+          test ! -e "$HOME/.nsh"
+          mv nsh "$HOME/.nsh"
+          test "v$("$HOME/.nsh/bin/nsh" --version | awk '{print $2}')" = "$NSH_VERSION"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Prepare verified AppImage tools
         if: env.SIP_BUILD_APPIMAGE == '1'
         run: bash scripts/prepare-linux-appimage.sh
@@ -198,7 +241,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == '')
+    if: inputs.source == '' && (github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

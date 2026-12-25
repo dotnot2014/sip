@@ -1,8 +1,8 @@
 /**
  * [INPUT]: depends on t from ./i18n for locale-aware relative time labels
- * [OUTPUT]: exports relative time, duration, timestamp formatting, isEpisodeWatched (matching subcast-core IS_WATCHED_SQL), YouTube URL helpers, and social/media URL classifiers (incl. Mastodon/Reddit/GitHub/Substack/V2EX)
+ * [OUTPUT]: exports relative time, duration, timestamp formatting, isEpisodeWatched (matching subcast-core IS_WATCHED_SQL), YouTube URL helpers, and social/media URL classifiers (incl. Pinterest/Mastodon/Reddit/GitHub/Substack/V2EX)
  * [POS]: Pure formatting utility module used by stream rows, media players, and transcript views
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { t } from "./i18n";
 
@@ -51,10 +51,20 @@ export function formatClock(seconds?: number | null): string {
 }
 
 export function parseTimestampToSeconds(label: string): number | null {
-  const parts = label.trim().split(":").map((n) => Number(n));
-  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  const clean = label.trim();
+  if (!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(clean)) return null;
+  const parts = clean.split(":").map((n) => Number(n));
+  if (parts.some((n) => !Number.isInteger(n) || n < 0)) return null;
+  if (parts.length === 2) {
+    const [m, s] = parts;
+    if (s >= 60) return null;
+    return m * 60 + s;
+  }
+  if (parts.length === 3) {
+    const [h, m, s] = parts;
+    if (m >= 60 || s >= 60) return null;
+    return h * 3600 + m * 60 + s;
+  }
   return null;
 }
 
@@ -131,6 +141,18 @@ function isMastodonProfileUrl(s: string): boolean {
   );
 }
 
+export function isPinterestFeed(input: string): boolean {
+  const match = input.trim().match(/^(?:https?:\/\/)?(?:www\.)?pinterest\.com\/([a-z0-9_]+)(?:\/([^/?#]+))?\/?(?:[?#]\S*)?$/i);
+  if (!match || /^(pin|ideas|search|today|explore|settings|login|business|categories|shopping|videos|home|signup|boards|topics|discover)$/i.test(match[1])) return false;
+  if (!match[2] || match[2] === "feed.rss") return true;
+  try {
+    const board = decodeURIComponent(match[2].replace(/\.rss$/, ""));
+    return !board.startsWith("_") && board.toLowerCase() !== "feed" && /^[\p{L}\p{N}_-]+$/u.test(board);
+  } catch {
+    return false;
+  }
+}
+
 export function isLikelySocialUrl(input: string): boolean {
   const s = input.trim().toLowerCase();
   return (
@@ -150,6 +172,11 @@ export function isLikelySocialUrl(input: string): boolean {
     s.startsWith("v2ex:") ||
     s.startsWith("xhs:") ||
     s.startsWith("threads:") ||
+    s.startsWith("tg:") ||
+    s.startsWith("telegram:") ||
+    s.startsWith("medium:") ||
+    s.startsWith("gnews:") ||
+    s.startsWith("googlenews:") ||
     s.startsWith("bili:") ||
     /^@[^/\s@]+@[^/\s@]+\.[^/\s@]+/.test(s) ||
     isMastodonProfileUrl(s) ||
@@ -157,6 +184,7 @@ export function isLikelySocialUrl(input: string): boolean {
     s.includes("twitter.com/") ||
     s.includes("weibo.com/") ||
     s.includes("m.weibo.cn/") ||
+    isPinterestFeed(s) ||
     s.includes("bsky.app/profile/") ||
     s.includes("okjike.com/") ||
     s.includes("zhihu.com/") ||
@@ -169,7 +197,10 @@ export function isLikelySocialUrl(input: string): boolean {
     s.includes("xiaohongshu.com/") ||
     s.includes("xhslink.com/") ||
     s.includes("threads.net/") ||
-    s.includes("threads.com/")
+    s.includes("threads.com/") ||
+    s.includes("t.me/") ||
+    s.includes("telegram.me/") ||
+    s.includes("medium.com/@")
   );
 }
 
@@ -218,6 +249,7 @@ export interface ClassifiedClipboardUrl {
  * single posts straight into ArticleReader and profiles/repos into Discover/Subscribe.
  */
 export function normalizePastedUrl(raw: string): string {
+  if (isPinterestFeed(raw)) return raw.trim();
   const match = raw.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%\uFF1F\uFF06]+/i);
   if (!match) return "";
   return match[0]
@@ -281,6 +313,7 @@ export function classifyClipboardUrl(raw: string): ClassifiedClipboardUrl | null
     return { url: s, kind: "media", label: "播客 / 视频频道" };
   }
   if (isLikelySocialUrl(s)) {
+    if (isPinterestFeed(s)) return { url: s, kind: "social_profile", platform: "pinterest", label: "Pinterest" };
     if (low.includes("github.com/")) return { url: s, kind: "social_profile", platform: "github", label: "GitHub 仓库 / 开发者" };
     if (low.includes("reddit.com/")) return { url: s, kind: "social_profile", platform: "reddit", label: "Reddit 社区" };
     if (low.includes("zhihu.com") || low.startsWith("zhihu:")) {
@@ -312,6 +345,15 @@ export function classifyClipboardUrl(raw: string): ClassifiedClipboardUrl | null
       };
     }
     if (low.includes("x.com") || low.includes("twitter.com")) return { url: s, kind: "social_profile", platform: "x", label: "X 博主" };
+    if (low.includes("t.me/") || low.includes("telegram.me/") || low.startsWith("tg:") || low.startsWith("telegram:")) {
+      return { url: s, kind: "social_profile", platform: "telegram", label: "Telegram 频道" };
+    }
+    if (low.includes("medium.com/@") || low.startsWith("medium:")) {
+      return { url: s, kind: "social_profile", platform: "medium", label: "Medium 作者" };
+    }
+    if (low.startsWith("gnews:") || low.startsWith("googlenews:")) {
+      return { url: s, kind: "social_profile", platform: "google_news", label: "Google News 主题" };
+    }
     if (isMastodonProfileUrl(s)) return { url: s, kind: "social_profile", platform: "mastodon", label: "Mastodon 账号" };
     return { url: s, kind: "social_profile", label: "社交主页" };
   }

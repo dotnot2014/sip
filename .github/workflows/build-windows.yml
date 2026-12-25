@@ -1,8 +1,9 @@
-# [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 独立构建原生测试窗口，实测剪藏窄栏并留图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
+# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [OUTPUT]: 截图检查四语 115% 字号的剪藏窄栏与听写控件。浏览器指定练习和知识本首次出题在原生窗口验收。运行原文分句与定位回归。独立构建原生测试窗口，留存同主题续读、剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开收起、四语重答、前后文、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
+run-name: ${{ inputs.source && format('Sip main candidate {0}', inputs.source) || '' }}
 
 on:
   release:
@@ -11,6 +12,11 @@ on:
     inputs:
       candidate:
         description: "Version and build for release.sh, for example 0.4.3+23. Never publishes."
+        required: false
+        default: ""
+        type: string
+      source:
+        description: "Automatic candidate only. Expected full main commit SHA."
         required: false
         default: ""
         type: string
@@ -30,12 +36,19 @@ env:
   SIP_CANDIDATE: ${{ inputs.candidate }}
 
 concurrency:
-  group: build-windows-${{ github.ref }}-${{ inputs.candidate || inputs.release_tag || 'regular' }}
-  cancel-in-progress: false
+  group: >-
+    ${{ inputs.source && format('sip-auto-windows-{0}', inputs.source) ||
+        format('build-windows-{0}-{1}', github.ref, inputs.candidate || inputs.release_tag || 'regular') }}
+  cancel-in-progress: ${{ inputs.source != '' }}
 
 jobs:
   build-windows:
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.release.body, '<!-- sip:desktop-bundled -->')
+    if: >-
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      (github.event_name == 'workflow_dispatch' || !contains(github.event.release.body, '<!-- sip:desktop-bundled -->'))
     name: Windows x86_64 (${{ matrix.task }})
     strategy:
       fail-fast: false
@@ -111,6 +124,9 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: python -B scripts/desktop_release.py stage
 
+      - name: Align NSH and icon dependencies after cache restore
+        run: python -B scripts/check-build-cache.py seed
+
       - name: Measure restored Rust libraries
         if: matrix.task != 'layout' && inputs.release_tag == ''
         env:
@@ -165,7 +181,7 @@ jobs:
           cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test windows_agent -- --ignored --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Windows npm agent test failed" }
 
-      - name: Check narrow imports in a native Windows window
+      - name: Test narrow imports, dark switches and reading interactions on Windows
         if: matrix.task == 'layout'
         timeout-minutes: 58
         shell: pwsh
@@ -188,17 +204,109 @@ jobs:
           [profile.dev.package.sip-native]
           debug = 0
           '@ | Set-Content -Encoding utf8NoBOM .cargo/config.toml
-          nsh test --target windows -v --filter 'Windows clips 250' tests/ClipsNarrow.test.tsx
+          nsh test --target windows -v tests/ClipsNarrow.test.tsx
           if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/clips-narrow.png)) {
             throw 'Native Windows import layout or screenshot failed'
           }
+
+          nsh test --target windows -v --filter 'Windows switch contrast' tests/MotionPolish.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/switch-contrast.png)) {
+            throw 'Native Windows switch contrast or screenshot failed'
+          }
+
+          nsh test --target windows -v tests/PassageFocus.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/passage-landing.png)) {
+            throw 'Native Windows passage jump or screenshot failed'
+          }
+
+          nsh test --target windows -v --filter 'zh-CN' tests/AssistantPractice.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-narrow-zh-CN.png) -or !(Test-Path .nsh/assistant-compare-zh-CN.png) -or
+              !(Test-Path .nsh/assistant-five-narrow.png) -or !(Test-Path .nsh/assistant-study-answer.png) -or
+              !(Test-Path .nsh/assistant-study-interrupted.png) -or
+              !(Test-Path .nsh/assistant-long-review.png) -or !(Test-Path .nsh/assistant-long-reply.png) -or
+              !(Test-Path .nsh/assistant-long-open.png) -or !(Test-Path .nsh/assistant-long-fold.png) -or
+              !(Test-Path .nsh/assistant-hint-zh-CN.png) -or !(Test-Path .nsh/assistant-five-minutes-article.png) -or
+              !(Test-Path .nsh/assistant-daily-zh-CN.png) -or !(Test-Path .nsh/assistant-daily-article-zh-CN.png)) {
+            throw 'Native Windows assistant actions or screenshot failed'
+          }
+          # 使用合成回执，检查确认与听写两种状态。无需麦克风和识别服务。
+          nsh test --target windows -v --filter '窄窗保留按钮' tests/AssistantVoice.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-voice-approve.png) -or !(Test-Path .nsh/assistant-voice-narrow.png)) {
+            throw 'Native Windows narrow dictation actions or screenshots failed'
+          }
+          nsh test --target windows -v tests/AssistantBrowserPractice.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-browser-question.png) -or
+              !(Test-Path .nsh/assistant-browser-review.png) -or !(Test-Path .nsh/assistant-knowledge-recall.png)) {
+            throw 'Native Windows highlight practice or screenshot failed'
+          }
+          nsh test --target windows -v tests/AssistantRelated.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-related-daily-zh-CN.png) -or
+              !(Test-Path .nsh/assistant-related-pair-zh-CN.png) -or
+              !(Test-Path .nsh/assistant-related-pick-en.png)) {
+            throw 'Native Windows related passage navigation or screenshot failed'
+          }
+          foreach ($locale in 'zh-TW', 'en', 'ja') {
+            nsh test --target windows -v --filter "$locale 百分比重答" tests/AssistantPractice.test.tsx
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows recall failed for $locale" }
+          }
+          foreach ($locale in 'zh-CN', 'zh-TW', 'en', 'ja') {
+            if (!(Test-Path ".nsh/clips-narrow-115-$locale.png")) {
+              throw "Missing Windows narrow import screenshot for $locale"
+            }
+            foreach ($stage in 'retry', 'reflection', 'context') {
+              if (!(Test-Path ".nsh/assistant-$stage-$locale.png")) {
+                throw "Missing native Windows screenshot for $locale $stage"
+              }
+            }
+          }
+
+      - name: Keep reading interaction screenshots separate from the release
+        if: always() && matrix.task == 'layout' && hashFiles('.nsh/passage-landing.png', '.nsh/assistant-narrow-zh-CN.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sip-Windows-reading
+          path: |
+            .nsh/passage-landing.png
+            .nsh/assistant-narrow-zh-CN.png
+            .nsh/assistant-hint-zh-CN.png
+            .nsh/assistant-compare-zh-CN.png
+            .nsh/assistant-five-narrow.png
+            .nsh/assistant-study-answer.png
+            .nsh/assistant-study-interrupted.png
+            .nsh/assistant-long-review.png
+            .nsh/assistant-long-reply.png
+            .nsh/assistant-long-open.png
+            .nsh/assistant-long-fold.png
+            .nsh/assistant-retry-*.png
+            .nsh/assistant-reflection-*.png
+            .nsh/assistant-context-*.png
+            .nsh/assistant-five-minutes-article.png
+            .nsh/assistant-daily-zh-CN.png
+            .nsh/assistant-daily-article-zh-CN.png
+            .nsh/assistant-browser-*.png
+            .nsh/assistant-voice-*.png
+            .nsh/assistant-knowledge-recall.png
+            .nsh/assistant-related-*.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Keep the narrow Windows layout separate from the release
         if: always() && matrix.task == 'layout' && hashFiles('.nsh/clips-narrow.png') != ''
         uses: actions/upload-artifact@v4
         with:
           name: Sip-Windows-clips
-          path: .nsh/clips-narrow.png
+          path: .nsh/clips-narrow*.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Keep dark switch states separate from the release
+        if: always() && matrix.task == 'layout' && hashFiles('.nsh/switch-contrast.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sip-Windows-switch
+          path: .nsh/switch-contrast.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -225,7 +333,7 @@ jobs:
             $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
             if ($install.ExitCode -ne 0) { throw "WebView2 install failed: $($install.ExitCode)" }
           }
-          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- book_import:: pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
+          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- learning_assistant::next_step::tests::practice_exact_id learning_assistant::links::tests:: browser_reading::tests::reopens_old_web_highlights learning_assistant::passages:: learning_assistant::feedback_topics:: learning_assistant::picks:: learning_assistant::chat::study_turn_tests::pair_ book_import:: pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $env:SIP_PDF_TEST_OUTPUT) -or !(Test-Path $env:SIP_VIDEO_TEST_OUTPUT) -or !(Test-Path $env:SIP_CAPTION_TEST_OUTPUT)) { throw "Windows desktop tests failed" }
 
       - name: Keep the synthetic PDF separate from the release
@@ -374,7 +482,7 @@ jobs:
 
   publish:
     needs: build-windows
-    if: github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == '')
+    if: inputs.source == '' && (github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

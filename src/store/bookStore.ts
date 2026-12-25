@@ -1,6 +1,6 @@
 /**
  * [INPUT]: NSH Storage 保存书摘排版。拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights, forgetImportedFontSettings), utils/fonts (registerCustomFontNative, registeredCustomFamilies, 中英文字体预设), utils/i18n, types
- * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [OUTPUT]: 封面地址包含书籍更新时间。打开在线书前核对引擎、书源和目录。文件选择器接收 DOCX、ODT、RTF。原生端转换为书库 HTML 副本。助理确认书籍可读才导航并保留返回点。书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,9 @@ import type {
   BookServerInfo,
   CustomFontEntry,
   HighlightItem,
+  LegadoSourceImportPreview,
+  LegadoSourceItem,
+  LegadoSourceSummary,
   WebDavStatus,
   WeReadBook,
   WeReadStatus,
@@ -26,8 +29,9 @@ import {
   registeredCustomFamilies,
 } from "../utils/fonts";
 import { t } from "../utils/i18n";
+import { isNetBookSourcesEnabled } from "../utils/labs";
 import type { BrowsePoint } from "./navigation";
-import { forgetImportedFontSettings, selectChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
+import { activeChannel, forgetImportedFontSettings, selectChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
 
 export const DEFAULT_BOOK_APPEARANCE: BookAppearance = {
   theme: "paper",
@@ -51,6 +55,8 @@ export const DEFAULT_BOOK_APPEARANCE: BookAppearance = {
   watchFolder: "",
   watchAutoScrape: true,
   showReadingTimer: false,
+  ttsSpotlight: false,
+  highlightStyle: "marker",
 };
 
 export interface BookThemePreset {
@@ -111,6 +117,61 @@ export const webDavModalOpen = signal(false);
 export const webDavBrowserOpen = signal(false);
 export const coverCacheBust = signal(1);
 
+// ── Legado 3.0 Book Sources State ───────────────────────────────────────────
+export const bookSources = signal<LegadoSourceItem[]>([]);
+export const bookSourceSummary = signal<LegadoSourceSummary>({ total: 0, fast: 0, stable: 0, verify: 0, muted: 0 });
+export const bookSourcesLoaded = signal(false);
+export const sourceManagerOpen = signal(false);
+export const pendingSourceImport = signal<LegadoSourceImportPreview | null>(null);
+export const discoverBookTab = signal<"hackerbooks" | "gutenberg" | "qiaomu" | "net">("hackerbooks");
+export const shelfDiscoverOpen = signal(false);
+export const pendingNetSourceSearch = signal<string | null>(null);
+export const hasSerialBooks = computed(() => books().some((b) => b.format === "legado"));
+export const serialUnreadUpdatesCount = computed(() =>
+  books().reduce((acc, b) => acc + (b.format === "legado" ? (b.serialMeta?.unreadNewChapters ?? 0) : 0), 0)
+);
+
+export function openDiscoverNetSources() {
+  if (!isNetBookSourcesEnabled()) return;
+  sourceManagerOpen.set(false);
+  pendingSourceImport.set(null);
+  discoverBookTab.set("net");
+  shelfDiscoverOpen.set(true);
+}
+
+export function searchInNetSources(query: string) {
+  if (!isNetBookSourcesEnabled()) return;
+  const q = query.trim();
+  sourceManagerOpen.set(false);
+  pendingSourceImport.set(null);
+  discoverBookTab.set("net");
+  if (q) pendingNetSourceSearch.set(q);
+  shelfDiscoverOpen.set(true);
+}
+
+export async function reloadBookSources() {
+  try {
+    const res = await sipApi.listBookSources();
+    bookSources.set(res.sources);
+    bookSourceSummary.set(res.summary);
+    bookSourcesLoaded.set(true);
+  } catch {
+    bookSourcesLoaded.set(true);
+  }
+}
+
+export function openSourceManager() {
+  if (!isNetBookSourcesEnabled()) return;
+  void reloadBookSources();
+  sourceManagerOpen.set(true);
+}
+
+export async function checkAllSerialUpdates() {
+  const res = await sipApi.checkSerialBookUpdates();
+  await reloadBooks();
+  return res;
+}
+
 export const readingBooks = computed(() =>
   books()
     .filter((b) => b.status === "reading" || b.lastReadAt > 0)
@@ -120,7 +181,7 @@ export const readingBooks = computed(() =>
 export function bookCoverSrc(book: BookItem): string | null {
   const srv = bookServer();
   if (!srv || !book.coverPath) return null;
-  return `${srv.baseUrl}/cover/${encodeURIComponent(book.id)}?v=${coverCacheBust()}`;
+  return `${srv.baseUrl}/cover/${encodeURIComponent(book.id)}?v=${coverCacheBust()}-${book.metaUpdatedAt ?? 0}`;
 }
 
 export function hydrateBooksFromBootstrap(data: {
@@ -303,10 +364,11 @@ export async function reloadBooks() {
   }
 }
 
-export function openBookshelf(filter: "all" | "reading" | "unread" | "finished" | "highlighted" = "all", restore?: BrowsePoint) {
+export function openBookshelf(filter: "all" | "reading" | "serial" | "unread" | "finished" | "highlighted" = "all", restore?: BrowsePoint) {
   const labels: Record<string, string> = {
     all: "电子书架",
     reading: "在读",
+    serial: "追更",
     unread: "未读",
     finished: "已读",
     highlighted: "有划线",
@@ -317,75 +379,146 @@ export function openBookshelf(filter: "all" | "reading" | "unread" | "finished" 
 
 let openBookReqSeq = 0;
 
+export function getLegadoBookBlockReason(detail: BookDetailPayload): string | null {
+  if (detail.book.format !== "legado") return null;
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(detail.bookUrl);
+  } catch {
+    parsed = null;
+  }
+  if (
+    !parsed ||
+    parsed.protocol !== "http:" ||
+    parsed.hostname !== "127.0.0.1" ||
+    !parsed.pathname.startsWith("/legado-manifest/")
+  ) {
+    return "当前运行的 Sip 版本未内置网络书源引擎，无法直接阅读该书籍。请使用包含网络书源引擎的版本打开，或先将其固化为本地 EPUB 后再跨版本阅读。";
+  }
+  if (!detail.book.serialMeta) {
+    return "该网络书源书籍缺少书源目录信息，可能因历史数据残留导致。可返回书架重新搜索加入，或直接从书架移除。";
+  }
+  if ((detail.book.serialMeta.totalChapters ?? 0) <= 0) {
+    return "当前书源尚未解析到有效章节目录，请点击顶栏书源胶囊切换书源，或从书架移除后重新搜索加入。";
+  }
+  return null;
+}
+
+async function verifyBookFile(detail: BookDetailPayload) {
+  // 详情也会返回本地文件已被移动的书籍。在线书源校验 manifest 200，本地书读一个字节。
+  const url = new URL(detail.bookUrl);
+  if (detail.book.format === "legado") {
+    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/legado-manifest/")) {
+      throw new Error("无法确认在线书目清单");
+    }
+    const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) }).catch(() => null);
+    await response?.body?.cancel().catch(() => {});
+    if (response?.status !== 200) throw new Error("无法读取在线书目清单，请重试或换源");
+    return;
+  }
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/book/")) {
+    throw new Error("无法确认书籍文件位置");
+  }
+  const response = await fetch(url, {
+    headers: { Range: "bytes=0-0" }, cache: "no-store", redirect: "error",
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => null);
+  await response?.body?.cancel().catch(() => {});
+  if (response?.status !== 206) throw new Error("无法读取书籍文件，请确认文件仍在书库后重试");
+}
+
 export async function openBookReader(
   bookId: string,
-  opts?: { targetCfi?: string; targetPage?: number; restore?: BrowsePoint }
-) {
+  opts?: {
+    targetCfi?: string;
+    targetPage?: number;
+    restore?: BrowsePoint;
+    keepReturnStack?: boolean;
+    /** 需要确认文件可读后才导航时使用。返回 false 则取消此次打开。 */
+    beforeNavigate?: () => boolean;
+  }
+): Promise<boolean> {
   const reqSeq = ++openBookReqSeq;
+  const origin = activeChannel();
+  const beforeNavigate = opts?.beforeNavigate;
   const existing = books().find((b) => b.id === bookId);
-  if (existing?.syncStatus === "cloud_only") {
-    notify(`正在从 WebDAV 下载《${existing.title}》…`);
-  }
-  if (activeBookDetail()?.book.id !== bookId) {
-    activeBookDetail.set(null);
-  }
-  void selectChannel({
-    mode: "book-reader",
+  const channel = {
+    mode: "book-reader" as const,
     bookId,
     targetCfi: opts?.targetCfi,
     targetPage: opts?.targetPage,
     label: existing?.title ?? "阅读",
-  }, { restore: opts?.restore });
+  };
+  function navigate() {
+    if (activeBookDetail()?.book.id !== bookId) activeBookDetail.set(null);
+    return selectChannel(channel, { restore: opts?.restore, keepReturnStack: opts?.keepReturnStack });
+  }
+  if (existing?.syncStatus === "cloud_only") {
+    notify(`正在从 WebDAV 下载《${existing.title}》…`);
+  }
+  if (!beforeNavigate) void navigate();
   activeBookLoading.set(true);
   try {
     await waitForPendingBookProgressSave();
     const detail = await sipApi.getBookDetail(bookId);
-    if (reqSeq !== openBookReqSeq) return;
-    if (existing?.syncStatus === "cloud_only") {
-      void reloadBooks();
+    if (reqSeq !== openBookReqSeq) return false;
+    if (detail.book.id !== bookId) throw new Error("未找到对应的书籍");
+    if (beforeNavigate) {
+      if (activeChannel() !== origin) return false;
+      await verifyBookFile(detail);
+      if (reqSeq !== openBookReqSeq || activeChannel() !== origin || !beforeNavigate()) return false;
+      await navigate();
     }
+    if (reqSeq !== openBookReqSeq || activeChannel() !== channel) return false;
+    if (existing?.syncStatus === "cloud_only") void reloadBooks();
     // 让首次加载直接定位。此时画布尚未就绪，发送跳转消息会丢失。
-    const target=opts?.targetCfi||opts?.targetPage;
-    activeBookDetail.set(target?{...detail,book:{...detail.book,
-      lastCfi:opts?.targetCfi||"",lastPage:opts?.targetPage||1,progressFraction:0,currentChapter:""
-    }}:detail);
+    const target = opts?.targetCfi || opts?.targetPage;
+    activeBookDetail.set(target ? {
+      ...detail,
+      book: { ...detail.book, lastCfi: opts?.targetCfi || "", lastPage: opts?.targetPage || 1, progressFraction: 0, currentChapter: "" },
+    } : detail);
     bookAppearance.set({ ...DEFAULT_BOOK_APPEARANCE, ...detail.appearance });
     bookQuickPrompts.set(detail.prompts);
+    return true;
   } catch (e) {
-    if (reqSeq === openBookReqSeq) {
+    if (reqSeq === openBookReqSeq && (!beforeNavigate || activeChannel() === origin)) {
       notify(`打开书籍失败：${String(e)}`, "error");
     }
+    return false;
   } finally {
-    if (reqSeq === openBookReqSeq) {
-      activeBookLoading.set(false);
-    }
+    if (reqSeq === openBookReqSeq) activeBookLoading.set(false);
   }
 }
 
-/** Parses `sip://book/<bookId>?cfi=...&page=...` and opens the book directly at that spot. */
-export function openBookFromDeepLink(sourceUrl: string): boolean {
-  if (!sourceUrl.startsWith("sip://book/")) return false;
+/** 从书籍链接取出可选的定位参数。 */
+export function parseBookDeepLink(sourceUrl: string): { bookId: string; targetCfi?: string; targetPage?: number } | null {
+  if (!sourceUrl.startsWith("sip://book/")) return null;
   try {
-    const rest = sourceUrl.slice("sip://book/".length);
-    const [rawId, qs] = rest.split("?");
+    const [rawId, query] = sourceUrl.slice("sip://book/".length).split("?");
     const bookId = decodeURIComponent(rawId);
-    let cfi: string | undefined;
-    let page: number | undefined;
-    if (qs) {
-      for (const pair of qs.split("&")) {
-        const [k, v] = pair.split("=");
-        if (k === "cfi" && v) cfi = decodeURIComponent(v);
-        if (k === "page" && v) {
-          const n = Number(v);
-          if (Number.isFinite(n) && n > 0) page = n;
-        }
+    if (!bookId) return null;
+    let targetCfi: string | undefined;
+    let targetPage: number | undefined;
+    for (const pair of query?.split("&") ?? []) {
+      const [key, value] = pair.split("=");
+      if (key === "cfi" && value) targetCfi = decodeURIComponent(value);
+      if (key === "page" && value) {
+        const page = Number(value);
+        if (Number.isFinite(page) && page > 0) targetPage = page;
       }
     }
-    void openBookReader(bookId, { targetCfi: cfi, targetPage: page });
-    return true;
+    return { bookId, targetCfi, targetPage };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** 返回是否接受此链接。打开结果由阅读器自行显示。 */
+export function openBookFromDeepLink(sourceUrl: string, opts?: { keepReturnStack?: boolean }): boolean {
+  const target = parseBookDeepLink(sourceUrl);
+  if (!target) return false;
+  void openBookReader(target.bookId, { ...target, ...opts });
+  return true;
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -411,6 +544,9 @@ export const SUPPORTED_BOOK_EXTENSIONS = new Set([
   "txt",
   "html",
   "htm",
+  "docx",
+  "odt",
+  "rtf",
 ]);
 
 export interface BookDrop {
@@ -431,6 +567,17 @@ export async function importDroppedBooks(drop: BookDrop) {
     try {
       let book: BookItem;
       if (typeof item === "string") {
+        // Sniff dropped `.json` files as Legado/So-Novel book source manifests only when Labs flag is enabled
+        if (isNetBookSourcesEnabled() && /\.json$/i.test(item)) {
+          try {
+            const preview = await sipApi.previewBookSourceImport({ path: item });
+            pendingSourceImport.set({ ...preview, label: item.split(/[\\/]/).pop() || "书源清单" });
+            sourceManagerOpen.set(true);
+            continue;
+          } catch {
+            // Fall through to regular error reporting
+          }
+        }
         book = (await sipApi.importBookPath(item, linkOnly)).book;
       } else {
         if (item.status !== "read" || !item.file) {

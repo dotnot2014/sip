@@ -7,7 +7,8 @@
 import { type Signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { feedFolders } from "../store/appStore";
+import { feedFolders, folderParents } from "../store/appStore";
+import { flattenFoldersHierarchical, formatFolderPathLabel } from "../utils/folderTree";
 import {
   groupHint,
   inputClass,
@@ -81,12 +82,20 @@ export function RowGroupPicker(p: {
   onNewFolder: () => void;
 }) {
   function choose() {
+    const flat = flattenFoldersHierarchical(feedFolders(), folderParents());
     const items: MenuItem[] = [
-      ...["", ...feedFolders()].map((name) => ({
-        label: name || "未分组",
-        checked: name === p.current,
+      {
+        label: "未分组",
+        checked: p.current === "",
         onSelect: () => {
-          if (name !== p.current) p.select(name);
+          if (p.current !== "") p.select("");
+        },
+      },
+      ...flat.map((item) => ({
+        label: item.depth === 1 ? `  └ ${item.name}` : item.name,
+        checked: item.name === p.current,
+        onSelect: () => {
+          if (item.name !== p.current) p.select(item.name);
         },
       })),
       { type: "separator" as const },
@@ -99,11 +108,13 @@ export function RowGroupPicker(p: {
       size="xs"
       variant="secondary"
       icon={ChevronDown}
-      label={() =>
-        Array.from(p.current).length > 8
-          ? Array.from(p.current).slice(0, 7).join("") + "…"
-          : p.current || "未分组"
-      }
+      label={() => {
+        const display = formatFolderPathLabel(p.current, folderParents());
+        if (!display) return "未分组";
+        return Array.from(display).length > 10
+          ? Array.from(display).slice(0, 9).join("") + "…"
+          : display;
+      }}
       onPress={choose}
     />
   );

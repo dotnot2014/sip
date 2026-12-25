@@ -1,0 +1,609 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 110;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		D81C460230DAF96500F4B97E /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81C460130DAF96500F4B97E /* AppDelegate.swift */; };
+		D81C460630DAF96500F4B97E /* Main.html in Resources */ = {isa = PBXBuildFile; fileRef = D81C460430DAF96500F4B97E /* Main.html */; };
+		D81C460830DAF96500F4B97E /* Icon.png in Resources */ = {isa = PBXBuildFile; fileRef = D81C460730DAF96500F4B97E /* Icon.png */; };
+		D81C460A30DAF96500F4B97E /* Style.css in Resources */ = {isa = PBXBuildFile; fileRef = D81C460930DAF96500F4B97E /* Style.css */; };
+		D81C460C30DAF96500F4B97E /* Script.js in Resources */ = {isa = PBXBuildFile; fileRef = D81C460B30DAF96500F4B97E /* Script.js */; };
+		D81C460E30DAF96500F4B97E /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81C460D30DAF96500F4B97E /* ViewController.swift */; };
+		D81C461130DAF96500F4B97E /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = D81C460F30DAF96500F4B97E /* Main.storyboard */; };
+		D81C461330DAF96600F4B97E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D81C461230DAF96600F4B97E /* Assets.xcassets */; };
+		D81C461A30DAF96600F4B97E /* Sip Extension Extension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D81C461930DAF96600F4B97E /* Sip Extension Extension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D81C461F30DAF96600F4B97E /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81C461E30DAF96600F4B97E /* SafariWebExtensionHandler.swift */; };
+		D81C463430DAF96600F4B97E /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = D81C462B30DAF96600F4B97E /* background.js */; };
+		D81C463530DAF96600F4B97E /* popup.html in Resources */ = {isa = PBXBuildFile; fileRef = D81C462C30DAF96600F4B97E /* popup.html */; };
+		D81C463630DAF96600F4B97E /* chunks in Resources */ = {isa = PBXBuildFile; fileRef = D81C462D30DAF96600F4B97E /* chunks */; };
+		D81C463730DAF96600F4B97E /* yt-hook.js in Resources */ = {isa = PBXBuildFile; fileRef = D81C462E30DAF96600F4B97E /* yt-hook.js */; };
+		D81C463830DAF96600F4B97E /* content-scripts in Resources */ = {isa = PBXBuildFile; fileRef = D81C462F30DAF96600F4B97E /* content-scripts */; };
+		D81C463930DAF96600F4B97E /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = D81C463030DAF96600F4B97E /* manifest.json */; };
+		D81C463A30DAF96600F4B97E /* sidepanel.html in Resources */ = {isa = PBXBuildFile; fileRef = D81C463130DAF96600F4B97E /* sidepanel.html */; };
+		D81C463B30DAF96600F4B97E /* icon in Resources */ = {isa = PBXBuildFile; fileRef = D81C463230DAF96600F4B97E /* icon */; };
+		D81C463C30DAF96600F4B97E /* assets in Resources */ = {isa = PBXBuildFile; fileRef = D81C463330DAF96600F4B97E /* assets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D81C461B30DAF96600F4B97E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D81C45F630DAF96500F4B97E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D81C461830DAF96600F4B97E;
+			remoteInfo = "Sip Extension Extension";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D81C462630DAF96600F4B97E /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = "";
+			dstSubfolder = PlugIns;
+			files = (
+				D81C461A30DAF96600F4B97E /* Sip Extension Extension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		D81C45FE30DAF96500F4B97E /* Sip Extension.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Sip Extension.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D81C460130DAF96500F4B97E /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		D81C460530DAF96500F4B97E /* Base */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = Base; path = Base.lproj/Main.html; sourceTree = "<group>"; };
+		D81C460730DAF96500F4B97E /* Icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Icon.png; sourceTree = "<group>"; };
+		D81C460930DAF96500F4B97E /* Style.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = Style.css; sourceTree = "<group>"; };
+		D81C460B30DAF96500F4B97E /* Script.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Script.js; sourceTree = "<group>"; };
+		D81C460D30DAF96500F4B97E /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
+		D81C461030DAF96500F4B97E /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
+		D81C461230DAF96600F4B97E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D81C461430DAF96600F4B97E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D81C461930DAF96600F4B97E /* Sip Extension Extension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Sip Extension Extension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D81C461E30DAF96600F4B97E /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
+		D81C462030DAF96600F4B97E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D81C462B30DAF96600F4B97E /* background.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = background.js; path = "../../../.output/safari-mv2/background.js"; sourceTree = "<group>"; };
+		D81C462C30DAF96600F4B97E /* popup.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = popup.html; path = "../../../.output/safari-mv2/popup.html"; sourceTree = "<group>"; };
+		D81C462D30DAF96600F4B97E /* chunks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = chunks; path = "../../../.output/safari-mv2/chunks"; sourceTree = "<group>"; };
+		D81C462E30DAF96600F4B97E /* yt-hook.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "yt-hook.js"; path = "../../../.output/safari-mv2/yt-hook.js"; sourceTree = "<group>"; };
+		D81C462F30DAF96600F4B97E /* content-scripts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "content-scripts"; path = "../../../.output/safari-mv2/content-scripts"; sourceTree = "<group>"; };
+		D81C463030DAF96600F4B97E /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = manifest.json; path = "../../../.output/safari-mv2/manifest.json"; sourceTree = "<group>"; };
+		D81C463130DAF96600F4B97E /* sidepanel.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = sidepanel.html; path = "../../../.output/safari-mv2/sidepanel.html"; sourceTree = "<group>"; };
+		D81C463230DAF96600F4B97E /* icon */ = {isa = PBXFileReference; lastKnownFileType = folder; name = icon; path = "../../../.output/safari-mv2/icon"; sourceTree = "<group>"; };
+		D81C463330DAF96600F4B97E /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = "../../../.output/safari-mv2/assets"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D81C45FB30DAF96500F4B97E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		D81C461630DAF96600F4B97E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D81C45F530DAF96500F4B97E = {
+			isa = PBXGroup;
+			children = (
+				D81C460030DAF96500F4B97E /* Sip Extension */,
+				D81C461D30DAF96600F4B97E /* Sip Extension Extension */,
+				D81C45FF30DAF96500F4B97E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D81C45FF30DAF96500F4B97E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D81C45FE30DAF96500F4B97E /* Sip Extension.app */,
+				D81C461930DAF96600F4B97E /* Sip Extension Extension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D81C460030DAF96500F4B97E /* Sip Extension */ = {
+			isa = PBXGroup;
+			children = (
+				D81C460130DAF96500F4B97E /* AppDelegate.swift */,
+				D81C460D30DAF96500F4B97E /* ViewController.swift */,
+				D81C460F30DAF96500F4B97E /* Main.storyboard */,
+				D81C461230DAF96600F4B97E /* Assets.xcassets */,
+				D81C461430DAF96600F4B97E /* Info.plist */,
+				D81C460330DAF96500F4B97E /* Resources */,
+			);
+			path = "Sip Extension";
+			sourceTree = "<group>";
+		};
+		D81C460330DAF96500F4B97E /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D81C460430DAF96500F4B97E /* Main.html */,
+				D81C460730DAF96500F4B97E /* Icon.png */,
+				D81C460930DAF96500F4B97E /* Style.css */,
+				D81C460B30DAF96500F4B97E /* Script.js */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		D81C461D30DAF96600F4B97E /* Sip Extension Extension */ = {
+			isa = PBXGroup;
+			children = (
+				D81C462A30DAF96600F4B97E /* Resources */,
+				D81C461E30DAF96600F4B97E /* SafariWebExtensionHandler.swift */,
+				D81C462030DAF96600F4B97E /* Info.plist */,
+			);
+			path = "Sip Extension Extension";
+			sourceTree = "<group>";
+		};
+		D81C462A30DAF96600F4B97E /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D81C462B30DAF96600F4B97E /* background.js */,
+				D81C462C30DAF96600F4B97E /* popup.html */,
+				D81C462D30DAF96600F4B97E /* chunks */,
+				D81C462E30DAF96600F4B97E /* yt-hook.js */,
+				D81C462F30DAF96600F4B97E /* content-scripts */,
+				D81C463030DAF96600F4B97E /* manifest.json */,
+				D81C463130DAF96600F4B97E /* sidepanel.html */,
+				D81C463230DAF96600F4B97E /* icon */,
+				D81C463330DAF96600F4B97E /* assets */,
+			);
+			name = Resources;
+			path = "Sip Extension Extension";
+			sourceTree = SOURCE_ROOT;
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D81C45FD30DAF96500F4B97E /* Sip Extension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D81C462730DAF96600F4B97E /* Build configuration list for PBXNativeTarget "Sip Extension" */;
+			buildPhases = (
+				D81C45FA30DAF96500F4B97E /* Sources */,
+				D81C45FB30DAF96500F4B97E /* Frameworks */,
+				D81C45FC30DAF96500F4B97E /* Resources */,
+				D81C462630DAF96600F4B97E /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D81C461C30DAF96600F4B97E /* PBXTargetDependency */,
+			);
+			name = "Sip Extension";
+			productName = "Sip Extension";
+			productReference = D81C45FE30DAF96500F4B97E /* Sip Extension.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D81C461830DAF96600F4B97E /* Sip Extension Extension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D81C462330DAF96600F4B97E /* Build configuration list for PBXNativeTarget "Sip Extension Extension" */;
+			buildPhases = (
+				D81C461530DAF96600F4B97E /* Sources */,
+				D81C461630DAF96600F4B97E /* Frameworks */,
+				D81C461730DAF96600F4B97E /* Resources */,
+			);
+			buildRules = (
+			);
+			name = "Sip Extension Extension";
+			productName = "Sip Extension Extension";
+			productReference = D81C461930DAF96600F4B97E /* Sip Extension Extension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D81C45F630DAF96500F4B97E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					D81C45FD30DAF96500F4B97E = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					D81C461830DAF96600F4B97E = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = D81C45F930DAF96500F4B97E /* Build configuration list for PBXProject "Sip Extension" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D81C45F530DAF96500F4B97E;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = D81C45FF30DAF96500F4B97E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D81C45FD30DAF96500F4B97E /* Sip Extension */,
+				D81C461830DAF96600F4B97E /* Sip Extension Extension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D81C45FC30DAF96500F4B97E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+				D81C460830DAF96500F4B97E /* Icon.png in Resources */,
+				D81C461130DAF96500F4B97E /* Main.storyboard in Resources */,
+				D81C460C30DAF96500F4B97E /* Script.js in Resources */,
+				D81C460630DAF96500F4B97E /* Main.html in Resources */,
+				D81C461330DAF96600F4B97E /* Assets.xcassets in Resources */,
+				D81C460A30DAF96500F4B97E /* Style.css in Resources */,
+			);
+		};
+		D81C461730DAF96600F4B97E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+				D81C463730DAF96600F4B97E /* yt-hook.js in Resources */,
+				D81C463630DAF96600F4B97E /* chunks in Resources */,
+				D81C463430DAF96600F4B97E /* background.js in Resources */,
+				D81C463C30DAF96600F4B97E /* assets in Resources */,
+				D81C463530DAF96600F4B97E /* popup.html in Resources */,
+				D81C463930DAF96600F4B97E /* manifest.json in Resources */,
+				D81C463B30DAF96600F4B97E /* icon in Resources */,
+				D81C463830DAF96600F4B97E /* content-scripts in Resources */,
+				D81C463A30DAF96600F4B97E /* sidepanel.html in Resources */,
+			);
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D81C45FA30DAF96500F4B97E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				D81C460E30DAF96500F4B97E /* ViewController.swift in Sources */,
+				D81C460230DAF96500F4B97E /* AppDelegate.swift in Sources */,
+			);
+		};
+		D81C461530DAF96600F4B97E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				D81C461F30DAF96600F4B97E /* SafariWebExtensionHandler.swift in Sources */,
+			);
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D81C461C30DAF96600F4B97E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D81C461830DAF96600F4B97E /* Sip Extension Extension */;
+			targetProxy = D81C461B30DAF96600F4B97E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		D81C460430DAF96500F4B97E /* Main.html */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D81C460530DAF96500F4B97E /* Base */,
+			);
+			name = Main.html;
+			sourceTree = "<group>";
+		};
+		D81C460F30DAF96500F4B97E /* Main.storyboard */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D81C461030DAF96500F4B97E /* Base */,
+			);
+			name = Main.storyboard;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		D81C462130DAF96600F4B97E /* Debug configuration for PBXProject "Sip Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		D81C462230DAF96600F4B97E /* Release configuration for PBXProject "Sip Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		D81C462430DAF96600F4B97E /* Debug configuration for PBXNativeTarget "Sip Extension Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sip Extension Extension/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Sip Extension Extension";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.qiaomu.sip.browser.Extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D81C462530DAF96600F4B97E /* Release configuration for PBXNativeTarget "Sip Extension Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sip Extension Extension/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Sip Extension Extension";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.qiaomu.sip.browser.Extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D81C462830DAF96600F4B97E /* Debug configuration for PBXNativeTarget "Sip Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sip Extension/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Sip Extension";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMainStoryboardFile = Main;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NSViewGestureRecognizerIsExclusive = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+					"-framework",
+					WebKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.qiaomu.sip.browser;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D81C462930DAF96600F4B97E /* Release configuration for PBXNativeTarget "Sip Extension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sip Extension/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Sip Extension";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMainStoryboardFile = Main;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NSViewGestureRecognizerIsExclusive = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+					"-framework",
+					WebKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.qiaomu.sip.browser;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D81C45F930DAF96500F4B97E /* Build configuration list for PBXProject "Sip Extension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D81C462130DAF96600F4B97E /* Debug configuration for PBXProject "Sip Extension" */,
+				D81C462230DAF96600F4B97E /* Release configuration for PBXProject "Sip Extension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		D81C462330DAF96600F4B97E /* Build configuration list for PBXNativeTarget "Sip Extension Extension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D81C462430DAF96600F4B97E /* Debug configuration for PBXNativeTarget "Sip Extension Extension" */,
+				D81C462530DAF96600F4B97E /* Release configuration for PBXNativeTarget "Sip Extension Extension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		D81C462730DAF96600F4B97E /* Build configuration list for PBXNativeTarget "Sip Extension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D81C462830DAF96600F4B97E /* Debug configuration for PBXNativeTarget "Sip Extension" */,
+				D81C462930DAF96600F4B97E /* Release configuration for PBXNativeTarget "Sip Extension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D81C45F630DAF96500F4B97E /* Project object */;
+	validationLevel = 1;
+}

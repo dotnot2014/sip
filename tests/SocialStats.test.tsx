@@ -1,10 +1,11 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 核对自动读画板、按筛选勾选与单项重试。覆盖 Pinterest 范围搜图、图库直达、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { pinterestPreviewUrl, pinterestSearchUrl } from "../src/components/PinterestSearch";
 import { TextView } from "nsh/base";
 import { prepareDocumentImages } from "../src/utils/articleImages";
 import { classifyClipboardUrl } from "../src/utils/format";
@@ -500,7 +501,7 @@ test("prepareDocumentImages 归一化相对与防盗链图片、解包独立图�
   const prepared = prepareDocumentImages(parsed, { baseUrl: "https://example.com/articles/1" });
 
   expect(prepared.images.length).toBe(2);
-  expect(prepared.images[0].src).toBe("https://example.com/assets/hero.png");
+  expect(prepared.images[0].src).toBe("https://example.com/posts/hero-full.png");
   expect(prepared.images[0].caption).toBe("正文架构图");
   expect(prepared.images[1].src).toBe("https://cdn.example.com/chart.webp");
   // Generic alt="image" is filtered out
@@ -519,6 +520,46 @@ test("prepareDocumentImages 归一化相对与防盗链图片、解包独立图�
   if (p3.type === "paragraph") {
     expect(p3.content[0].type).toBe("link");
   }
+});
+
+test("RSS 和剪藏提升链接缩略图，保留普通链接、装饰图和有意缩小的图", () => {
+  const baseUrl = "https://fixture.invalid/read/article";
+  const full = "https://fixture.invalid/read/figure.png?size=1200";
+  const thumbnail = "https://fixture.invalid/read/thumb.png";
+  for (const doc of [
+    TextView.parseHtml('<p><a href="figure.png?size=1200"><img src="thumb.png" width="120" height="80" alt="Map" /></a></p>'),
+    TextView.parse('[![Map](thumb.png)](figure.png?size=1200)'),
+  ]) {
+    const prepared = prepareDocumentImages(doc, { baseUrl });
+    const block = prepared.doc.blocks[0];
+    expect(block).toMatchObject({ type: "paragraph", content: [{ type: "image", src: full, alt: "Map" }] });
+    if (block.type === "paragraph" && block.content[0].type === "image") {
+      expect(block.content[0].width).toBe("100%");
+      expect(block.content[0].height).toBeUndefined();
+    }
+    expect(prepared.images).toEqual([{ src: full, caption: "Map", thumbnailSources: [thumbnail] }]);
+  }
+
+  const ordinary = TextView.parseHtml([
+    '<p><a href="/another-article"><img src="/diagram.png" width="160" height="120" alt="Diagram" /></a></p>',
+    '<p><a href="/redirect?target=/figure.png"><img src="/redirect-preview.png" alt="Preview" /></a></p>',
+    '<p><a href="/figure.png"><img src="/icon.png" width="16" height="16" alt="Icon" /></a></p>',
+    '<p><a href="/ads/tracking.png"><img src="/preview.png" alt="Preview" /></a></p>',
+    '<p><img src="/small.png" width="160" height="120" alt="Sketch" /></p>',
+    '<p><a href="/small.png"><img src="/small.png" width="160" height="120" alt="Sketch" /></a></p>',
+    '<p><a href="/figure.png">Read the report</a></p>',
+  ].join(""));
+  const prepared = prepareDocumentImages(ordinary, { baseUrl });
+  for (const index of [0, 1, 2, 3, 6]) {
+    expect(prepared.doc.blocks[index]).toMatchObject({ type: "paragraph", content: [{ type: "link" }] });
+  }
+  for (const index of [4, 5]) {
+    expect(prepared.doc.blocks[index]).toMatchObject({
+      type: "paragraph", content: [{ type: "image", width: 160, height: 120 }],
+    });
+  }
+  expect(prepared.images.map((image) => image.src)).not.toContain("https://fixture.invalid/ads/tracking.png");
+  expect(prepared.images.map((image) => image.src)).not.toContain("https://fixture.invalid/icon.png");
 });
 
 test("prepareDocumentImages 拆分图文混排段落并移除固定宽高，避免文章配图超宽裁切或缩成行内小图", () => {
@@ -650,4 +691,142 @@ test("单张图片失败后提供重试，保留相邻图片和当前阅读位�
   expect(app.shows("id:media-lightbox-image")).toBe(false);
   await app.press(other);
   await app.waitFor("text:图片预览 · 2 / 2");
+});
+
+test("Pinterest 公开画板与账号窗口各自独立", async () => {
+  expect(classifyClipboardUrl("https://www.pinterest.com/joe/摄影/")?.platform).toBe("pinterest");
+  expect(classifyClipboardUrl("https://pinterest.com/pin/123/")).toBeNull();
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1380, 860);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-social");
+  await app.press("id:discover-platform-pinterest");
+  await app.waitFor("text:500px · 2");
+  await app.press("id:pinterest-image-0");
+  await app.waitFor("text:图片预览 · 1 / 2");
+  await app.keyboard.press("right");
+  await app.waitFor("text:打开 Pinterest 原帖");
+  await app.waitFor("text:图片预览 · 2 / 2");
+  await app.press("id:media-lightbox-close");
+  await app.press("id:pinterest-food");
+  await app.waitFor("id:pinterest-retry");
+  expect(app.shows("id:pinterest-image-0")).toBe(false);
+  await app.press("id:pinterest-craft");
+  await app.waitFor("text:这个来源还没有可显示的公开图片。");
+  await app.press("id:pinterest-photo");
+  await app.press("id:pinterest-follow");
+  await app.waitFor("id:pinterest-follow >> text:已订阅");
+  await app.type("id:discover-search-input", "https://www.pinterest.com/example/board/");
+  await app.press("id:discover-link-preview-btn");
+  await app.waitFor("text:Studio · 2");
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:settings-tab-pinterest");
+  await app.press("id:pinterest-login");
+  await app.press("id:pinterest-check");
+  await app.waitFor("id:pinterest-session");
+  await app.press("id:pinterest-open-gallery");
+  await app.waitFor("text:精选图库");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.waitFor("text:我的 Pinterest");
+  await app.waitFor("id:pinterest-image-0");
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:pinterest-logout");
+  await app.press("id:pinterest-logout");
+  await app.waitFor("text:登录 Pinterest");
+  expect(app.shows("id:pinterest-session")).toBe(false);
+});
+
+test("Pinterest 搜图可从平台菜单、图库和前缀进入，退出后恢复普通搜索", async () => {
+  expect(pinterestSearchUrl("@500px", "users")).toBe("https://www.pinterest.com/search/users/?q=500px");
+  expect(pinterestSearchUrl("a+b", "boards")).toBe("https://www.pinterest.com/search/boards/?q=a%2Bb");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/摄影/?ref=x")).toBe("https://www.pinterest.com/joe/摄影/");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/_created/")).toBe("https://www.pinterest.com/joe/");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/_saved/")).toBe("");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/search/users/?q=joe")).toBe("");
+  expect(pinterestPreviewUrl("https://www.pinterest.com.example.org/joe/")).toBe("");
+  expect(pinterestSearchUrl("  雪 山&湖#1  ")).toBe("https://www.pinterest.com/search/pins/?q=%E9%9B%AA%20%E5%B1%B1%26%E6%B9%96%231");
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1080, 680);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-pinterest");
+  await app.waitFor("text:精选图库");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.press("id:discover-tab-overview");
+  await app.waitFor("id:discover-scope-bar >> text:全部");
+  await app.press("id:discover-scope-bar");
+  await app.press("id:discover-scope-pinterest");
+  await app.waitFor("id:pinterest-gallery");
+  await app.press("id:pinterest-art");
+  await app.waitFor("text:Studio · 2");
+  await app.type("id:discover-search-input", "雪山");
+  await app.press("id:discover-submit");
+  await app.waitFor("id:pinterest-results");
+  await app.waitFor("text:Pinterest · 雪山");
+  expect(app.shows("id:discover-search-results")).toBe(false);
+  await app.press("id:pinterest-kind-users");
+  await app.press("id:pinterest-kind-boards");
+  await app.press("id:pinterest-return");
+  await app.waitFor("text:Studio · 2");
+  await app.type("id:discover-search-input", "@500px");
+  await app.waitFor("text:Pinterest · @500px");
+  expect(app.shows("id:discover-link-preview-btn")).toBe(false);
+  await app.press("id:discover-search-clear");
+  await app.press("id:discover-tab-social");
+  await app.press("id:discover-platform-pinterest");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.type("id:discover-search-input", "海边");
+  await app.waitFor("text:Pinterest · 海边");
+  await app.press("id:discover-scope-bar");
+  await app.press("id:discover-scope-all");
+  await app.waitFor("id:discover-search-results");
+  expect(app.shows("id:pinterest-results")).toBe(false);
+  await app.press("id:discover-search-clear");
+  await app.type("id:discover-search-input", "pin: 湖泊");
+  await app.waitFor("text:Pinterest · 湖泊");
+  await app.press("id:discover-search-clear");
+  await app.waitFor("id:pinterest-gallery");
+});
+
+test("Pinterest 登录自动读画板，只同步勾选项并保留失败选择", async () => {
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1380, 860);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-pinterest");
+  expect(app.shows("id:pinterest-import-boards")).toBe(false);
+  await app.press("id:pinterest-login");
+  await app.waitFor("text:导入我的画板 (3)", { timeout: 6000 });
+  await app.press("id:pinterest-import-boards");
+  await app.waitFor("text:现代设计");
+  expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
+  await app.press("id:pinterest-board-0");
+  await app.press("id:pinterest-dismiss");
+  await app.press("id:pinterest-import-boards");
+  await app.waitFor("text:同步所选 (0)");
+  await app.type("id:pinterest-filter", "山间");
+  await app.press("id:pinterest-select-visible");
+  await app.waitFor("text:同步所选 (2)");
+  await app.press("id:pinterest-sync");
+  await app.waitFor("text:已同步 1 个画板 · 1 个未成功，已保留勾选");
+  await app.waitFor("text:同步所选 (1)");
+  expect(app.accessibility("id:pinterest-board-0")?.disabled).toBe(true);
+  expect(app.accessibility("id:pinterest-board-2")?.disabled).toBe(false);
+  await app.press("id:pinterest-sync");
+  await app.waitFor("text:已同步 1 个画板");
+  expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
+  await app.press("id:pinterest-refresh-boards");
+  await app.waitFor("text:未能读取画板。请在「我的 Pinterest」确认登录，再点刷新。");
+  await app.press("id:pinterest-refresh-boards");
+  await app.waitFor("text:现代设计");
+  await app.press("id:pinterest-select-visible");
+  await app.waitFor("text:同步所选 (1)");
+  await app.press("id:pinterest-dismiss");
+  await app.waitFor("text:山间木屋");
+  await app.waitFor("text:山间森林");
+  expect(app.shows("text:现代设计")).toBe(false);
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:pinterest-import-boards");
+  expect(app.shows("text:还没有订阅 Pinterest")).toBe(false);
+  await app.press("id:pinterest-logout");
+  await app.waitFor("text:登录 Pinterest");
+  expect(app.shows("id:pinterest-import-boards")).toBe(false);
 });

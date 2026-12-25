@@ -773,6 +773,7 @@ pub async fn sync_single_weread_book_notes(
                 anchor_json,
                 position_order,
                 external_id: ext_id,
+                color_updated_at: 0,
             };
             db.upsert_external_highlight(&hl)?;
             count += 1;
@@ -829,6 +830,7 @@ pub async fn sync_single_weread_book_notes(
             anchor_json: json!({ "schema": "weread-review-v1", "bookId": book_id, "chapterUid": rev.ch_uid, "range": rev.range }).to_string(),
             position_order: (ch_idx as f64) * 1_000_000.0 + parse_range_start(&rev.range),
             external_id: ext_id,
+            color_updated_at: 0,
         };
         db.upsert_external_highlight(&hl)?;
         count += 1;

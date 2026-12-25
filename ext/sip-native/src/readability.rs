@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on dom_smoothie, dom_query, htmd, flate2, reqwest, regex, chrono, parking_lot, serde_json, state::SipState, wk_cookies::fetch_page_via_wkwebview_with_script
- * [OUTPUT]: exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
+ * [INPUT]: article_media 在正文精简前提取直链视频、封面与清晰图。depends on dom_smoothie, dom_query, htmd, flate2, reqwest, regex, chrono, parking_lot, serde_json, state::SipState, wk_cookies::fetch_page_via_wkwebview_with_script
+ * [OUTPUT]: scoped_markdown 清理指定正文并保留代码。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
  * [POS]: Unified 3-layer web content extraction engine in ext/sip-native (Layer 0 site-specific extractors -> Layer 1 pure-Rust HTML5 dom_smoothie -> Layer 2 macOS offscreen WKWebView + embedded Defuddle -> polite Wayback fallback) with Pandoc/footnote/MathML protection, Google Docs /mobilebasic, and X short-post auto-expansion
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -60,10 +60,23 @@ pub struct ExtractedArticle {
     pub excerpt: Option<String>,
     pub published_time: Option<String>,
     pub lead_image: Option<String>,
+    pub video_url: Option<String>,
     pub content_html: String,
     pub content_markdown: String,
     pub text_content: String,
     pub engine: String,
+}
+
+impl ExtractedArticle {
+    // 纯视频页只补媒体，避免抹掉订阅自带的说明文字。
+    pub(crate) fn fulltext_body(&self) -> Option<&str> {
+        if self.content_html.trim().is_empty()
+            || (self.video_url.is_some() && self.text_content.trim().chars().take(30).count() < 30)
+        {
+            return None;
+        }
+        Some(&self.content_html)
+    }
 }
 
 fn defuddle_bundle_js() -> &'static str {
@@ -98,15 +111,6 @@ fn resolve_url(base: Option<&Url>, raw: &str) -> String {
         }
     }
     trimmed.to_string()
-}
-
-fn first_srcset_url(srcset: &str) -> Option<String> {
-    srcset
-        .split(',')
-        .filter_map(|part| part.split_whitespace().next())
-        .map(str::trim)
-        .find(|u| !u.is_empty() && !u.starts_with("data:image/"))
-        .map(ToString::to_string)
 }
 
 fn is_placeholder_src(src: &str) -> bool {
@@ -189,7 +193,8 @@ fn preprocess_document(doc: &Document, base: Option<&Url>) {
         }
     }
 
-    // 1. Hydrate lazy-loaded images before Readability / site extractors run
+    // 在正文提取器移除响应式候选前选图。
+    crate::article_media::upgrade_images(doc, base);
     for img in doc.select("img").iter() {
         let current = img.attr("src").map(|v| v.to_string()).unwrap_or_default();
         if is_placeholder_src(&current) {
@@ -199,11 +204,6 @@ fn preprocess_document(doc: &Document, base: Option<&Url>) {
                     img.attr(attr)
                         .map(|v| v.trim().to_string())
                         .filter(|s| !is_placeholder_src(s))
-                })
-                .or_else(|| {
-                    img.attr("data-srcset")
-                        .or_else(|| img.attr("srcset"))
-                        .and_then(|v| first_srcset_url(&v))
                 });
             if let Some(best) = candidate {
                 img.set_attr("src", &resolve_url(base, &best));
@@ -698,6 +698,7 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
         excerpt,
         published_time,
         lead_image,
+        video_url: None,
         content_html,
         content_markdown,
         text_content,
@@ -705,16 +706,50 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
     })
 }
 
+// -- 浏览器已圈定正文。只做清理和格式转换，不再按字数筛选。 --
+pub(crate) fn scoped_markdown(html: &str, url: &str) -> Result<String> {
+    let base = Url::parse(url)?;
+    let doc = Document::from(html);
+    preprocess_document(&doc, Some(&base));
+    doc.select("object,embed,input,textarea,select,.sip-ext-root,.sip-ext-tr").remove();
+    for (selector, attr) in [("a[href]", "href"), ("img[src]", "src")] {
+        for node in doc.select(selector).iter() {
+            if let Some(value) = node.attr(attr) {
+                if attr == "href" && (value.starts_with('#') || value.starts_with("mailto:")) {
+                    continue;
+                }
+                if crate::article_media::web_url(Some(&base), &value).is_none() {
+                    node.remove_attr(attr);
+                }
+            }
+        }
+    }
+    let fragment = postprocess_fragment_html(&doc.select("body").inner_html(), Some(&base));
+    static SCOPED: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(true));
+    let md = SCOPED.convert(&fragment)?;
+    if md.trim().is_empty() {
+        if let Some(video) = crate::article_media::document_video(&doc, Some(&base)) {
+            return Ok(format!("<{}>", video.url));
+        }
+        return Err(anyhow!("正文清理后为空，请重新选择原文"));
+    }
+    Ok(md.trim().to_string())
+}
+
+fn markdown_converter(bare_pre_as_code_block: bool) -> htmd::HtmlToMarkdown {
+    htmd::HtmlToMarkdown::builder()
+        .options(htmd::options::Options {
+            bare_pre_as_code_block,
+            ..Default::default()
+        })
+        .skip_tags(vec!["script", "style", "noscript", "svg", "iframe", "form", "button"])
+        .build()
+}
+
 /// Converts cleaned article HTML into readable Markdown (Turndown-style via `htmd`).
 pub fn html_to_markdown(html: &str) -> String {
-    static CONVERTER: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| {
-        htmd::HtmlToMarkdown::builder()
-            .skip_tags(vec!["script", "style", "noscript", "svg", "iframe", "form", "button"])
-            .build()
-    });
-    let md = CONVERTER
-        .convert(html)
-        .unwrap_or_else(|_| plain_text_from_html(html));
+    static CONVERTER: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(false));
+    let md = CONVERTER.convert(html).unwrap_or_else(|_| plain_text_from_html(html));
     static MULTI_NL: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
     MULTI_NL.replace_all(md.trim(), "\n\n").into_owned()
 }
@@ -885,6 +920,7 @@ pub(crate) fn build_direct_image_article(final_url: &str) -> ExtractedArticle {
         excerpt: None,
         published_time: None,
         lead_image: Some(final_url.to_string()),
+        video_url: None,
         content_html,
         content_markdown,
         text_content: String::new(),
@@ -905,6 +941,8 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
     let base = Url::parse(url).ok();
     let doc = Document::from(raw_html);
     preprocess_document(&doc, base.as_ref());
+    let video = crate::article_media::document_video(&doc, base.as_ref());
+    let (video_url, poster) = video.map(|v| (Some(v.url), v.poster)).unwrap_or_default();
 
     // Special path: Google Docs /mobilebasic plain HTML
     if url.contains("docs.google.com/document/") && raw_html.contains("doc-content") {
@@ -927,7 +965,8 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
                     site_name: Some("Google Docs".to_string()),
                     excerpt: None,
                     published_time: None,
-                    lead_image: None,
+                    lead_image: poster,
+                    video_url,
                     content_html,
                     content_markdown,
                     text_content,
@@ -938,7 +977,9 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
     }
 
     // Layer 0: Site-specific extractor
-    if let Some(extracted) = try_site_specific_extractor(&doc, url, base.as_ref()) {
+    if let Some(mut extracted) = try_site_specific_extractor(&doc, url, base.as_ref()) {
+        extracted.video_url = video_url;
+        extracted.lead_image = poster.or(extracted.lead_image);
         return Ok(extracted);
     }
 
@@ -950,13 +991,35 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
     };
     let mut readability = Readability::new(normalized_html.as_str(), Some(url), Some(cfg))
         .map_err(|e| anyhow!("DOM 解析失败：{e}"))?;
-    let article = readability
-        .parse()
-        .map_err(|e| anyhow!("未能提取正文：{e}"))?;
+    let article = match readability.parse() {
+        Ok(article) => article,
+        Err(_) if video_url.is_some() => {
+            // 纯视频页没有足够的文字供正文评分。保留播放入口和页面标题。
+            let title = ["article h1", "title", "h1"].into_iter()
+                .map(|s| doc.select(s).text().trim().to_string())
+                .find(|s| !s.is_empty())
+                .unwrap_or_else(|| url.to_string());
+            return Ok(ExtractedArticle {
+                url: url.to_string(),
+                content_html: String::new(),
+                content_markdown: title.clone(),
+                text_content: String::new(),
+                title,
+                byline: None,
+                site_name: base.as_ref().and_then(|u| u.host_str()).map(str::to_string),
+                excerpt: None,
+                published_time: None,
+                lead_image: poster,
+                video_url,
+                engine: "html-video-only".to_string(),
+            });
+        }
+        Err(e) => return Err(anyhow!("未能提取正文：{e}")),
+    };
 
     let content_html = postprocess_fragment_html(article.content.as_ref(), base.as_ref());
     let text_content = plain_text_from_html(&content_html);
-    if text_content.chars().count() < 30 {
+    if video_url.is_none() && text_content.chars().count() < 30 {
         return Err(anyhow!("未能从原文页提取到有效正文"));
     }
 
@@ -977,10 +1040,14 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
             .or_else(|| base.as_ref().and_then(|u| u.host_str()).map(ToString::to_string)),
         excerpt: article.excerpt.filter(|s| !s.trim().is_empty()),
         published_time: article.published_time.filter(|s| !s.trim().is_empty()),
-        lead_image: article
-            .image
-            .filter(|s| !s.trim().is_empty())
-            .map(|u| resolve_url(base.as_ref(), &u)),
+        lead_image: if video_url.is_some() {
+            poster
+        } else {
+            article.image
+                .filter(|s| !s.trim().is_empty())
+                .map(|u| resolve_url(base.as_ref(), &u))
+        },
+        video_url,
         content_html,
         content_markdown,
         text_content,
@@ -1043,7 +1110,8 @@ async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
     let raw_html = val.get("contentHtml").and_then(|v| v.as_str()).unwrap_or("");
     let content_html = postprocess_fragment_html(raw_html, base.as_ref());
     let text_content = plain_text_from_html(&content_html);
-    if text_content.chars().count() < 40 {
+    let video = crate::article_media::html_video(raw_html, base.as_ref());
+    if video.is_none() && text_content.chars().count() < 40 {
         return Err(anyhow!("Defuddle 未能提取到足够正文"));
     }
 
@@ -1074,7 +1142,9 @@ async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
             .or_else(|| base.as_ref().and_then(|u| u.host_str()).map(ToString::to_string)),
         excerpt: str_opt("description"),
         published_time: str_opt("published"),
-        lead_image: str_opt("image").map(|u| resolve_url(base.as_ref(), &u)),
+        lead_image: video.as_ref().and_then(|v| v.poster.clone())
+            .or_else(|| str_opt("image").map(|u| resolve_url(base.as_ref(), &u))),
+        video_url: video.map(|v| v.url),
         content_html,
         content_markdown,
         text_content,
@@ -1360,6 +1430,7 @@ async fn extract_youtube_video_article(url: &str, video_id: &str) -> Result<Extr
         excerpt,
         published_time: None,
         lead_image: Some(format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")),
+        video_url: None,
         content_html,
         content_markdown,
         text_content,
@@ -1474,6 +1545,7 @@ async fn fetch_and_extract_article_inner(
                     excerpt: Some(text_content.chars().take(200).collect()),
                     published_time: None,
                     lead_image: None,
+                    video_url: None,
                     content_markdown: html_to_markdown(&x_post.fallback_post_html),
                     content_html: x_post.fallback_post_html,
                     text_content,
@@ -1487,7 +1559,7 @@ async fn fetch_and_extract_article_inner(
     .await;
 
     match http_attempt {
-        Ok(art) if art.engine == "direct-image" => Ok(art),
+        Ok(art) if art.engine == "direct-image" || art.video_url.is_some() => Ok(art),
         Ok(art) if !allow_wkwebview_fallback || !looks_like_weak_or_js_shell(&art) => Ok(art),
         Ok(weak_art) => {
             // Try Layer 2 WebView + Defuddle and keep whichever extracted more meaningful text
@@ -1529,7 +1601,9 @@ pub fn build_obsidian_clipper_markdown(
     body_md: &str,
     extra_tags: &[&str],
 ) -> String {
-    build_obsidian_clipper_markdown_with_media(article, body_md, extra_tags, None, None)
+    let video = article.video_url.as_deref();
+    let cover = video.and(article.lead_image.as_deref());
+    build_obsidian_clipper_markdown_with_media(article, body_md, extra_tags, cover, video)
 }
 
 /// Builds an Obsidian Web Clipper-compatible Markdown document with optional `cover` and `video` frontmatter.

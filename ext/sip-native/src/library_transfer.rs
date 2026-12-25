@@ -1014,6 +1014,7 @@ pub fn import_library_file(state: &SipState, path_str: &str) -> Result<Value> {
                 anchor_json,
                 position_order: h_idx as f64,
                 external_id: String::new(),
+                color_updated_at: 0,
             });
             highlights_added += 1;
         }
@@ -1104,6 +1105,10 @@ pub fn export_full_library_zip(state: &SipState, payload: &Value) -> Result<Valu
         .get("includeOfflineHtml")
         .and_then(Value::as_bool)
         .unwrap_or(true);
+    let include_books = payload
+        .get("includeBooks")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let output_dir = payload
         .get("outputDir")
         .and_then(Value::as_str)
@@ -1128,7 +1133,8 @@ pub fn export_full_library_zip(state: &SipState, payload: &Value) -> Result<Valu
         let folders = db.list_feed_folders();
         (feeds, articles, hls, folders)
     };
-    let books_count = state.book_db.lock().list_books().map(|v| v.len()).unwrap_or(0);
+    let books = state.book_db.lock().list_books().unwrap_or_default();
+    let books_count = books.len();
 
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let file_name = format!("sip-library-export-{stamp}.zip");
@@ -1148,6 +1154,7 @@ pub fn export_full_library_zip(state: &SipState, payload: &Value) -> Result<Valu
 - highlights-readwise.csv  Readwise 兼容格式\n\
 - highlights.md            Markdown 划线与整篇笔记\n\
 - bookmarks.html           Netscape 浏览器书签格式（可导入 Chrome / Safari / Firefox）\n\
+- books-manifest.json      电子书书目元数据、阅读进度与哈希清单（含 includeBooks 时附带 books/ 与 covers/）\n\
 - articles/*.html          独立离线文章 HTML 快照\n",
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
         feeds.len(),
@@ -1246,6 +1253,70 @@ pub fn export_full_library_zip(state: &SipState, payload: &Value) -> Result<Valu
     bm.push_str("</DL><p>\n");
     zip.start_file("bookmarks.html", opts)?;
     zip.write_all(bm.as_bytes())?;
+
+    // 6b. books-manifest.json (sovereign ebook library metadata + optional book files/covers)
+    let manifest_items: Vec<Value> = books
+        .iter()
+        .map(|b| {
+            json!({
+                "id": b.id,
+                "title": b.title,
+                "author": b.author,
+                "format": b.format,
+                "fileName": b.file_name,
+                "fileHash": b.file_hash,
+                "fileSize": b.file_size,
+                "progressFraction": b.progress_fraction,
+                "lastCfi": b.last_cfi,
+                "lastPage": b.last_page,
+                "totalPages": b.total_pages,
+                "currentChapter": b.current_chapter,
+                "readingSeconds": b.reading_seconds,
+                "status": b.status,
+                "tags": b.tags,
+                "publisher": b.publisher,
+                "isbn": b.isbn,
+                "addedAt": b.added_at,
+                "lastReadAt": b.last_read_at,
+            })
+        })
+        .collect();
+    let books_manifest = json!({
+        "exportedAt": chrono::Utc::now().to_rfc3339(),
+        "count": books.len(),
+        "includeFiles": include_books,
+        "books": manifest_items,
+    });
+    zip.start_file("books-manifest.json", opts)?;
+    zip.write_all(serde_json::to_string_pretty(&books_manifest)?.as_bytes())?;
+
+    if include_books {
+        for b in &books {
+            let safe_id = safe_slug(&b.id);
+            let fp = Path::new(&b.file_path);
+            if fp.is_file() {
+                if let Ok(bytes) = std::fs::read(fp) {
+                    let entry = format!("books/{safe_id}-{}", safe_slug(&b.file_name));
+                    zip.start_file(&entry, opts)?;
+                    zip.write_all(&bytes)?;
+                }
+            }
+            if let Some(ref cp) = b.cover_path {
+                let cpath = Path::new(cp);
+                if cpath.is_file() {
+                    let ext = cpath
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("jpg");
+                    if let Ok(bytes) = std::fs::read(cpath) {
+                        let entry = format!("covers/{safe_id}.{ext}");
+                        zip.start_file(&entry, opts)?;
+                        zip.write_all(&bytes)?;
+                    }
+                }
+            }
+        }
+    }
 
     // 7. Standalone offline HTML pages (reusing archived base64 snapshots when available)
     let mut html_count = 0usize;
@@ -1363,5 +1434,6 @@ mod tests {
         assert!(names.contains(&"highlights-readwise.csv".to_string()));
         assert!(names.contains(&"highlights.md".to_string()));
         assert!(names.contains(&"bookmarks.html".to_string()));
+        assert!(names.contains(&"books-manifest.json".to_string()));
     }
 }

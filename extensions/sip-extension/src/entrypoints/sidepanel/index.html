@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+[INPUT]: 同目录的样式和入口脚本。
+[OUTPUT]: 提供可挂载的 app 容器。
+[POS]: Chrome 侧栏。承载当前网页的伴读会话。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sip 伴读大脑</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

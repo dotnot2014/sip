@@ -1,6 +1,6 @@
 """
-[INPUT]: 独立目录、模拟的 GitHub 任务、NSH 编译记录和微型安装包。
-[OUTPUT]: 验证原生缓存、公证复核、临时下载隔离、版本、源码提交和跨进程续跑。
+[INPUT]: 独立目录、模拟的 Rust 工具链、GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
+[OUTPUT]: 隔离不同候选版本的原生程序。核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -8,8 +8,11 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import runpy
+import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -18,6 +21,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import desktop_release as desktop
+import macos_sign as signing
 import notarized_cache as notarized
 
 SOURCE = "a" * 40
@@ -38,6 +42,29 @@ class NativeCacheTests(unittest.TestCase):
                               NATIVE_CACHE_HIT="true", NATIVE_CHECK="key", CACHE_HIT="")
         self.env.start()
         self.addCleanup(self.env.stop)
+
+    def test_nsh_seeds_both_workspaces_without_resetting_valid_locks(self):
+        source = Path("ext/sip-native/Cargo.lock")
+        source.parent.mkdir(parents=True)
+        core = '[[package]]\nname = "nsh-core"\nversion = "0.10.1"\n'
+        source.write_text(core)
+        runner = Path(".nsh/rust/Cargo.lock")
+        describe = self.records.parent / "Cargo.lock"
+        describe.write_text(core + core.replace("0.10.1", "0.11.0"))
+        CACHE["main"]("seed")
+        self.assertEqual(describe.read_text(), core)
+        self.assertEqual(runner.read_text(), core)
+        warm = core + '[[package]]\nname = "nsh-icon"\nversion = "0.2.5"\n'
+        runner.write_text(warm)
+        describe.write_text(core.replace("0.10.1", "0.11.0"))
+        CACHE["main"]("seed")
+        self.assertEqual(runner.read_text(), warm)
+        self.assertEqual(describe.read_text(), core)
+        for invalid in ["", core + core.replace("0.10.1", "0.11.0")]:
+            source.write_text(invalid)
+            with self.assertRaisesRegex(ValueError, "nsh-core"):
+                CACHE["main"]("seed")
+            self.assertEqual(runner.read_text(), warm)
 
     def program(self, profile):
         path = Path("target", profile, f"nsh-app-{profile}").resolve()
@@ -68,8 +95,16 @@ class NativeCacheTests(unittest.TestCase):
             Path("nsh.json").write_text(json.dumps({**BASE, **config}))
             with patch.object(subprocess, "check_output", side_effect=[sources, b"toolchain"]):
                 return CACHE["native_key"]()
+        os.environ["SIP_CANDIDATE"] = ""
         initial = key(b"source")
-        self.assertEqual(initial, key(b"source", version="2.0.1", build=31))
+        self.assertEqual(initial, key(b"source", build=31))
+        self.assertNotEqual(initial, key(b"source", version="2.0.1"))
+        # Windows 在改写清单前取键，Linux 在改写后取键。
+        os.environ["SIP_CANDIDATE"] = CANDIDATE
+        candidate = key(b"source")
+        self.assertNotEqual(initial, candidate)
+        self.assertEqual(candidate, key(b"source", version="1.2.4", build=13))
+        os.environ["SIP_CANDIDATE"] = ""
         self.assertNotEqual(initial, key(b"new source"))
         self.assertNotEqual(initial, key(b"source", rust=["other"]))
 
@@ -330,6 +365,176 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
             get(2)
             self.assertEqual(download.call_count, 3)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "需要 macOS 的 codesign 与 Foundation")
+class MicrophoneTests(unittest.TestCase):
+    def test_localized_permission_only_for_main_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Sip.app"
+            contents = app / "Contents"
+            binary = contents / "MacOS/Sip"
+            cli = binary.with_name("sip-cli")
+            binary.parent.mkdir(parents=True)
+            (contents / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": "ai.qiaomu.sip",
+                "CFBundleExecutable": "Sip",
+                "CFBundlePackageType": "APPL",
+                "CFBundleDevelopmentRegion": "en",
+                "CFBundleLocalizations": ["en", "ja", "zh-CN", "zh-TW"],
+            }))
+            # 仅通过 NSBundle 读文案。测试不访问麦克风。
+            probe = b"""
+                #import <Foundation/Foundation.h>
+                int main(void) { @autoreleasepool {
+                    NSString *key = @"NSMicrophoneUsageDescription";
+                    puts([[NSBundle.mainBundle objectForInfoDictionaryKey:key] UTF8String] ?: "");
+                    return 0;
+                }}
+            """
+            subprocess.run(["clang", "-x", "objective-c", "-", "-framework", "Foundation", "-o", binary],
+                           input=probe, check=True)
+            cli.write_bytes(binary.read_bytes())
+            cli.chmod(0o755)
+            signing.sign_app(app, "")
+            self.assertEqual(len(notarized.identity(app)), 64)
+            for lang, locale in (("zh-Hans", "zh-CN"), ("zh-Hant", "zh-TW"), ("en", "en"), ("ja", "ja")):
+                text = subprocess.check_output([binary, "-AppleLanguages", f"({lang})"], text=True)
+                self.assertEqual(text.strip(), signing.DESCRIPTIONS[locale])
+
+            # 即使签名仍然有效，也要拒绝 CLI 误用主程序权限。
+            permissions = Path(tmp) / "unexpected.plist"
+            permissions.write_bytes(plistlib.dumps({"com.apple.security.device.audio-input": True}))
+            for target in (cli, app):
+                subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", permissions, target],
+                               check=True)
+            with self.assertRaisesRegex(ValueError, "sip-cli"):
+                notarized.identity(app)
+
+
+@unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
+class MacRustTests(unittest.TestCase):
+    def test_macos_toolchain_uses_host_llvm_only_when_installed(self):
+        script = Path(__file__).resolve().with_name("release-macos.sh")
+        with tempfile.TemporaryDirectory(prefix="sip rust ") as tmp:
+            root = Path(tmp)
+            (root / "lib").mkdir()
+            shell = r"""
+set -eu
+source "$1"
+rustup() { [[ "$*" = "which cargo" ]] && echo "$RUST_HOME/bin/cargo"; }
+[[ -z "$2" ]] || export DYLD_FALLBACK_LIBRARY_PATH="$2"
+sip_use_macos_rust
+printf '%s\n' "$PATH" "${DYLD_FALLBACK_LIBRARY_PATH:-}"
+"""
+            for llvm, prior, expected in [
+                (False, "/opt/test", "/opt/test"),
+                (True, "", f"{root}/lib:/usr/local/lib:/usr/lib"),
+                (True, "/opt/test", f"{root}/lib:/opt/test"),
+            ]:
+                if llvm:
+                    (root / "lib/libLLVM.dylib").touch()
+                result = subprocess.run(
+                    ["/bin/bash", "--noprofile", "--norc", "-c", shell, "test", script, prior],
+                    capture_output=True, check=True, text=True,
+                    env={"PATH": "/bin:/usr/bin", "RUST_HOME": tmp},
+                )
+                self.assertEqual(result.stdout.splitlines(), [f"{root}/bin:/bin:/usr/bin", expected])
+
+
+@unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
+class MacFinishTests(unittest.TestCase):
+    # 仅允许操作临时文件的系统命令。签名、公证、制镜、归档和缓存都只记调用。
+    harness = r"""
+set -euo pipefail
+source "$1"
+ROOT_DIR="$PWD"
+OUT_DIR="$PWD/out"
+NEW_VER=1.0
+NOTARY_PROFILE=mock
+SIGN_ID=mock
+DO_NOTARIZE=1
+SIP_REUSE_NOTARIZED=0
+SIP_MACOS_ARCHES=x86_64
+MAC_ARCHES=(x86_64)
+mkdir -p .nsh/out-x86_64/Sip.app "$OUT_DIR"
+elapsed() { :; }
+step() { echo "$1" >> "$ROOT_DIR/steps"; [[ "$1" != "$FAIL" ]]; }
+ditto() { : > "${!#}"; step zip; }
+tar() { for f in "$@"; do if [[ "$f" == *.part ]]; then echo mock > "$f"; [[ "$FAIL" != archive ]]; return; fi; done; return 2; }
+hdiutil() { echo mock > "${!#}"; step create; }
+codesign() { step sign; }
+spctl() { if [[ "${!#}" == *.dmg ]]; then step assess-dmg; else step assess-app; fi; }
+python3() { [[ "$3" == save ]] && step cache; }
+xcrun() {
+  local kind=app
+  if [[ "$3" == *.dmg ]]; then kind=dmg; fi
+  case "$1 $2" in
+    "notarytool submit")
+      if ! step "submit-$kind"; then
+        echo "Error: No Keychain password item found for profile: mock" >&2
+        return 69
+      fi
+      if [[ "$kind" == dmg && "$FAIL" == invalid ]]; then echo "status: Invalid"; return 0; fi
+      echo "status: Accepted"
+      [[ "$kind" != dmg || "$FAIL" != nonzero ]] ;;
+    "stapler staple"|"stapler validate") step "$2-$kind" ;;
+    *) step unexpected; return 2 ;;
+  esac
+}
+finish_macos_arch x86_64 "$OUT_DIR/Sip.tar.gz" &
+MAC_WORKERS=("$!")
+finish_macos_packages
+step handoff
+"""
+    steps = ("zip submit-app staple-app validate-app assess-app create sign submit-dmg "
+             "staple-dmg validate-dmg assess-dmg cache handoff").split()
+
+    def finish(self, fail=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "bin"
+            tools.mkdir()
+            for name in "awk cp dirname du grep ln mkdir mktemp mv rm rmdir".split():
+                (tools / name).symlink_to(shutil.which(name, path="/bin:/usr/bin"))
+            script = Path(__file__).resolve().with_name("release-macos.sh")
+            result = subprocess.run(
+                ["/bin/bash", "--noprofile", "--norc", "-c", self.harness, "test", script],
+                cwd=root, capture_output=True, text=True, timeout=10,
+                env={"PATH": str(tools), "HOME": tmp, "TMPDIR": tmp, "FAIL": fail},
+            )
+            trace = (root / "steps").read_text().splitlines()
+            self.assertEqual(result.returncode, 1 if fail else 0, (trace, result.stderr))
+            self.assertFalse((root / "out/dmg-stage-x86_64").exists())
+            self.assertFalse((root / "out/Sip.tar.gz.part").exists())
+            if fail == "archive":
+                self.assertFalse((root / "out/Sip.tar.gz").exists())
+            self.assertEqual((root / "out/Sip-macos-x86_64.dmg").exists(), not fail)
+            self.assertEqual((root / "out/Sip-1.0-macos-x86_64.dmg").exists(), not fail)
+            return trace, result.stderr
+
+    def test_locked_keychain_stops_before_stapling(self):
+        trace, error = self.finish("submit-dmg")
+        self.assertEqual(trace, self.steps[:self.steps.index("submit-dmg") + 1])
+        self.assertIn("No Keychain password", error)
+        self.assertIn("解锁", error)
+        self.assertIn("sip-ci retry", error)
+
+    def test_first_error_stops_worker_and_blocks_handoff(self):
+        for stage in [*self.steps[:-2], "nonzero", "invalid"]:
+            with self.subTest(stage=stage):
+                trace, _ = self.finish(stage)
+                failed = "submit-dmg" if stage in ("nonzero", "invalid") else stage
+                self.assertEqual(trace, self.steps[:self.steps.index(failed) + 1])
+
+    def test_broken_archive_blocks_cache_and_handoff(self):
+        trace, _ = self.finish("archive")
+        self.assertNotIn("cache", trace)
+        self.assertNotIn("handoff", trace)
+
+    def test_success_keeps_order_and_handoff(self):
+        trace, _ = self.finish()
+        self.assertEqual(trace, self.steps)
 
 
 class NotarizedTests(unittest.TestCase):

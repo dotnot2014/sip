@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 按版本读取不可变正文。depends on TextViewDocument, TextViewBlock, TextViewInline from "nsh/base", HighlightItem from "../types", and highlightAnchor helpers
- * [OUTPUT]: 弱引用复用正文索引。按顺序跳过无交集的已排范围。exports HIGHLIGHT_PALETTE, parseHighlightColor, stripHighlightColorTag, extractDocumentPlainText, applyHighlightsWithReport, and applyHighlightsToDocument
+ * [OUTPUT]: 弱引用复用正文索引。按顺序跳过无交集的已排范围。exports HIGHLIGHT_PALETTE, HIGHLIGHT_STYLES, encodeHighlightColor, parseHighlightStyle, parseHighlightColor, stripHighlightColorTag, extractDocumentPlainText, applyHighlightsWithReport, and applyHighlightsToDocument
  * [POS]: Pure AST utility building a normalized DocumentTextIndex over TextViewDocument and injecting 4-level anchored user highlights as native TextView `{ type: "highlight", color }` spans without flattening inline formatting
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -76,8 +76,38 @@ const COLOR_BY_ID: Record<HighlightColorDef["id"], HighlightColorDef> = {
   emerald: HIGHLIGHT_PALETTE[4],
 };
 
+export type HighlightStyle = "marker" | "underline" | "wavy";
+
+export interface HighlightStyleDef {
+  id: HighlightStyle;
+  label: string;
+}
+
+export const HIGHLIGHT_STYLES: readonly HighlightStyleDef[] = [
+  { id: "marker", label: "荧光" },
+  { id: "underline", label: "直线" },
+  { id: "wavy", label: "波浪" },
+] as const;
+
+export function encodeHighlightColor(
+  colorId: HighlightColorDef["id"],
+  style: HighlightStyle = "marker"
+): string {
+  return style === "marker" ? colorId : `${colorId}:${style}`;
+}
+
+export function parseHighlightStyle(raw?: string | null): HighlightStyle {
+  const token = (raw ?? "").trim().toLowerCase();
+  const idx = token.indexOf(":");
+  if (idx < 0) return "marker";
+  const suffix = token.slice(idx + 1).trim();
+  if (suffix === "underline" || suffix === "wavy") return suffix;
+  return "marker";
+}
+
 function resolveColorToken(raw: string): HighlightColorDef | null {
-  const token = raw.trim().toLowerCase();
+  const head = raw.split(":", 1)[0] ?? "";
+  const token = head.trim().toLowerCase();
   if (!token) return null;
   if (["rose", "red", "pink", "coral", "crimson", "柔红", "柔粉", "红色", "红"].includes(token)) {
     return COLOR_BY_ID.rose;

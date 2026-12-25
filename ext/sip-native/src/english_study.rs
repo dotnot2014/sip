@@ -286,7 +286,7 @@ pub fn remove_known_word(state: &SipState, word: &str) -> Result<Value> {
     Ok(json!({ "ok": true, "count": count }))
 }
 
-fn resolve_study_provider(state: &SipState) -> Result<settings::ResolvedProvider> {
+pub(crate) fn resolve_study_provider(state: &SipState) -> Result<settings::ResolvedProvider> {
     crate::media::resolve_scenario_provider(
         &state.subcast,
         "bilingualProvider",
@@ -531,6 +531,446 @@ pub async fn word_memory_tips(state: &SipState, payload: &Value) -> Result<Value
     }
 
     Ok(result)
+}
+
+/// Concise grounded summary & structured reading guide for browser companion Side Panel.
+pub async fn summarize_web_page(state: &SipState, payload: &Value) -> Result<Value> {
+    let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    let url = payload.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("web").trim();
+    let force = payload.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let raw_text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim();
+    if raw_text.chars().count() < 40 {
+        return Err(anyhow!("当前页面正文过短，暂无法生成导读"));
+    }
+    let truncated: String = raw_text.chars().take(9000).collect();
+    let cache_key = format!(
+        "ext-summary-v1|{}",
+        short_hash(&format!("{url}|{title}|{}", &truncated.chars().take(800).collect::<String>()), 24)
+    );
+    if !force {
+        let conn = state.subcast.db.lock();
+        if let Ok(Some(cached)) = db::tr_get(&conn, &cache_key) {
+            if let Ok(mut parsed) = serde_json::from_str::<Value>(&cached) {
+                if let Some(obj) = parsed.as_object_mut() {
+                    obj.insert("cached".into(), json!(true));
+                }
+                return Ok(parsed);
+            }
+        }
+    }
+
+    let word_like = raw_text.split_whitespace().count();
+    let reading_minutes = ((word_like.max(120) as f64) / 220.0).ceil().max(1.0) as u32;
+    let resolved = resolve_study_provider(state)?;
+    let system_prompt = r#"你是 Sip 伴读助手。请根据给定的网页/论文/视频字幕正文，输出唯一合法 JSON 对象（不要代码块、不要多余说明）：
+{
+  "oneLiner": "用一句中文概括核心结论（<= 55字）",
+  "takeaways": ["要点1（<= 65字）", "要点2", "要点3", "要点4"],
+  "keyTerms": [
+    { "term": "原文核心概念或英文术语", "note": "一句话通俗解释（<= 40字）" }
+  ]
+}
+规则：
+1. 严格忠于原文事实，不编造数据或结论。
+2. takeaways 3-5 条，keyTerms 3-5 个。
+3. 语言简洁直接、信息密度高。"#;
+
+    let user_prompt = format!("类型：{kind}\n标题：{title}\n链接：{url}\n正文：\n{truncated}");
+    let req_id = format!("ext-summary:{}", short_hash(&cache_key, 12));
+    let raw = ops::llm_chat(
+        &state.subcast,
+        &req_id,
+        &resolved.provider,
+        system_prompt,
+        &[llm::Message {
+            role: "user".into(),
+            content: user_prompt,
+        }],
+        Some(1100),
+        Some(resolved.provider.protocol == "openai" || resolved.provider.protocol == "cli"),
+        Some(true),
+        &NoopSink,
+    )
+    .await?;
+
+    let parsed = extract_json_object(&raw)
+        .ok_or_else(|| anyhow!("导读返回格式异常，请重试"))?;
+
+    let result = json!({
+        "oneLiner": parsed.get("oneLiner").and_then(Value::as_str).unwrap_or("").trim(),
+        "takeaways": parsed.get("takeaways").and_then(Value::as_array).cloned().unwrap_or_default(),
+        "keyTerms": parsed.get("keyTerms").and_then(Value::as_array).cloned().unwrap_or_default(),
+        "readingMinutes": reading_minutes,
+        "engineLabel": format!("AI · {}", resolved.provider.model),
+        "cached": false,
+    });
+
+    if let Ok(serialized) = serde_json::to_string(&result) {
+        let conn = state.subcast.db.lock();
+        let _ = db::tr_put(&conn, &cache_key, &serialized);
+    }
+
+    Ok(result)
+}
+
+/// Grounded Q&A over the current browser page / video transcript.
+pub async fn ask_web_page(state: &SipState, payload: &Value) -> Result<Value> {
+    let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    let url = payload.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    let question = payload
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("请输入问题"))?;
+    let raw_text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim();
+    let truncated: String = raw_text.chars().take(9000).collect();
+
+    let resolved = resolve_study_provider(state)?;
+    let system_prompt = "你是 Sip 伴读助手，只基于用户当前阅读的网页内容回答问题，简明直接、分点清晰，不编造原文没有的事实。如果原文未提及相关内容，请直说“原文未提及”。回答展示在窄侧栏中，用小标题和列表分段，不要使用 Markdown 表格（除非用户明确要求表格）。";
+
+    let mut messages = vec![llm::Message {
+        role: "user".into(),
+        content: format!("当前网页参考资料：\n标题：{title}\n链接：{url}\n正文：\n{truncated}"),
+    }, llm::Message {
+        role: "assistant".into(),
+        content: "已读完当前页面内容，请直接提问。".into(),
+    }];
+
+    if let Some(history) = payload.get("history").and_then(Value::as_array) {
+        let start = history.len().saturating_sub(6);
+        for item in &history[start..] {
+            let role = item.get("role").and_then(Value::as_str).unwrap_or("");
+            let content = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
+            if (role == "user" || role == "assistant") && !content.is_empty() {
+                messages.push(llm::Message {
+                    role: role.into(),
+                    content: content.chars().take(1200).collect(),
+                });
+            }
+        }
+    }
+
+    messages.push(llm::Message {
+        role: "user".into(),
+        content: question.chars().take(1000).collect(),
+    });
+
+    let req_id = format!("ext-ask:{}", short_hash(&format!("{url}|{question}"), 12));
+    let answer = ops::llm_chat(
+        &state.subcast,
+        &req_id,
+        &resolved.provider,
+        system_prompt,
+        &messages,
+        Some(900),
+        None,
+        None,
+        &NoopSink,
+    )
+    .await?;
+
+    Ok(json!({
+        "answer": answer.trim(),
+        "engineLabel": format!("AI · {}", resolved.provider.model),
+    }))
+}
+
+/// Styled AI batch translation with custom persona ("standard"|"tech"|"academic"|"qiaomu") and glossary enforcement.
+pub async fn translate_with_style(
+    state: &SipState,
+    texts: &[String],
+    target: &str,
+    persona: &str,
+    glossary: &[(String, String)],
+    title: &str,
+    force: bool,
+) -> Result<Value> {
+    if texts.is_empty() {
+        return Ok(json!({ "translations": [], "engine": "empty" }));
+    }
+    let clean_persona = match persona.trim() {
+        "tech" | "academic" | "qiaomu" => persona.trim(),
+        _ => "standard",
+    };
+    let glossary_sig = glossary
+        .iter()
+        .map(|(s, t)| format!("{s}={t}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let glossary_hash = short_hash(&glossary_sig, 12);
+
+    let mut out: Vec<Option<String>> = vec![None; texts.len()];
+    let mut pending: Vec<(usize, String, String)> = Vec::new();
+    {
+        let conn = state.subcast.db.lock();
+        for (i, raw) in texts.iter().enumerate() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                out[i] = Some(String::new());
+                continue;
+            }
+            let key = format!(
+                "ext-style-tr-v1|{}",
+                short_hash(&format!("{clean_persona}|{glossary_hash}|{target}|{trimmed}"), 24)
+            );
+            if !force {
+                if let Ok(Some(cached)) = db::tr_get(&conn, &key) {
+                    if !cached.trim().is_empty() {
+                        out[i] = Some(cached);
+                        continue;
+                    }
+                }
+            }
+            pending.push((i, key, trimmed.to_string()));
+        }
+    }
+
+    if !pending.is_empty() {
+        let resolved = resolve_study_provider(state)?;
+        let persona_guide = match clean_persona {
+            "tech" => "风格：技术直白。保留常见工程缩写与专有名词，句子利落准确，不堆砌翻译腔。",
+            "academic" => "风格：学术严谨。术语统一、逻辑衔接清晰，保持正式客观的书面语。",
+            "qiaomu" => "风格：乔木口语。自然流畅、大白话好读、有节奏感，把长句拆成地道中文。",
+            _ => "风格：标准流畅。忠实原意，自然易读。",
+        };
+        let glossary_rule = if glossary.is_empty() {
+            String::new()
+        } else {
+            let lines = glossary
+                .iter()
+                .take(30)
+                .map(|(s, t)| format!("- {s} => {t}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("\n必须严格遵守以下术语表：\n{lines}")
+        };
+        let target_label = if target.to_ascii_lowercase().starts_with("en") {
+            "English"
+        } else {
+            "简体中文"
+        };
+        let system_prompt = format!(
+            "你是专业翻译助手。将输入 JSON 数组 items 中的每段文本翻译为{target_label}。\n{persona_guide}{glossary_rule}\n严格返回唯一合法 JSON 对象：{{\"translations\": [\"译文1\", \"译文2\", ...]}}，数组长度必须与输入完全一致，不要代码块或额外说明。"
+        );
+
+        for chunk in pending.chunks(16) {
+            let items: Vec<&str> = chunk.iter().map(|(_, _, t)| t.as_str()).collect();
+            let user_prompt = json!({ "title": title, "items": items }).to_string();
+            let req_id = format!("ext-style-tr:{}", short_hash(&user_prompt, 12));
+            let raw = ops::llm_chat(
+                &state.subcast,
+                &req_id,
+                &resolved.provider,
+                &system_prompt,
+                &[llm::Message {
+                    role: "user".into(),
+                    content: user_prompt,
+                }],
+                Some(2048),
+                Some(resolved.provider.protocol == "openai" || resolved.provider.protocol == "cli"),
+                Some(true),
+                &NoopSink,
+            )
+            .await?;
+            let parsed = extract_json_object(&raw)
+                .ok_or_else(|| anyhow!("风格翻译返回格式异常"))?;
+            let arr = parsed
+                .get("translations")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("风格翻译缺少 translations 数组"))?;
+            if arr.len() != chunk.len() {
+                return Err(anyhow!("风格翻译返回条数不匹配"));
+            }
+            let conn = state.subcast.db.lock();
+            for ((orig_idx, key, _), val) in chunk.iter().zip(arr.iter()) {
+                let mut tr = val.as_str().unwrap_or("").trim().to_string();
+                for (src, dst) in glossary {
+                    if !src.is_empty() && !dst.is_empty() && src.eq_ignore_ascii_case(dst) {
+                        tr = tr.replace(src, dst);
+                    }
+                }
+                if !tr.is_empty() {
+                    let _ = db::tr_put(&conn, key, &tr);
+                }
+                out[*orig_idx] = Some(tr);
+            }
+        }
+    }
+
+    Ok(json!({
+        "translations": out.into_iter().map(|o| o.unwrap_or_default()).collect::<Vec<_>>(),
+        "engine": format!("ai-{clean_persona}"),
+    }))
+}
+
+/// Multimodal web image / infographic / chart translation & structured explanation using Sip's configured vision-capable provider.
+pub async fn explain_web_image(state: &SipState, payload: &Value) -> Result<Value> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+
+    let image_data_url = payload.get("imageDataUrl").and_then(Value::as_str).unwrap_or("").trim();
+    let image_url = payload.get("imageUrl").and_then(Value::as_str).unwrap_or("").trim();
+    let page_title = payload.get("pageTitle").and_then(Value::as_str).unwrap_or("").trim();
+    let custom_prompt = payload.get("prompt").and_then(Value::as_str).unwrap_or("").trim();
+
+    let (mime, b64) = if image_data_url.starts_with("data:image/") {
+        let Some((head, body)) = image_data_url.split_once(',') else {
+            return Err(anyhow!("图片 data URL 格式无效"));
+        };
+        let mime = head
+            .trim_start_matches("data:")
+            .split(';')
+            .next()
+            .unwrap_or("image/png")
+            .to_string();
+        if body.len() > 8 * 1024 * 1024 {
+            return Err(anyhow!("图片超过大小限制（6 MB）"));
+        }
+        (mime, body.trim().to_string())
+    } else if image_url.starts_with("http://") || image_url.starts_with("https://") {
+        let resp = crate::http_client::client()
+            .get(image_url)
+            .timeout(std::time::Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|e| anyhow!("下载图片失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("下载图片失败（HTTP {}）", resp.status().as_u16()));
+        }
+        let mime = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| s.starts_with("image/"))
+            .unwrap_or_else(|| "image/jpeg".to_string());
+        let bytes = resp.bytes().await.map_err(|e| anyhow!("读取图片失败：{e}"))?;
+        if bytes.is_empty() || bytes.len() > 6 * 1024 * 1024 {
+            return Err(anyhow!("图片为空或超过 6 MB 限制"));
+        }
+        (mime, BASE64_STANDARD.encode(&bytes))
+    } else {
+        return Err(anyhow!("缺少有效的图片地址或 data URL"));
+    };
+
+    let resolved = resolve_study_provider(state)?;
+    let proto = resolved.provider.protocol.trim().to_ascii_lowercase();
+    if matches!(proto.as_str(), "cli" | "chatgpt-siwc") || resolved.provider.base_url.trim().is_empty() {
+        return Err(anyhow!("当前默认模型不支持直连视觉 API，请在 Sip「设置 → AI 模型」切换支持视觉的模型（如 GPT / Claude / Gemini / OpenRouter）"));
+    }
+
+    let prompt = if custom_prompt.is_empty() {
+        format!(
+            "你是 Sip 视觉伴读助手。请识别并翻译这张网页图片（所在页面：{page_title}），输出唯一合法 JSON 对象（不要代码块）：\n{{\n  \"summary\": \"一句话说明这张图的核心信息\",\n  \"translatedText\": \"将图中主要英文文字忠实翻译为自然中文（按逻辑分行）\",\n  \"keyPoints\": [\"关键信息点1\", \"关键信息点2\"]\n}}\n如果图中主要是图表或架构图，请把结构与结论写进 keyPoints。"
+        )
+    } else {
+        custom_prompt.to_string()
+    };
+
+    let base = resolved.provider.base_url.trim_end_matches('/');
+    let api_key_owned = llm::get_key(&resolved.provider.id).unwrap_or_default();
+    let api_key = api_key_owned.trim();
+    let model = resolved.provider.model.trim();
+    let client = crate::http_client::client();
+
+    let req = if proto == "anthropic" {
+        let url = if base.ends_with("/v1") {
+            format!("{base}/messages")
+        } else {
+            format!("{base}/v1/messages")
+        };
+        let body = json!({
+            "model": model,
+            "max_tokens": 1200,
+            "temperature": 0.2,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": mime, "data": b64 }
+                    },
+                    { "type": "text", "text": prompt }
+                ]
+            }]
+        });
+        let mut r = client
+            .post(url)
+            .header("anthropic-version", "2023-06-01")
+            .header("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(35))
+            .json(&body);
+        if !api_key.is_empty() {
+            r = r.header("x-api-key", api_key);
+        }
+        r
+    } else {
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else if base.ends_with("/v1") {
+            format!("{base}/chat/completions")
+        } else {
+            format!("{base}/v1/chat/completions")
+        };
+        let data_uri = format!("data:{mime};base64,{b64}");
+        let body = json!({
+            "model": model,
+            "max_tokens": 1200,
+            "temperature": 0.2,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": prompt },
+                    { "type": "image_url", "image_url": { "url": data_uri, "detail": "high" } }
+                ]
+            }]
+        });
+        let mut r = client
+            .post(url)
+            .header("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(35))
+            .json(&body);
+        if !api_key.is_empty() {
+            r = r.header("authorization", format!("Bearer {api_key}"));
+        }
+        r
+    };
+
+    let resp = req.send().await.map_err(|e| anyhow!("视觉模型请求失败：{e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        let err_txt = resp.text().await.unwrap_or_default();
+        return Err(anyhow!(
+            "视觉模型返回异常（HTTP {status}）：{}",
+            err_txt.chars().take(180).collect::<String>()
+        ));
+    }
+    let v = resp.json::<Value>().await.map_err(|e| anyhow!("解析视觉响应失败：{e}"))?;
+    let raw_text = if proto == "anthropic" {
+        v["content"]
+            .as_array()
+            .and_then(|arr| arr.iter().find_map(|c| c["text"].as_str()))
+            .unwrap_or("")
+    } else {
+        v["choices"][0]["message"]["content"].as_str().unwrap_or("")
+    };
+
+    if let Some(parsed) = extract_json_object(raw_text) {
+        return Ok(json!({
+            "summary": parsed.get("summary").and_then(Value::as_str).unwrap_or("").trim(),
+            "translatedText": parsed.get("translatedText").and_then(Value::as_str).unwrap_or("").trim(),
+            "keyPoints": parsed.get("keyPoints").and_then(Value::as_array).cloned().unwrap_or_default(),
+            "engineLabel": format!("Vision · {model}"),
+        }));
+    }
+    Ok(json!({
+        "summary": raw_text.trim(),
+        "translatedText": "",
+        "keyPoints": [],
+        "engineLabel": format!("Vision · {model}"),
+    }))
 }
 
 #[cfg(test)]

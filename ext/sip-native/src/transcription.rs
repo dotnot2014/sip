@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubCast 的单集任务和取消标志。Cohere 子进程在分段边界检查暂停文件。
- * [OUTPUT]: 按单集阻止重复启动。提供停止、暂停、继续与任务进度。
+ * [OUTPUT]: 按单集阻止重复启动。按轮次查询浏览器转写。提供停止、暂停、继续与任务进度。
  * [POS]: 连接 media 的转写任务、Cohere 和 /tasks。暂停文件随任务释放。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,15 +25,71 @@ struct Control {
     file: Option<std::path::PathBuf>,
     saving: bool,
 }
+// -- 一期节目只保留最新一轮。后台标签休眠时，完成回执比通用任务多保留一小时。 --
+struct BrowserRun {
+    ticket: String,
+    since: Instant,
+    terminal: Option<TaskStatus>,
+}
+static BROWSER: LazyLock<Mutex<HashMap<String, BrowserRun>>> = LazyLock::new(Default::default);
+pub fn browser_task(state: &SipState, id: &str, ticket: &str, stop: bool) -> Result<TaskStatus> {
+    let mut jobs = JOBS.lock();
+    let runs = BROWSER.lock();
+    let run = runs
+        .get(id)
+        .filter(|r| {
+            r.ticket == ticket
+                && (r.terminal.is_none() || r.since.elapsed() < Duration::from_secs(3600))
+        })
+        .context("任务已过期，请重新生成")?;
+    if let Some(task) = &run.terminal {
+        return Ok(task.clone());
+    }
+    if stop {
+        let c = jobs.get_mut(id).context("任务已结束")?;
+        stop_control(c)?;
+    }
+    let task = state
+        .tasks
+        .lock()
+        .get(&format!("transcribe:{id}"))
+        .cloned()
+        .context("任务已结束")?;
+    Ok(task)
+}
+
 pub struct Job(String, Arc<Notify>);
 impl Job {
     pub fn start(id: &str) -> Result<Self> {
         let mut jobs = JOBS.lock();
         ensure!(!jobs.contains_key(id), "这期节目正在识别");
+        BROWSER.lock().remove(id);
         let ctl = Control::default();
         let job = Self(id.into(), ctl.stop.clone());
         jobs.insert(id.into(), ctl);
         Ok(job)
+    }
+    pub fn watch(&self, ticket: String) {
+        let mut runs = BROWSER.lock();
+        runs.retain(|_, r| r.terminal.is_none() || r.since.elapsed() < Duration::from_secs(3600));
+        runs.insert(
+            self.0.clone(),
+            BrowserRun {
+                ticket,
+                since: Instant::now(),
+                terminal: None,
+            },
+        );
+    }
+    pub fn finish_browser(&self, state: &SipState) {
+        if let Some(run) = BROWSER.lock().get_mut(&self.0) {
+            run.since = Instant::now();
+            run.terminal = state
+                .tasks
+                .lock()
+                .get(&format!("transcribe:{}", self.0))
+                .cloned();
+        }
     }
     pub async fn run<T>(&self, ctx: &CoreCtx, f: impl Future<Output = Result<T>>) -> Result<T> {
         tokio::pin!(f);
@@ -75,6 +131,14 @@ pub fn before_save(id: &str) -> Result<()> {
     }
     Ok(())
 }
+fn stop_control(c: &mut Control) -> Result<()> {
+    ensure!(!c.saving, "字幕正在保存");
+    if !c.stopping {
+        c.stopping = true;
+        c.stop.notify_one();
+    }
+    Ok(())
+}
 pub fn command(id: &str, action: &str) -> Result<()> {
     let mut jobs = JOBS.lock();
     let c = jobs.get_mut(id).context("识别任务已结束")?;
@@ -83,9 +147,7 @@ pub fn command(id: &str, action: &str) -> Result<()> {
         return Ok(());
     }
     if action == "stop" {
-        c.stopping = true;
-        c.stop.notify_one();
-        return Ok(());
+        return stop_control(c);
     }
     let file = c.file.as_ref().context("当前阶段不支持暂停")?;
     match action {

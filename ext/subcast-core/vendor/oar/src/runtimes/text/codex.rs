@@ -1,3 +1,7 @@
+//! [INPUT]: Sip 为本轮问题提供按原文排序的 JPEG 附件。
+//! [OUTPUT]: 将附件作为原生 image 输入提交给 turn/start。
+//! [POS]: Sip 对内嵌 OAR 的本机问答适配。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
 use std::collections::HashSet;
 
@@ -10,6 +14,7 @@ pub struct Codex {
 #[derive(Default, Clone, Copy)]
 pub struct Prompt<'a> {
     pub text: &'a str,
+    pub images: &'a [String],
     pub instructions: &'a str,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -123,8 +128,11 @@ impl Client<Codex> {
                             "Codex did not confirm the requested read-only policy"
                         }));
                     }
-                    let mut input =
-                        json!({"threadId":id,"input":[{"type":"text","text":prompt.text}]});
+                    let mut parts = vec![json!({"type":"text","text":prompt.text})];
+                    for data in prompt.images {
+                        parts.push(json!({"type":"image","url":format!("data:image/jpeg;base64,{data}")}));
+                    }
+                    let mut input = json!({"threadId":id,"input":parts});
                     if let Some(effort) = prompt.effort {
                         input["effort"] = json!(effort);
                     }

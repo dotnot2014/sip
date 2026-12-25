@@ -1,4 +1,7 @@
-//! Settings defaults, dot-path inspection/mutation, and provider/ASR/TTS resolution aligned with `src/lib/settings.ts`.
+//! [INPUT]: 内置配置和已保存的偏好。
+//! [OUTPUT]: 解析语音、模型与插图默认风格，向桌面端和命令行提供一致的设置。
+//! [POS]: 读取与写回配置。图像生成由调用方发起。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{agents, cloud, ctx::CoreCtx, llm, ops, speech};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -149,6 +152,7 @@ pub fn defaults_json() -> Value {
         ("imageProvider", "".into()),
         ("imageModel", "".into()),
         ("imageSize", "1:1".into()),
+        ("imageStyle", "swiss_editorial".into()),
         ("imageCustomBaseUrl", "".into()),
         ("translateMode", "auto".into()),
         ("freeTranslateEngine", "auto".into()),

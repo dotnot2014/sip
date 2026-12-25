@@ -12,9 +12,11 @@ import {
   batchMuteSocialFeeds,
   batchUpdatePersonalFeeds,
   batchUpdateQiaomuSources,
+  createFeedFolder,
   deleteMediaShowById,
   deletePersonalFeedById,
   feedFolders,
+  folderParents,
   mediaShowGroups,
   moveObsidianSourceToFolder,
   notify,
@@ -32,6 +34,11 @@ import {
   updateQiaomuSourceMeta,
 } from "../store/appStore";
 import type { PersonalFeed } from "../types";
+import {
+  flattenFoldersHierarchical,
+  getFolderParent,
+  parseSlashFolderInput,
+} from "../utils/folderTree";
 import { groupHint, groupTitle, type SubscriptionFilterKind } from "./FeedGroups";
 import { Check, ChevronsUpDown, Folder, Ico, Search, X } from "./Icons";
 import { showFolderDialog } from "./SettingsObsidianPanel";
@@ -151,7 +158,14 @@ export function SubscriptionManager(props: SubscriptionManagerProps) {
     kindTab() === "social" ? computeSocialPlatformChips(subscribedRows()) : []
   );
   const scopedBeforeHealth = computed(() =>
-    computeScopedBeforeHealth(subscribedRows(), unsubRows(), kindTab(), platformFilter(), groupFilter())
+    computeScopedBeforeHealth(
+      subscribedRows(),
+      unsubRows(),
+      kindTab(),
+      platformFilter(),
+      groupFilter(),
+      folderParents()
+    )
   );
   const healthCounts = computed(() => computeHealthCounts(scopedBeforeHealth()));
   const searchRows = computed(() =>
@@ -249,10 +263,26 @@ export function SubscriptionManager(props: SubscriptionManagerProps) {
 
   async function runBatchMove(group: string) {
     const chosen = selectedRows();
-    const cleanGroup = group.trim();
+    const rawGroup = group.trim();
     if (chosen.length === 0 || batchBusy()) return;
     action.set("move");
     try {
+      let cleanGroup = rawGroup;
+      if (rawGroup) {
+        const parsed = parseSlashFolderInput(rawGroup, feedFolders());
+        if (parsed.parent) {
+          if (getFolderParent(parsed.parent, folderParents())) {
+            flashFeedback("二级分组下不能再创建子分组", true);
+            return;
+          }
+          const created = await createFeedFolder(parsed.name, parsed.parent);
+          if (!created) {
+            flashFeedback("创建子分组失败，请重试", true);
+            return;
+          }
+          cleanGroup = parsed.name;
+        }
+      }
       const qm = chosen.filter((r) => r.kind === "qiaomu");
       const feeds = chosen.filter((r) => r.kind === "rss" || r.kind === "social");
       const errors: UnifiedSubRow[] = [];
@@ -439,20 +469,27 @@ export function SubscriptionManager(props: SubscriptionManagerProps) {
   }
 
   function openGroupFilterMenu() {
+    const parents = folderParents();
     const counts = new Map<string, number>();
     let ungrouped = 0;
     for (const r of subscribedRows()) {
-      if (!r.group) ungrouped += 1;
-      else counts.set(r.group, (counts.get(r.group) ?? 0) + 1);
+      if (!r.group) {
+        ungrouped += 1;
+      } else {
+        counts.set(r.group, (counts.get(r.group) ?? 0) + 1);
+        const p = getFolderParent(r.group, parents);
+        if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+      }
     }
+    const flat = flattenFoldersHierarchical(feedFolders(), parents);
     const items: MenuItem[] = [
       { label: "全部分组", checked: groupFilter() === "", onSelect: () => { groupFilter.set(""); clearSelection(); } },
       { label: `未分组 (${ungrouped})`, checked: groupFilter() === UNGROUPED_SENTINEL, onSelect: () => { groupFilter.set(UNGROUPED_SENTINEL); clearSelection(); } },
-      ...(feedFolders().length > 0 ? [{ type: "separator" as const }] : []),
-      ...feedFolders().map((name) => ({
-        label: `${name} (${counts.get(name) ?? 0})`,
-        checked: groupFilter() === name,
-        onSelect: () => { groupFilter.set(name); clearSelection(); },
+      ...(flat.length > 0 ? [{ type: "separator" as const }] : []),
+      ...flat.map((item) => ({
+        label: `${item.depth === 1 ? "  └ " : ""}${item.name} (${counts.get(item.name) ?? 0})`,
+        checked: groupFilter() === item.name,
+        onSelect: () => { groupFilter.set(item.name); clearSelection(); },
       })),
     ];
     void Menu.popup(items);
@@ -469,10 +506,12 @@ export function SubscriptionManager(props: SubscriptionManagerProps) {
   }
 
   function openBatchMoveMenu() {
+    const flat = flattenFoldersHierarchical(feedFolders(), folderParents());
     void Menu.popup([
-      ...["", ...feedFolders()].map((name) => ({
-        label: name ? `移至「${name}」` : "移出分组（未分组）",
-        onSelect: () => void runBatchMove(name),
+      { label: "移出分组（未分组）", onSelect: () => void runBatchMove("") },
+      ...flat.map((item) => ({
+        label: item.depth === 1 ? `  └ 移至「${item.name}」` : `移至「${item.name}」`,
+        onSelect: () => void runBatchMove(item.name),
       })),
       { type: "separator" as const },
       { label: "+ 新建分组并移入…", onSelect: () => { newFolderName.set(""); dockMode.set("new-folder"); } },

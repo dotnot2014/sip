@@ -1,6 +1,6 @@
 /**
  * [INPUT]: createWalk 提供可复现抽样。Walk.tsx 的合成窗口与 NSH 测试引擎。
- * [OUTPUT]: 验证偏好权重、未读筛选和历史去重。验证词卡暂停、原声和关闭后续播。验证字标独立于内容语言、生词点查、点击遮罩关闭、工具位置、字幕翻译选词、换书、译文补全、快速切换、回看与前进历史、左右箭头与 J/K/空格键盘切换、弹层拦截、金句和阅读返回。
+ * [OUTPUT]: 验证迟到的文章不会进入回看历史。验证偏好权重、未读筛选和历史去重。验证词卡暂停、原声和关闭后续播。验证字标独立于内容语言、生词点查、点击遮罩关闭、工具位置、字幕翻译选词、换书、译文补全、快速切换、回看与前进历史、左右箭头与 J/K/空格键盘切换、弹层拦截、金句和阅读返回。
  * [POS]: 在隔离的测试资料中执行，无需登录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,8 +10,10 @@ import { unifiedSettings } from "../src/store/appStore";
 import { sipApi } from "../src/api/client";
 import type { MediaEpisode, RecommendedItem, RssArticle, UnifiedSettings } from "../src/types";
 
-test("四类漫步、回看、键盘和阅读返回", async () => {
-  using app = await open("./Walk.tsx", { platform: "macos", locale: "en-US" });
+test("四类漫步、切换中迟到的文章、回看和阅读返回", async () => {
+  using app = await open("./Walk.tsx", {
+    platform: "macos", locale: "en-US", storage: { "walk.delayedArticle": "hold" },
+  });
   await app.waitFor("id:walk-view");
   await app.press("id:walk-quote");
   await app.waitFor("id:quote-copy-0");
@@ -37,9 +39,10 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   await app.waitFor("text:已复制");
   await app.press("id:poster-close");
   await app.press("id:walk-article");
+  await app.waitUntil(() => app.storage()["walk.delayedArticle"] === "pending");
   await app.press("id:walk-word");
   await app.waitFor("id:walk-reveal");
-  await app.wait(320);
+  await app.waitUntil(() => app.storage()["walk.delayedArticle"] === "returned");
   expect(app.shows("text:机缘巧合")).toBe(false);
   await app.press("id:walk-headword");
   await app.waitFor("id:word-card");
@@ -140,14 +143,22 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   await app.press("id:walk-zh");
   expect(app.shows("id:brand-en")).toBe(true);
   expect(app.shows("id:brand-zh")).toBe(false);
-  await app.press("id:walk-all");
-  await app.wait(400);
+});
+
+test("漫步键盘回看、前进和海报弹层拦截", async () => {
+  using app = await open("./Walk.tsx", { platform: "macos", locale: "en-US" });
+  await app.waitFor("id:walk-view");
+  await app.press("id:walk-quote");
+  await app.waitFor("id:quote-copy-0");
   const names = ["热门划线", "推荐文章", "播客单集", "收藏生词"];
   const read = () => app.texts().find((t) => names.some((s) => t.startsWith(s)));
+  const previous = read();
+  await app.press("id:walk-all");
+  await app.waitUntil(() => Boolean(read()) && read() !== previous);
   const first = read();
   expect(!!first).toBe(true);
   await app.keyboard.press("space");
-  await app.wait(400);
+  await app.waitUntil(() => Boolean(read()) && read() !== first);
   const second = read();
   expect(!!second && first !== second).toBe(true);
   await app.keyboard.press("left");
@@ -163,7 +174,7 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   await app.waitFor("text:Shuffle");
   expect(read()).toBe(second);
   await app.keyboard.press("j");
-  await app.wait(400);
+  await app.waitUntil(() => Boolean(read()) && read() !== second);
   const third = read();
   expect(!!third && third !== second).toBe(true);
   await app.press("id:walk-quote");

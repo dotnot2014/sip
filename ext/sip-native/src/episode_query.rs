@@ -180,7 +180,7 @@ fn page_from_db(
     Ok(page)
 }
 
-pub(super) fn unread_recommendations(
+pub(crate) fn unread_recommendations(
     state: &SipState,
 ) -> Result<Vec<(subcast_core::model::Episode, bool)>> {
     let query = EpisodeQuery {

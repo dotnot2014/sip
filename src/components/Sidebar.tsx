@@ -1,12 +1,20 @@
 /**
- * [INPUT]: 书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
+ * [INPUT]: updaterPhase 切换更新操作，进度条独立刷新。书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
  * [OUTPUT]: 抽屉编辑完成后返回原面板。导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。剪藏与导入通过 `isClipsHubChannel` 高亮并右键直达全部/文章/音视频。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT, SIP_BACKDROP, SIP_LAYOUT, SIP_THEMES } from "../utils/tokens";
-import { colorScheme, computed, effect, locale, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, Image, locale, Scroll, signal, Text, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
+import {
+  activeAssistantPersona,
+  assistantPersonaModalOpen,
+  assistantSidebarLabel,
+  assistantUnreadCount,
+  openLearningAssistant,
+} from "../store/assistant";
+import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import {
   activeChannel,
   activeColorMode,
@@ -63,7 +71,7 @@ import {
   restoreStarterLibrary,
 } from "../store/bookStore";
 import { showImportedBook } from "./shelfSession";
-import { restartToApplyUpdate, updaterState } from "../store/updater";
+import { restartToApplyUpdate, updaterPhase, updaterState } from "../store/updater";
 import {
   failedActivityCount,
   openActivityCenter,
@@ -318,6 +326,35 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
           </View>
 
           <Scroll smoothWheel class="flex-1 w-full" contentClass="items-center gap-1 py-3">
+            <If when={isSidebarModuleVisible(sipSettings(), "assistant")}>
+              <View
+                testID="sidebar-assistant-rail-btn"
+                onPress={() => void openLearningAssistant()}
+                role="button"
+                accessibilityLabel={assistantSidebarLabel()}
+                tooltip={<SipTooltip label={() => assistantSidebarLabel()} placement="right" />}
+                style={{ width: 36, height: 36, cursor: "pointer" }}
+                class={
+                  activeChannel().mode === "assistant"
+                    ? "rounded-xl bg-card border border-border items-center justify-center shadow-sm"
+                    : "rounded-xl border border-transparent hover:bg-accent active:opacity-75 items-center justify-center"
+                }
+              >
+                <View style={{ width: 22, height: 22 }} class="rounded-full overflow-hidden border border-border/70">
+                  <Image
+                    src={resolveAssistantAvatarSource(activeAssistantPersona().avatar)}
+                    style={{ width: 22, height: 22 }}
+                    class="object-cover"
+                  />
+                </View>
+                <If when={assistantUnreadCount() > 0}>
+                  <View
+                    class="absolute rounded-full bg-sip-dot"
+                    style={{ width: 7, height: 7, top: 4, right: 4 }}
+                  />
+                </If>
+              </View>
+            </If>
             <If when={isSidebarModuleVisible(sipSettings(), "forYou")}>
               <RailIconBtn
                 kubai="sun"
@@ -335,14 +372,6 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                   sidebarCollapsed.set(false);
                   void selectChannel({ mode: "all", label: t("nav.allSubscriptions") });
                 }}
-              />
-            </If>
-            <If when={isSidebarModuleVisible(sipSettings(), "walk")}>
-              <RailIconBtn
-                kubai="shuffle"
-                label={t("nav.walk")}
-                active={() => activeChannel().mode === "walk"}
-                onPress={() => void selectChannel({ mode: "walk", label: t("nav.walk") })}
               />
             </If>
             <If when={isSidebarModuleVisible(sipSettings(), "discover")}>
@@ -393,6 +422,14 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                   return m === "highlights" || m === "vocab" || m === "stats";
                 }}
                 onPress={() => void openKnowledgeHub()}
+              />
+            </If>
+            <If when={isSidebarModuleVisible(sipSettings(), "walk")}>
+              <RailIconBtn
+                kubai="shuffle"
+                label={t("nav.walk")}
+                active={() => activeChannel().mode === "walk"}
+                onPress={() => void selectChannel({ mode: "walk", label: t("nav.walk") })}
               />
             </If>
             <If when={hasVisibleTopNav(sipSettings()) || hasVisibleStudySection(sipSettings())}>
@@ -524,6 +561,25 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
               <>
                 <View class="gap-0.5">
                   <SidebarEditCheckRow
+                    testID="sidebar-edit-assistant"
+                    label={t("nav.assistant")}
+                    checked={() => isSidebarModuleVisible(sipSettings(), "assistant")}
+                    leading={() => (
+                      <View style={{ width: 15, height: 15 }} class="rounded-full overflow-hidden border border-border/60">
+                        <Image
+                          src={resolveAssistantAvatarSource(activeAssistantPersona().avatar)}
+                          style={{ width: 15, height: 15 }}
+                          class="object-cover"
+                        />
+                      </View>
+                    )}
+                    onToggle={() =>
+                      void updateSipTypography({
+                        showAssistant: !isSidebarModuleVisible(sipSettings(), "assistant"),
+                      })
+                    }
+                  />
+                  <SidebarEditCheckRow
                     testID="sidebar-edit-for-you"
                     label={t("nav.forYou")}
                     kubai="sun"
@@ -542,17 +598,6 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                     onToggle={() =>
                       void updateSipTypography({
                         showAllSubs: !isSidebarModuleVisible(sipSettings(), "allSubs"),
-                      })
-                    }
-                  />
-                  <SidebarEditCheckRow
-                    testID="sidebar-edit-walk"
-                    label={t("nav.walk")}
-                    kubai="shuffle"
-                    checked={() => isSidebarModuleVisible(sipSettings(), "walk")}
-                    onToggle={() =>
-                      void updateSipTypography({
-                        showWalk: !isSidebarModuleVisible(sipSettings(), "walk"),
                       })
                     }
                   />
@@ -669,6 +714,17 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                       })
                     }
                   />
+                  <SidebarEditCheckRow
+                    testID="sidebar-edit-walk"
+                    label={t("nav.walk")}
+                    kubai="shuffle"
+                    checked={() => isSidebarModuleVisible(sipSettings(), "walk")}
+                    onToggle={() =>
+                      void updateSipTypography({
+                        showWalk: !isSidebarModuleVisible(sipSettings(), "walk"),
+                      })
+                    }
+                  />
                 </View>
 
                 <SidebarSubscriptions personalTreeOpen={personalTreeOpen} />
@@ -678,6 +734,63 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
             {/* Group 1: 今天看什么（高频消费） */}
             <If when={hasVisibleTopNav(sipSettings())}>
               <View class="gap-0.5">
+                <If when={isSidebarModuleVisible(sipSettings(), "assistant")}>
+                  <View
+                    testID="sidebar-assistant-btn"
+                    onPress={() => void openLearningAssistant()}
+                    onContextMenu={(e) =>
+                      void Menu.popup(
+                        [
+                          {
+                            label: t("assistant.switchPersona"),
+                            onSelect: () => {
+                              void openLearningAssistant();
+                              assistantPersonaModalOpen.set(true);
+                            },
+                          },
+                          { type: "separator" },
+                          { label: "从侧栏隐藏", onSelect: () => void hideSidebarModule("assistant") },
+                          { label: "编辑侧栏…", onSelect: enterSidebarEditMode },
+                        ],
+                        e.pagePosition
+                      )
+                    }
+                    role="button"
+                    accessibilityLabel={assistantSidebarLabel()}
+                    accessibilityState={{ selected: activeChannel().mode === "assistant" }}
+                    style={{ paddingLeft: 10, cursor: "pointer" }}
+                    class={
+                      activeChannel().mode === "assistant"
+                        ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2.5 py-1 active:opacity-80"
+                        : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2.5 py-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
+                    }
+                  >
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <View
+                        style={{ flexShrink: 0, width: 18, height: 18 }}
+                        class="rounded-full overflow-hidden border border-border/70"
+                      >
+                        <Image
+                          src={resolveAssistantAvatarSource(activeAssistantPersona().avatar)}
+                          style={{ width: 18, height: 18 }}
+                          class="object-cover"
+                        />
+                      </View>
+                      <Text
+                        class={
+                          activeChannel().mode === "assistant"
+                            ? "line-clamp-1 text-[13.5px] leading-[20px] font-semibold text-foreground flex-1 min-w-0"
+                            : "line-clamp-1 text-[13.5px] leading-[20px] font-medium text-foreground/80 flex-1 min-w-0"
+                        }
+                      >
+                        {assistantSidebarLabel()}
+                      </Text>
+                    </View>
+                    <If when={assistantUnreadCount() > 0}>
+                      <View class="w-2 h-2 rounded-full bg-sip-dot" style={{ flexShrink: 0 }} />
+                    </If>
+                  </View>
+                </If>
                 <If when={isSidebarModuleVisible(sipSettings(), "forYou")}>
                   <NavRow
                     testID="sidebar-for-you-btn"
@@ -718,24 +831,6 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                       )
                     }
                     onPress={() => void selectChannel({ mode: "all", label: t("nav.allSubscriptions") })}
-                  />
-                </If>
-                <If when={isSidebarModuleVisible(sipSettings(), "walk")}>
-                  <NavRow
-                    testID="sidebar-walk-btn"
-                    label={() => t("nav.walk")}
-                    kubai="shuffle"
-                    active={() => activeChannel().mode === "walk"}
-                    onContextMenu={(e) =>
-                      void Menu.popup(
-                        [
-                          { label: "从侧栏隐藏", onSelect: () => void hideSidebarModule("walk") },
-                          { label: "编辑侧栏…", onSelect: enterSidebarEditMode },
-                        ],
-                        e.pagePosition
-                      )
-                    }
-                    onPress={() => void selectChannel({ mode: "walk", label: t("nav.walk") })}
                   />
                 </If>
                 <If when={isSidebarModuleVisible(sipSettings(), "discover")}>
@@ -963,6 +1058,24 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                     onPress={() => void openKnowledgeHub()}
                   />
                 </If>
+                <If when={isSidebarModuleVisible(sipSettings(), "walk")}>
+                  <NavRow
+                    testID="sidebar-walk-btn"
+                    label={() => t("nav.walk")}
+                    kubai="shuffle"
+                    active={() => activeChannel().mode === "walk"}
+                    onContextMenu={(e) =>
+                      void Menu.popup(
+                        [
+                          { label: "从侧栏隐藏", onSelect: () => void hideSidebarModule("walk") },
+                          { label: "编辑侧栏…", onSelect: enterSidebarEditMode },
+                        ],
+                        e.pagePosition
+                      )
+                    }
+                    onPress={() => void selectChannel({ mode: "walk", label: t("nav.walk") })}
+                  />
+                </If>
               </View>
             </If>
 
@@ -999,7 +1112,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
         </If>
 
         {/* Live Background Auto-Update Progress Strip or One-Click Ready Pill */}
-        <If when={updaterState().phase === "downloading" && Boolean(updaterState().update)}>
+        <If when={(updaterPhase() === "downloading" || updaterPhase() === "preparing") && Boolean(availableUpdate())}>
           <View
             testID="sidebar-update-progress"
             role="button"
@@ -1009,10 +1122,10 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
           >
             <View class="flex-row items-center justify-between gap-2">
               <Text class="line-clamp-1 text-[11px] text-muted-foreground flex-1">
-                {() => `更新 v${updaterState().update?.version ?? ""}`}
+                {() => `更新 v${availableUpdate()?.version ?? ""}`}
               </Text>
               <Text class="text-[11px] tabular-nums text-sip-accent">
-                {() => (updaterState().pct > 0 ? `${updaterState().pct}%` : "连接中")}
+                {() => updaterPhase() === "preparing" ? "准备安装" : (updaterState().pct > 0 ? `${updaterState().pct}%` : "连接中")}
               </Text>
             </View>
             <View class="h-1 rounded-full bg-border overflow-hidden">
@@ -1026,8 +1139,8 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
 
         <If
           when={
-            (updaterState().phase === "ready" || updaterState().phase === "scheduled") &&
-            Boolean(updaterState().update)
+            (updaterPhase() === "ready" || updaterPhase() === "scheduled") &&
+            Boolean(availableUpdate())
           }
         >
           <View
@@ -1041,10 +1154,10 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
               class="flex-1 min-w-0 hover:opacity-85 active:opacity-75"
             >
               <Text class="text-[11.5px] font-semibold text-foreground line-clamp-1">
-                {() => `v${updaterState().update?.version ?? ""} 已就绪`}
+                {() => `v${availableUpdate()?.version ?? ""} 已就绪`}
               </Text>
               <Text class="text-[10px] text-muted-foreground line-clamp-1">
-                {() => (updaterState().phase === "scheduled" ? "退出时自动安装" : "点击查看更新说明")}
+                {() => (updaterPhase() === "scheduled" ? "退出时自动安装" : "点击查看更新说明")}
               </Text>
             </View>
             <View
@@ -1091,7 +1204,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                 kubai="settings"
                 active={() => activeChannel().mode === "settings"}
                 badge={() =>
-                  updaterState().phase === "available" ? t("common.updateAvailable") : ""
+                  updaterPhase() === "available" ? t("common.updateAvailable") : ""
                 }
                 accentBadge
                 onPress={() => openSettingsPage(availableUpdate() ? "about" : settingsSection())}

@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
+import { stripWechatOpenTail } from "../utils/wechatLinks";
 import { effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import {
@@ -32,7 +33,8 @@ import type {
 import { openBilibiliLogin } from "./BilibiliLoginDialog";
 import { openTedLogin } from "./TedLoginDialog";
 import { openYouTubeLogin } from "./YouTubeLoginDialog";
-import { formatDuration, formatRelativeTime } from "../utils/format";
+import { isRawFeedUrl } from "../utils/assistantLinks";
+import { formatDuration, formatRelativeTime, isLikelySocialUrl } from "../utils/format";
 import {
   extractSocialPlainText,
   extractSocialThumbnail,
@@ -70,11 +72,23 @@ export function PreviewDrawer(props: {
   embedded?: boolean;
   onOpenContent?: () => void;
 }) {
-  let cachedTarget: DiscoverPreviewTarget =
-    props.target() ?? { kind: "rss", url: "", title: "" };
+  const normalizePreviewTarget = (t: DiscoverPreviewTarget): DiscoverPreviewTarget => {
+    if (t.kind === "rss" && t.url && isLikelySocialUrl(t.url) && !isRawFeedUrl(t.url)) {
+      return {
+        kind: "social",
+        input: t.url,
+        title: t.title,
+        bio: t.description,
+      };
+    }
+    return t;
+  };
+  let cachedTarget: DiscoverPreviewTarget = normalizePreviewTarget(
+    props.target() ?? { kind: "rss", url: "", title: "" }
+  );
   const target = (): DiscoverPreviewTarget => {
     const cur = props.target();
-    if (cur) cachedTarget = cur;
+    if (cur) cachedTarget = normalizePreviewTarget(cur);
     return cachedTarget;
   };
   const loading = signal(true);
@@ -974,7 +988,7 @@ export function PreviewDrawer(props: {
                         const linkCount = sMeta?.links?.length ?? (sMeta?.linkCard ? 1 : 0);
                         const cleanSummary = sMeta
                           ? extractSocialPlainText(stripLegacyQuotedTail(art().summary || art().contentHtml || "", Boolean(sMeta.quoted)))
-                          : art().summary;
+                          : stripWechatOpenTail(art().summary);
                         return (
                           <View class="flex-1 flex-row items-center gap-3 overflow-hidden">
                             <If when={Boolean(thumb)}>

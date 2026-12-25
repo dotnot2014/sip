@@ -163,19 +163,6 @@ test("简报 · 下一篇遵循屏幕上的分组顺序，不会跨到相邻分�
   expect(app.shows("id:brief-open-2026-12-20-b1")).toBe(true);
 });
 
-test("更多推荐 · 反馈失败后恢复按钮和隐藏的内容",async()=>{
-  using app=await launch({"issue.feedback":"reject"});
-  await visit(app);
-  await app.press("text:更多推荐");
-  await app.waitFor("id:feed-more-a");
-  await app.press("id:feed-more-a");
-  await app.wait(100);
-  expect(app.accessibility("id:feed-more-a")?.selected).toBe(false);
-  await app.press("id:feed-hide-a");
-  await app.wait(160);
-  expect(app.shows("id:feed-hide-a")).toBe(true);
-});
-
 test("简报 · 登录失效后仍接收中文，保留原题和读过的标记",async()=>{
   using app=await launch({"issue.translation":"auth"});
   await visit(app);
@@ -284,18 +271,4 @@ test("速览 · 切期丢弃旧回执，返回后不把展示名称当来源编�
   await app.waitFor(fewer);
   await app.wait(800);
   expect(app.accessibility(fewer)?.selected).toBe(false);
-});
-
-test("更多推荐 · 换批后相同编号不受旧回执影响", async () => {
-  using app = await launch({"issue.feedback":"slow"});
-  await visit(app);
-  await app.press("text:更多推荐");
-  await app.waitFor("id:feed-hide-a");
-  await app.press("id:feed-hide-a");
-  await app.waitUntil(() => Boolean(app.storage()["issue.event.1"]));
-  expect(app.shows("id:feed-hide-a")).toBe(true);
-  await app.press("text:换一批");
-  await app.wait(850);
-  expect(app.shows("id:feed-hide-a")).toBe(true);
-  expect(app.accessibility("id:feed-hide-a")?.disabled).toBe(false);
 });

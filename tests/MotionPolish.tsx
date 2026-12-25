@@ -1,11 +1,13 @@
 /**
- * [INPUT]: depends on mount, signal, Text, View from "nsh", Window from "nsh/desktop", KubaiIcon, SipWorkingDot, SipSegmentedControl, and SipChevron/SipCopyButton/SipCountingNumber/SipSwitch
- * [OUTPUT]: mounts an isolated headless test window exercising SipSwitch, SipSegmentedControl, SipCopyButton, SipChevron, SipCountingNumber, representative KubaiIcon instances, and SipWorkingDot
- * [POS]: Test fixture for MotionPolish.test.tsx with zero network or storage side effects
+ * [INPUT]: SipMotion、ArtToggle、动效图标、内置主题和 NSH 测试窗口。
+ * [OUTPUT]: 提供独立交互样本。开关样本支持换主题和切换明暗。
+ * [POS]: 供 MotionPolish.test.tsx 读取控件颜色与交互状态。只改本窗口外观。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { ArtToggle } from "../src/components/ArtControls";
+import { applySipAppearance, currentColorMode, currentThemeId, SIP_THEMES } from "../src/utils/tokens";
 import { KubaiIcon } from "../src/components/KubaiIcon";
 import { SipWorkingDot } from "../src/components/SipArt";
 import { SipSegmentedControl } from "../src/components/SipChrome";
@@ -36,8 +38,36 @@ const SAMPLE_ICONS: KubaiIconName[] = [
   "sun",
 ];
 
-mount(() => (
-  <Window id="main" title="MotionPolish">
+const contrast = signal(false);
+
+function SwitchPreview() {
+  const prefetch = signal(true);
+  const timer = signal(false);
+  return <View class="flex-1 p-5 gap-4 bg-background">
+    <Text class="text-[16px] font-semibold text-foreground">阅读体验</Text>
+    <View class="rounded-xl border border-border bg-card p-4 gap-3">
+      <ArtToggle id="timer" label="显示电子书顶栏阅读计时器" value={timer} change={timer.set} />
+      <ArtToggle id="prefetch" label="后台预加载" value={prefetch} change={prefetch.set} />
+      <View class="flex-row items-center justify-between pt-3 border-t border-border">
+        <Text class="text-[12px] text-foreground">伴读栏标签 · 卡片</Text>
+        <SipSwitch testID="cards" checked={checked} onToggle={() => checked.update(value => !value)} />
+      </View>
+    </View>
+    <View class="flex-row gap-3">
+      {SIP_THEMES.map(theme =>
+        <View testID={theme.id} onPress={() => applySipAppearance(theme.id, currentColorMode())}>
+          <Text class={currentThemeId() === theme.id ? "text-foreground" : "text-muted-foreground"}>{theme.name}</Text>
+        </View>
+      )}
+    </View>
+    <View testID="mode" onPress={() => applySipAppearance(currentThemeId(), currentColorMode() === "dark" ? "light" : "dark")}>
+      <Text class="text-foreground">{currentColorMode() === "dark" ? "深色" : "浅色"}</Text>
+    </View>
+  </View>;
+}
+
+function MotionExamples() {
+  return (
     <View class="p-4 gap-3 bg-background">
       <View class="flex-row items-center gap-2">
         <SipSwitch
@@ -54,6 +84,9 @@ mount(() => (
           onPress={() => disabled.set(true)}
         >
           <Text>锁定</Text>
+        </View>
+        <View testID="show-switches" onPress={() => { applySipAppearance("pure-ink", "dark"); contrast.set(true); }}>
+          <Text class="text-foreground">开关对比</Text>
         </View>
       </View>
 
@@ -133,5 +166,11 @@ mount(() => (
         </View>
       </View>
     </View>
+  );
+}
+
+mount(() => (
+  <Window id="main" title="MotionPolish">
+    <If when={contrast()} else={<MotionExamples />}><SwitchPreview /></If>
   </Window>
 ));

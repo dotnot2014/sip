@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * [INPUT]: scans src/components/** and src/components/SettingsView.tsx on disk
- * [OUTPUT]: exits 0 when all Sip design & engineering invariants pass, or exits 1 with exact file:line violations
+ * [INPUT]: 离线读取 Cargo 依赖的平台范围。scans src/components/** and src/components/SettingsView.tsx on disk
+ * [OUTPUT]: 核对导读分句依赖不受平台限制。exits 0 when all Sip design & engineering invariants pass, or exits 1 with exact file:line violations
  * [POS]: Automated CI/pre-release guard script inspired by makecindy/cindy's engineering-guards & check-settings-search
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -121,10 +122,24 @@ for (const file of walkTsx(COMPONENTS_DIR)) {
   }
 }
 
+// 4. 在 Mac 上也能发现错放在系统专属配置里的导读依赖。只读清单，不拉取依赖。
+{
+  const manifest = path.join(ROOT, "ext/sip-native/Cargo.toml");
+  const metadata = JSON.parse(execFileSync("cargo", [
+    "metadata", "--no-deps", "--offline", "--locked", "--format-version", "1", "--manifest-path", manifest,
+  ], { encoding: "utf8" }));
+  const native = metadata.packages.find((pkg) => pkg.name === "sip-native");
+  for (const name of ["markdown", "unicode-segmentation"]) {
+    const shared = native?.dependencies.some((d) =>
+      d.name === name && d.kind === null && d.target === null && !d.optional);
+    if (!shared) errors.push("[passages] " + rel(manifest) + " 的 " + name + " 须列在三平台共用的 [dependencies] 中");
+  }
+}
+
 if (errors.length > 0) {
   console.error(`Sip engineering guard failed with ${errors.length} violation(s):`);
   for (const err of errors) console.error(`  - ${err}`);
   process.exit(1);
 }
 
-console.log(`✓ Sip engineering guards passed (${walkTsx(COMPONENTS_DIR).length} component files + SettingsView search index + SipSettings Rust/TS parity verified)`);
+console.log(`✓ Sip engineering guards passed (${walkTsx(COMPONENTS_DIR).length} component files + SettingsView search index + SipSettings Rust/TS parity + shared passage dependencies verified)`);

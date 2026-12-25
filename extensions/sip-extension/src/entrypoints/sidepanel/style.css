@@ -1,0 +1,15 @@
+/*
+[INPUT]: Chrome 侧栏可用高度。
+[OUTPUT]: 容器占满侧栏，滚动留给内部会话。
+[POS]: 与网页内伴读共用交互，独立控制外框。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+*/
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+}

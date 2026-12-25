@@ -1,11 +1,12 @@
 /**
- * [INPUT]: depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines, subtitleCoverage, subtitleExportSummary from ../store/study
+ * [INPUT]: wechatLinks 解包微信跳转链接。depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines, subtitleCoverage, subtitleExportSummary from ../store/study
  * [OUTPUT]: 为原生 pdf_fonts 预留样式位置。仅允许内嵌字体。exports pdfSavedMessage, pdfErrorMessage, PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
  * [POS]: Script-free editorial A4 PDF HTML builder for Sip articles, deep-reads, guides, transcripts, and Q&A exports
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { ChatTurn, EpisodeDetail, RssArticle } from "../types";
 import { timedLines, subtitleCoverage, subtitleExportSummary, type Display } from "../store/study";
+import { rewriteWechatLinkProxyHtml } from "./wechatLinks";
 
 export type PdfFont = "kai" | "serif" | "sans";
 
@@ -238,14 +239,18 @@ export function markdownToPrintHtml(
 }
 
 /** Strips scripts, styles, iframes, and inline event handlers before embedding article HTML in print PDF. */
-export function sanitizeArticleHtmlForPrint(rawHtml: string): string {
-  return rawHtml
+export function sanitizeArticleHtmlForPrint(
+  rawHtml: string,
+  baseUrl?: string | null
+): string {
+  const sanitized = rawHtml
     .replace(/<(?:base|meta|link)\b[^>]*>/gi, "")
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/javascript:/gi, "");
+  return rewriteWechatLinkProxyHtml(sanitized, baseUrl);
 }
 
 export function buildPdfHtml(opts: {
@@ -573,9 +578,9 @@ export function buildArticlePdfHtml(
   const mainHtml = zhMarkdown
     ? markdownToPrintHtml(zhMarkdown, { editorial: true })
     : bodyHtml
-      ? sanitizeArticleHtmlForPrint(bodyHtml)
+      ? sanitizeArticleHtmlForPrint(bodyHtml, article.link)
       : article.contentHtml
-        ? sanitizeArticleHtmlForPrint(article.contentHtml)
+        ? sanitizeArticleHtmlForPrint(article.contentHtml, article.link)
         : `<p>${escapeHtml(article.summary || "")}</p>`;
   return buildPdfHtml({
     title: article.title,

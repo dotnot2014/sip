@@ -54,7 +54,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = [
     slash: "redteam",
     scope: "all",
     builtin: true,
-    body: "请扮演最挑剔的领域专家（红队），对当前内容的核心论点提出 3 个最有力的反方观点、现实反例或潜在逻辑漏洞，并评估作者是否给出了足够回应。",
+    body: "请扮演最挑剔的领域专家（红队），用编号列表对当前内容的核心论点提出 3 个最有力的反方观点、现实反例或潜在逻辑漏洞，并评估作者是否给出了足够回应（不要用表格）。",
   },
   {
     id: "builtin-assumptions",
@@ -89,12 +89,44 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = [
     body: "请挑选 3 句最值得长期收藏的核心原句或洞见，并为每句配一句精准的跨领域类比，帮助我把这条认知挂钩到已有知识网络中。",
   },
   {
+    id: "builtin-sip-compare",
+    title: "结构化对照辨析",
+    slash: "compare",
+    scope: "all",
+    builtin: true,
+    body: "请用 ```sip-ui compare 代码块（key: value 行式语法，记录间用 --- 分隔）把当前内容的核心观点、方案或正反面做多维对比：首段写 title 与 columns（管道分隔），每条写 aspect、cells（管道分隔）与 note。",
+  },
+  {
+    id: "builtin-sip-recall",
+    title: "出 3 道主动回忆自测",
+    slash: "quiz",
+    scope: "all",
+    builtin: true,
+    body: "请基于当前内容出 3 道检验深度理解的自测题，严格使用 ```sip-ui recall 代码块（mode: choice，记录间用 --- 分隔），每题包含 q、options（4 项用 | 分隔）、answer（0~3 索引）、hint（渐进提示）和 explain。",
+  },
+  {
+    id: "builtin-sip-lexicon",
+    title: "核心概念与术语卡片",
+    slash: "lexicon",
+    scope: "all",
+    builtin: true,
+    body: "请提炼当前内容最关键的 3~5 个概念或专业术语，严格使用 ```sip-ui lexicon 代码块（记录间用 --- 分隔），每项包含 term、pron（可选音标或领域）、meaning、quote（原文例句）和 nuance（易混辨析）。",
+  },
+  {
+    id: "builtin-pele-diagram",
+    title: "Pele 思维导图 / 流程图",
+    slash: "diagram",
+    scope: "all",
+    builtin: true,
+    body: "请使用标准 ```mermaid 代码块（Sip 内置 obsidianmd/pele 渲染引擎）把当前内容画成清晰的思维导图（mindmap + root((中心主题)) 缩进语法）或流程图（flowchart TD），严禁用 ASCII 字符树替代。",
+  },
+  {
     id: "builtin-diagram",
     title: "画成核心逻辑信息图",
     slash: "diagram",
     scope: "all",
     builtin: true,
-    body: "/画图 请将当前内容的核心逻辑与关键要点绘制成一张清晰、现代编辑杂志风的中文概念信息图（Infographic），使用温润浅米白底色、清晰的层级卡片与逻辑箭头、高对比度中文标题与要点关键词。",
+    body: "/画图 请将当前内容的核心逻辑、关键数据与反直觉结论提炼成一张高审美中文信息图（Infographic），突出视觉层级、数据锚点与留白构图，避免大段文字堆砌。",
   },
   {
     id: "builtin-infographic-svg",
@@ -289,7 +321,7 @@ export type SlashMenuItem =
       slash: string;
       title: string;
       description: string;
-      action: "multi_select_notes";
+      action: "multi_select_notes" | "find_in_chat";
       keywords: string;
     }
   | {
@@ -397,6 +429,15 @@ const BUILTIN_ACTION_SLASH_ITEMS: readonly Extract<SlashMenuItem, { kind: "actio
     action: "multi_select_notes",
     keywords: "note notes save 存笔记 整理笔记 合并 多选 转为笔记",
   },
+  {
+    kind: "action",
+    id: "action-find-chat",
+    slash: "搜索",
+    title: "搜索当前对话",
+    description: "在当前 AI 对话记录中快速查找并跳转关键词（⌘⇧F）",
+    action: "find_in_chat",
+    keywords: "find search grep 查找 搜索 定位 检索",
+  },
 ];
 
 export function filterSlashMenuItems(
@@ -404,13 +445,17 @@ export function filterSlashMenuItems(
   opts: {
     scope?: QuickPromptScope;
     hasVideoMode?: boolean;
+    hideDrawModes?: boolean;
+    hideVideoModes?: boolean;
     hasTurns?: boolean;
     itemsOverride?: readonly QuickPromptItem[];
   } = {}
 ): SlashMenuItem[] {
   const q = query.trim().toLowerCase();
   const modeCandidates = BUILTIN_MODE_SLASH_ITEMS.filter(
-    (m) => m.mode !== "video" || opts.hasVideoMode !== false
+    (m) =>
+      (m.mode !== "video" || (opts.hasVideoMode !== false && !opts.hideVideoModes)) &&
+      (m.mode !== "draw" || !opts.hideDrawModes)
   );
   const actionCandidates = opts.hasTurns ? BUILTIN_ACTION_SLASH_ITEMS : [];
 

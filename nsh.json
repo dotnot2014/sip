@@ -2,8 +2,8 @@
   "name": "Sip",
   "id": "ai.qiaomu.sip",
   "icon": "assets/app-icon.png",
-  "version": "0.5.1",
-  "build": 32,
+  "version": "0.5.4",
+  "build": 35,
   "window": {
     "title": "Sip · 细品",
     "defaultSize": {
@@ -48,7 +48,8 @@
         "sidebar-border": "#EAEEF4",
         "sidebar-ring": "#D96814",
         "sip-accent": "#B44508",
-        "sip-dot": "#D96814"
+        "sip-dot": "#D96814",
+        "sip-companion": "#FAFBFC"
       },
       "dark": {
         "background": "#0F1115",
@@ -77,7 +78,8 @@
         "sidebar-border": "#232833",
         "sidebar-ring": "#F59E56",
         "sip-accent": "#F59E56",
-        "sip-dot": "#F59E56"
+        "sip-dot": "#F59E56",
+        "sip-companion": "#12151A"
       }
     }
   },

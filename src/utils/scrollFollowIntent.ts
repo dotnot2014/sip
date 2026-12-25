@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pure geometry and scroll-intent heuristics with zero external dependencies
- * [OUTPUT]: exports wheel/drag unpin & repin predicates, extractWheelDelta, top-anchor spacer height, jump-to-bottom pill hysteresis, and createProgrammaticScrollGuard
+ * [OUTPUT]: exports wheel/drag unpin & repin predicates, extractWheelDelta, top-anchor spacer height (with Cindy-style MIN_VISIBLE_REPLY_OPENING_PX guard), reading-position restore target, active-turn index lookup, jump-to-bottom pill hysteresis, and createProgrammaticScrollGuard
  * [POS]: Shared scroll-follow intent controller used by MediaTranscriptBody and AI Q&A streams (Article, Book, Media)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ export const UNPIN_MIN_SCROLLABLE_PX = 1;
 export const REPIN_AT_BOTTOM_PX = 14;
 export const PROGRAMMATIC_SCROLL_GRACE_MS = 260;
 export const TOP_ANCHOR_PADDING_PX = 12;
+export const MIN_VISIBLE_REPLY_OPENING_PX = 120;
 export const JUMP_PILL_SHOW_STREAMING_PX = 48;
 export const JUMP_PILL_SHOW_IDLE_PX = 140;
 export const JUMP_PILL_HIDE_PX = 20;
@@ -51,14 +52,57 @@ export function computeAnchorSpacerHeight(args: {
   contentEndY: number;
   viewportHeight: number;
   topPadding?: number;
+  questionHeight?: number;
 }): number {
   if (!args.anchorActive || args.viewportHeight <= 0) return 0;
   const topPadding = args.topPadding ?? TOP_ANCHOR_PADDING_PX;
   // First turn in an empty chat is already at the top; avoid adding fake scrollbar runway.
   if (args.anchorY <= topPadding + 8) return 0;
+  // Cindy-style fit guard: never top-anchor an oversized question that hides the opening reply lines.
+  if (
+    typeof args.questionHeight === "number" &&
+    Number.isFinite(args.questionHeight) &&
+    args.questionHeight > 0 &&
+    args.viewportHeight - topPadding - args.questionHeight < MIN_VISIBLE_REPLY_OPENING_PX
+  ) {
+    return 0;
+  }
   const activeTurnHeight = Math.max(0, args.contentEndY - args.anchorY);
   const targetVisible = Math.max(0, args.viewportHeight - topPadding);
   return Math.max(0, Math.round(targetVisible - activeTurnHeight));
+}
+
+/** Resolves where to place scrollY when returning to a chat scope (Orca-style reading-position memory). */
+export function resolveReadingRestoreTarget(args: {
+  saved?: { y: number; atBottom: boolean } | null;
+  contentHeight: number;
+  viewportHeight: number;
+}): { mode: "bottom" | "offset"; y: number } {
+  const maxY = Math.max(0, args.contentHeight - Math.max(0, args.viewportHeight));
+  if (!args.saved || args.saved.atBottom) {
+    return { mode: "bottom", y: maxY };
+  }
+  const clamped = Math.max(0, Math.min(maxY > 0 ? maxY : args.saved.y, args.saved.y));
+  return { mode: "offset", y: Math.round(clamped) };
+}
+
+/** Returns the latest user-turn index visible at or above the top reading edge. */
+export function computeActiveTurnIndex(
+  turnYs: ReadonlyArray<{ turnIndex: number; y: number }>,
+  scrollY: number,
+  topPadding: number = TOP_ANCHOR_PADDING_PX
+): number | null {
+  if (turnYs.length === 0) return null;
+  const edge = scrollY + topPadding + 28;
+  let picked: number | null = turnYs[0]?.turnIndex ?? null;
+  for (const item of turnYs) {
+    if (item.y <= edge) {
+      picked = item.turnIndex;
+    } else {
+      break;
+    }
+  }
+  return picked;
 }
 
 /** Hysteresis predicate for the floating jump-to-bottom pill above AI chat composers. */

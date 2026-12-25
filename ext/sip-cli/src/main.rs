@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sip_native::APP_VERSION 提供命令行版本。clap::Parser, sip_native::state::{set_headless_cli_mode, SipState}, subcast_core::{agents, asr}, cmd::Commands
- * [OUTPUT]: `sip-cli` executable handling --asr-worker, instant completions, headless SipState boot, Ctrl+C cancel, warm agent cleanup and semantic exit codes
+ * [OUTPUT]: `sip-cli` executable handling --asr-worker (Cohere Nano on macOS arm64 / Windows x64 + Whisper fallback), instant completions, headless SipState boot, Ctrl+C cancel, warm agent cleanup and semantic exit codes
  * [POS]: Binary crate root of ext/sip-cli
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -64,7 +64,10 @@ fn main() {
     let mut raw_args = std::env::args_os().skip(1);
     if raw_args.next().as_deref() == Some(std::ffi::OsStr::new("--asr-worker")) {
         let params: Vec<String> = raw_args.map(|v| v.to_string_lossy().into_owned()).collect();
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        ))]
         if let [audio, model, lang, marker] = params.as_slice() {
             if std::path::Path::new(model).file_name()
                 == Some(std::ffi::OsStr::new(sip_native::cohere::FILE))

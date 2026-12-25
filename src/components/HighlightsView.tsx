@@ -1,6 +1,6 @@
 /**
- * [INPUT]: openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。MarkdownNoteView 渲染多行 Markdown 批注。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
- * [OUTPUT]: 支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开、多行 Markdown 笔记录入/渲染及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
+ * [INPUT]: HighlightActions 提供划线练习、复制、出处、海报与删除操作。openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。MarkdownNoteView 渲染多行 Markdown 批注。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
+ * [OUTPUT]: 将当前摘录交给操作栏。从知识本回到文章并定位原句。支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开、多行 Markdown 笔记录入/渲染及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "highlights"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,47 +10,25 @@ import { Clipboard, computed, effect, List, openUrl, signal, Text, View } from "
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
-  activeChannel,
-  openEpisodeFromCommand,
-  escapeDismissTick,
-  openArticleNotesFromKnowledge,
-  deleteHighlightById,
-  highlights,
-  highlightsLoading,
-  loadHighlights,
-  notify,
-  openPosterForQuote,
-  openSettingsPage,
-  pendingHighlightFocus,
-  saveHighlight,
-  sidebarVisible,
-  sipSettings,
+  activeChannel, openEpisodeFromCommand, escapeDismissTick,
+  openArticleNotesFromKnowledge, focusArticlePassage,
+  highlights, highlightsLoading, loadHighlights, notify, openSettingsPage,
+  pendingHighlightFocus, saveHighlight, sidebarVisible, sipSettings,
 } from "../store/appStore";
 import type { HighlightItem } from "../types";
+import { playEpisodeInMiniPlayer } from "../store/globalAudio";
 import { playbackTime } from "../store/study";
 import { resolveFontFamily } from "../utils/fonts";
 import { openBookFromDeepLink } from "../store/bookStore";
 import { parseHighlightColor, stripHighlightColorTag } from "../utils/textHighlights";
 import { isDocNoteHighlight } from "../utils/tagSuggestions";
 import { formatRelativeTime } from "../utils/format";
+import { HighlightActions } from "./HighlightActions";
 import { MarkdownNoteView } from "./MarkdownNoteView";
+import { HighlightColorDotPicker } from "./HighlightManageControls";
 import {
-  BookMarked,
-  ChevronDown,
-  Copy,
-  Download,
-  ExternalLink,
-  FileText,
-  FolderSync,
-  Highlighter,
-  Ico,
-  ImageIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  Trash2,
-  X,
+  BookMarked, ChevronDown, Copy, Download, FileText, FolderSync, Highlighter,
+  Ico, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, X,
 } from "./Icons";
 import { Popup, popupAnchor } from "./Popup";
 import { SipButton } from "./SipButton";
@@ -84,9 +62,36 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
     }
     if ((h.sourceKind === "article" || h.sourceKind === "obsidian") && h.sourceId) {
       await openArticleNotesFromKnowledge(h.sourceId, h.sourceKind);
+      await focusArticlePassage(h.sourceId, h.id, h.quoteOrig, h.anchorJson);
       return;
     }
     if (h.sourceUrl) void openUrl(h.sourceUrl);
+  }
+
+  async function playMediaHighlight(h: HighlightItem) {
+    if (h.sourceKind !== "media" || !h.sourceId) return;
+    let sec = h.timestampSec ?? 0;
+    let detail = undefined;
+    if (h.anchorJson?.includes('"start"')) {
+      try {
+        const raw = JSON.parse(h.anchorJson).start;
+        if (Number.isFinite(raw)) {
+          detail = await sipApi.getEpisodeDetail(h.sourceId);
+          sec = playbackTime(raw, detail.study);
+        }
+      } catch {
+        // Fall back to saved timestampSec
+      }
+    }
+    await playEpisodeInMiniPlayer(h.sourceId, {
+      startSec: Math.max(0, sec),
+      detail,
+      onFallbackOpenVideo: async (d, s) => {
+        await openEpisodeFromCommand(d.episode.id, {
+          detail: { ...d, episode: { ...d.episode, progress: s } },
+        });
+      },
+    });
   }
 
   const filterKind = signal<"all" | "article" | "media" | "book" | "obsidian" | "weread">("all");
@@ -668,9 +673,10 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                         <If
                           when={isDocNote()}
                           else={
-                            <View
-                              class="rounded-full"
-                              style={{ width: 6, height: 6, backgroundColor: pal().dot, flexShrink: 0 }}
+                            <HighlightColorDotPicker
+                              highlight={h}
+                              size={8}
+                              testIDPrefix={`kv-hl-color-${h().id}`}
                             />
                           }
                         >
@@ -710,9 +716,29 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                       </View>
                       <View class="flex-row items-center gap-2 shrink-0">
                         <If when={h().timeLabel !== ""}>
-                          <Text class="text-[11px] font-mono text-sip-accent">
-                            {h().timeLabel}
-                          </Text>
+                          <If
+                            when={h().sourceKind === "media" && Boolean(h().sourceId) && h().timestampSec != null}
+                            else={
+                              <Text class="text-[11px] font-mono text-sip-accent">
+                                {h().timeLabel}
+                              </Text>
+                            }
+                          >
+                            <View
+                              testID={`highlight-play-${h().id}`}
+                              role="button"
+                              accessibilityLabel={t("player.playFromHere")}
+                              tooltip={<SipTooltip label={() => t("player.playFromHere")} placement="top" />}
+                              onPress={() => void playMediaHighlight(h())}
+                              style={{ cursor: "pointer" }}
+                              class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sip-dot/15 active:opacity-75"
+                            >
+                              <Ico icon={Play} size={10} class="text-sip-accent" />
+                              <Text class="text-[11px] font-mono text-sip-accent">
+                                {h().timeLabel}
+                              </Text>
+                            </View>
+                          </If>
                         </If>
                         <Text class="text-[11px] text-muted-foreground/80">
                           {formatRelativeTime(h().createdAt)}
@@ -793,92 +819,7 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                       </View>
                     </If>
 
-                    {/* Quiet Ghost Action Footer */}
-                    <View class="flex-row items-center justify-between pt-2 border-t border-border/45">
-                      <View class="flex-row items-center gap-1">
-                        <If when={!isDocNote()}>
-                          <View
-                            onPress={() =>
-                              openPosterForQuote({
-                                quoteOrig: h().quoteOrig,
-                                quoteZh: h().quoteZh,
-                                showTitle: h().sourceAuthor || "Sip · 细品",
-                                episodeTitle: h().sourceTitle,
-                                timeLabel: h().timeLabel,
-                                shareUrl: h().sourceUrl,
-                              })
-                            }
-                            role="button"
-                            style={{ cursor: "pointer" }}
-                            class="flex-row items-center gap-1.5 rounded-md px-2 py-1 hover:bg-muted active:opacity-75"
-                          >
-                            <Ico icon={ImageIcon} size={12} class={SIP_ACCENT.icon} />
-                            <Text class="text-[11.5px] font-medium text-foreground">
-                              {t("highlights.makePoster")}
-                            </Text>
-                          </View>
-                        </If>
-                        <View
-                          onPress={() => {
-                            const cn = cleanNote();
-                            const text = isDocNote()
-                              ? [h().sourceTitle ? `## ${h().sourceTitle}` : "", cn || h().note]
-                                  .filter(Boolean)
-                                  .join("\n\n")
-                              : [h().quoteOrig, h().quoteZh, cn ? `—— ${cn}` : ""]
-                                  .filter(Boolean)
-                                  .join("\n");
-                            void Clipboard.write({ text });
-                            notify("已复制笔记内容");
-                          }}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class="flex-row items-center gap-1 rounded-md px-2 py-1 hover:bg-muted active:opacity-75"
-                        >
-                          <Ico icon={Copy} size={11.5} class="text-muted-foreground" />
-                          <Text class="text-[11.5px] text-muted-foreground">
-                            {t("highlights.copy")}
-                          </Text>
-                        </View>
-                        <If
-                          when={
-                            !!h().sourceUrl ||
-                            (!!h().sourceId &&
-                              ["media", "obsidian", "article"].includes(h().sourceKind))
-                          }
-                        >
-                          <View
-                            testID={"quote-source-" + h().id}
-                            onPress={() => void openSource(h())}
-                            role="button"
-                            style={{ cursor: "pointer" }}
-                            class="flex-row items-center gap-1 rounded-md px-2 py-1 hover:bg-muted active:opacity-75"
-                          >
-                            <Ico icon={ExternalLink} size={11.5} class="text-muted-foreground" />
-                            <Text class="text-[11.5px] text-muted-foreground">
-                              {h().sourceKind === "media" && h().sourceId
-                                ? t("highlights.backToEpisode")
-                                : h().sourceUrl.startsWith("sip://book/")
-                                  ? t("highlights.backToBook")
-                                  : isDocNote() ||
-                                      ((h().sourceKind === "article" ||
-                                        h().sourceKind === "obsidian") &&
-                                        !!h().sourceId)
-                                    ? "回到原文"
-                                    : t("highlights.viewSource")}
-                            </Text>
-                          </View>
-                        </If>
-                      </View>
-                      <View
-                        onPress={() => void deleteHighlightById(h().id)}
-                        role="button"
-                        style={{ cursor: "pointer" }}
-                        class="p-1.5 rounded-md opacity-55 hover:opacity-100 hover:bg-destructive/10 active:opacity-75"
-                      >
-                        <Ico icon={Trash2} size={13} class="text-muted-foreground" />
-                      </View>
-                    </View>
+                    <HighlightActions item={h} note={cleanNote} isDocument={isDocNote} onOpen={openSource} />
                   </View>
             </View>
           </View>

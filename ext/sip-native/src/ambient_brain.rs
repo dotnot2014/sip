@@ -1,6 +1,6 @@
 /**
  * [INPUT]: media_titles 按需查译名。knowledge_search 读取候选、证据并融合排序。依赖 serde, serde_json, state::SipState, rss_db::{HighlightItem, RssArticle, AmbientArticleCandidate}, stream_ranker::tokenize_with_concepts, media::resolve_scenario_provider, subcast_core::{ctx::NoopSink, db, llm, model::{Segment, short_hash}, ops, settings}
- * [OUTPUT]: strip_markup_and_urls 同时为简报去除脚本、图片和链接地址。 关联检索只读取候选节目的译名、导读和识别状态。exports cross-modal bilingual hybrid search across highlights, full-history articles, books, Obsidian notes, and ALL SubCast media episodes (including `tr_cache`/`title-zh` translated Chinese titles and transcript/guide/deep-read content, with exact + multi-token + CJK/EN bigram IDF cosine + RRF fusion) and multi-source precision-gated Ambient Recall ("记忆闪电") recommender (L1 highlights/doc_notes/clippings/bookmarks + L2 genuinely read articles/episodes/books + L3 extension fallback, persistent cache & dismiss, async Chat-LLM bilingual concept expansion & strict editor reranker with one-sentence connection reasons)
+ * [OUTPUT]: 浏览器扩展按文本直接关联本地内容，不访问 AI 凭据。strip_markup_and_urls 同时为简报去除脚本、图片和链接地址。 关联检索只读取候选节目的译名、导读和识别状态。exports cross-modal bilingual hybrid search across highlights, full-history articles, books, Obsidian notes, and ALL SubCast media episodes (including `tr_cache`/`title-zh` translated Chinese titles and transcript/guide/deep-read content, with exact + multi-token + CJK/EN bigram IDF cosine + RRF fusion) and multi-source precision-gated Ambient Recall ("记忆闪电") recommender (L1 highlights/doc_notes/clippings/bookmarks + L2 genuinely read articles/episodes/books + L3 extension fallback, persistent cache & dismiss, async Chat-LLM bilingual concept expansion & strict editor reranker with one-sentence connection reasons)
  * [POS]: Local privacy-first personal knowledge brain powering Ambient Recall ("记忆闪电") while reading, Cmd+K Spotlight, and sip-mcp retrieval
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1922,6 +1922,18 @@ fn memory_kind_zh_label(kind: &str) -> &'static str {
     }
 }
 
+/// 扩展只展示本地关联。跳过仅供文章阅读器显示 AI 精排入口的服务商检查。
+pub(crate) fn find_local_text_connections(
+    state: &SipState,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<AmbientConnection>> {
+    let Some(ctx) = build_query_context(state, None, Some(query), &[])? else {
+        return Ok(Vec::new());
+    };
+    collect_and_score_ambient_candidates(state, &ctx, limit, false, &HashSet::new())
+}
+
 /// Surfaces semantically related past memories (and high-signal library extensions when personal
 /// memories < 2) while reading an article/note. Reads cached AI refinements immediately when fresh;
 /// otherwise runs the fast local multi-source hybrid pipeline without network latency.
@@ -2445,6 +2457,7 @@ mod tests {
             anchor_json: "{}".to_string(),
             position_order: 0.0,
             external_id: String::new(),
+            color_updated_at: 0,
         }
     }
 

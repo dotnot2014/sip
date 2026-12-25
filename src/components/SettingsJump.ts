@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SettingsReadingPanel 提供文章、音视频标签和阅读进度锚点。 设置卡片挂载时提供 NSH ViewRef。SettingsView 提供目标与内容滚动区。
+ * [INPUT]: BookLookupSettings 注册书内查词。SettingsReadingPanel 提供文章、音视频标签和阅读进度锚点。 设置卡片挂载时提供 NSH ViewRef。SettingsView 提供目标与内容滚动区。
  * [OUTPUT]: 支持直达两组标签设置。 settingAnchor 注册卡片。settingsScroller 在切页后定位到目标或页首。
  * [POS]: 只保留当前面板的原生视图引用。卸载和下一次导航都会撤销旧定位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,7 +8,7 @@ import { cleanup, type ScrollRef, type ViewRef } from "nsh";
 
 export type SettingAnchor =
   | "reading-progress" | "article-tabs"
-  | "language" | "ui-fonts" | "sidebar" | "density" | "media-tabs" | "bilingual" | "subtitles" | "selection" | "poster" | "prefetch"
+  | "language" | "ui-fonts" | "sidebar" | "density" | "media-tabs" | "bilingual" | "book-lookup" | "subtitles" | "selection" | "poster" | "prefetch"
   | "transfer" | "anki" | "mcp" | "doctor" | "youtube" | "bilibili" | "storage";
 
 const cards = new Map<SettingAnchor, ViewRef>();

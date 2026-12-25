@@ -1,6 +1,6 @@
 /**
- * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 问答仅在打开或切换内容时回到底部。文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [INPUT]: wantsDerivedImage 识别读图后创作。输入框用当前会话标识隔离听写。companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。从助理或扩展回看时，定位当前正文中的原句。文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏采用极淡 `bg-sip-companion` 底色（与音视频、电子书伴读栏统一）并保持方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,6 +22,7 @@ import {
   Easing,
   effect,
   Image,
+  type InputRef,
   keymap,
   openUrl,
   Overlay,
@@ -36,6 +37,8 @@ import {
 import { colorScheme } from "nsh";
 import { Menu } from "nsh/desktop";
 import { SelectionBar,selectionAction } from "./SelectionTools";
+import { HighlightColorDotPicker, HighlightDeleteAction } from "./HighlightManageControls";
+import { findOverlappingHighlight } from "../utils/highlightOverlap";
 import { MarkdownNoteView } from "./MarkdownNoteView";
 import { FirstTouchQuickBar } from "./FirstTouchShowcase";
 import { TtsTransportBar } from "./TtsTransportBar";
@@ -63,7 +66,8 @@ import {
 import {articlePassage,prefs,tools,names,type Tool} from "../store/selection";
 import { sentenceFor } from "./WordCard";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
-import { Input, TextView } from "nsh/base";
+import { Input, TextView, type TextViewRef } from "nsh/base";
+import { passageRange } from "../utils/passageFocus";
 import { exportPdfWithActivity, isExportingPdf, openActivityCenter } from "../store/activity";
 import { pdfSavedMessage, pdfErrorMessage, buildArticlePdfHtml } from "../utils/exportPdfHtml";
 import { sipApi } from "../api/client";
@@ -88,6 +92,8 @@ import {
   articleVersion,
   askActiveArticle,
   clearActiveArticleChat,
+  rewindActiveArticleChat,
+  stopActiveArticleChat,
   companionPrefs,
   deleteHighlightById,
   escapeDismissTick,
@@ -132,6 +138,7 @@ import {
   openHighlightFromCommand,
   activeForYouReadingTarget,
   pendingArticleScrollRestore,
+  pendingPassage,
   pendingChatFocus,
   pushReaderReturn,
   readerReturnStack,
@@ -220,10 +227,19 @@ import {
   ReaderReturnButton,
 } from "./AmbientRecallCards";
 import { AiArtifactMessage } from "./AiArtifactCard";
+import { hydrateSipUiStates } from "../store/sipUiState";
+import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
+  AiAnswerSelectionPill,
+  AiChatFindBar,
+  AiComposerQueueTray,
   AiFollowUpChips,
+  AiInterruptedContinueBanner,
+  AiMessageNavRail,
   AiMultiSelectActionBar,
+  AiNewRowsMarker,
+  AiPrevQuestionChip,
   AiScrollToBottomPill,
   AiSelectableMessageRow,
   AiSourceStack,
@@ -238,6 +254,21 @@ import {
   type ImageAspectRatio,
 } from "./AiChatPrimitives";
 import {
+  buildMultiSelectPosterDraft,
+  composeFinalPrompt,
+  CONTINUE_GENERATION_PROMPT,
+  createChatDraftStore,
+  createChatQueueState,
+  dismissInterruptedRecovery,
+  estimateChatContextUsage,
+  findChatMatches,
+  formatCleanCopyText,
+  formatQuotedFollowUp,
+  getInterruptedRecovery,
+  isInterruptedReply,
+  type PastedTextBlock,
+} from "../utils/chatInteractions";
+import {
   AI_NOTE_TAG,
   cleanAiTurnContent,
   createChatNoteSelectionState,
@@ -250,10 +281,17 @@ import {
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
 import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
+import { wantsDerivedImage } from "../utils/imageArtifacts";
 import { useChatImageGen } from "../utils/useChatImageGen";
 import { articleVideoSource } from "../utils/videoSource";
 import { useChatVideoGen } from "../utils/useChatVideoGen";
-import type { AiImageArtifactData } from "../utils/imageArtifacts";
+import {
+  getImageStylePreset,
+  normalizeInfographicStyle,
+  type AiImageArtifactData,
+  type InfographicStyleId,
+} from "../utils/imageArtifacts";
+import { ImageGenSetupDialog } from "./ImageGenSetupDialog";
 import { type VideoAction, detectVideoIntent, extractPublicTopicHint, shouldSuggestVideoForAnswer, type VideoAspectRatio } from "../utils/videoArtifacts";
 import { ImageGenErrorCard, ImageGenProgressBar } from "./AiImageArtifactCard";
 import { VideoGenErrorCard, VideoGenProgressBar } from "./VideoGenPopover";
@@ -338,6 +376,10 @@ export function ArticleReader(props: {
   const needsTrafficLightInset = () => Boolean(props.focused) || (isFromWalk() && !sidebarVisible());
   const inspectorHasTrafficLights = () =>
     needsTrafficLightInset() && inspectorVisible() && Boolean(activeArticle()) && inspectorLeft();
+  effect(() => {
+    const id = activeArticle()?.id;
+    if (id) void hydrateSipUiStates("article", id);
+  });
   const workspaceMotion = createMotion();
   let prevFocusedState = Boolean(props.focused);
   effect(() => {
@@ -439,6 +481,155 @@ export function ArticleReader(props: {
   const selectionNoteOpen = signal(false);
   const savingSelection = signal(false);
   const articleNoteSelection = createChatNoteSelectionState(articleNoteScope, buildArticleSelectableTurns);
+  const articleDraftStore = createChatDraftStore();
+  const articleChatQueue = createChatQueueState();
+  const articleAttachedQuote = signal<string | null>(null);
+  const articlePastedBlocks = signal<PastedTextBlock[]>([]);
+  const articleComposerFocused = signal(false);
+  const articleDismissedContinueKey = signal<string | null>(null);
+  const articleAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const articleFindOpen = signal(false);
+  const articleFindQuery = signal("");
+  const articleFindIdx = signal(0);
+  const highlightedArticleTurnIdx = signal<number | null>(null);
+  let articleComposerInputRef: InputRef | null = null;
+  let articleHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const articleFindMatches = computed(() =>
+    findChatMatches(articleChat(), articleFindQuery())
+  );
+  const articleNavItems = computed(() =>
+    articleChat()
+      .map((t, i) => ({ turnIndex: i, role: t.role, label: t.content }))
+      .filter((t) => t.role === "user")
+      .map(({ turnIndex, label }) => ({ turnIndex, label }))
+  );
+  const articlePromptHistory = computed(() =>
+    articleChat()
+      .filter((t) => t.role === "user")
+      .map((t) => t.content)
+  );
+  const articleContextUsage = computed(() => {
+    const art = activeArticle();
+    const sourceChars =
+      (art?.contentHtml?.length || art?.summary?.length || 0);
+    return estimateChatContextUsage({
+      sourceChars,
+      turns: articleChat(),
+      modelName: activeChatModel(),
+    });
+  });
+  const articleInterruptedBanner = computed(() => {
+    if (isThisArticleChatBusy()) return null;
+    const aid = activeArticle()?.id ?? "";
+    if (!aid) return null;
+    const scopeKey = `article:${aid}`;
+    const recovery = getInterruptedRecovery(scopeKey);
+    if (recovery && articleDismissedContinueKey() !== `${scopeKey}:rec`) {
+      return { key: `${scopeKey}:rec`, label: "上次回答在退出前未完成", isRecovery: true };
+    }
+    const turns = articleChat();
+    const last = turns[turns.length - 1];
+    if (last && last.role === "assistant" && isInterruptedReply(last.content)) {
+      const k = `${scopeKey}:stop:${turns.length}`;
+      if (articleDismissedContinueKey() !== k) {
+        return { key: k, label: "回答已停止，可一键接着写", isRecovery: false };
+      }
+    }
+    return null;
+  });
+
+  function flashArticleTurn(idx: number) {
+    highlightedArticleTurnIdx.set(idx);
+    articleChatScroll.scrollToTurn(idx, true);
+    if (articleHighlightTimer) clearTimeout(articleHighlightTimer);
+    articleHighlightTimer = setTimeout(() => {
+      highlightedArticleTurnIdx.set(null);
+    }, 1200);
+  }
+
+  function stepArticleFind(delta: 1 | -1) {
+    const matches = articleFindMatches();
+    if (matches.length === 0) return;
+    const next = (articleFindIdx() + delta + matches.length) % matches.length;
+    articleFindIdx.set(next);
+    const hit = matches[next];
+    if (hit) flashArticleTurn(hit.turnIndex);
+  }
+
+  let prevFindQueryForArticle = "";
+  effect(() => {
+    const q = articleFindQuery();
+    if (q === prevFindQueryForArticle) return;
+    prevFindQueryForArticle = q;
+    articleFindIdx.set(0);
+    const first = untracked(() => articleFindMatches())[0];
+    if (first) flashArticleTurn(first.turnIndex);
+  });
+
+  cleanup(() => {
+    if (articleHighlightTimer) clearTimeout(articleHighlightTimer);
+  });
+
+  let lastDraftArticleId = "";
+  effect(() => {
+    const aid = activeArticle()?.id ?? "";
+    if (aid === lastDraftArticleId) return;
+    if (lastDraftArticleId) {
+      articleDraftStore.set(lastDraftArticleId, untracked(() => aiQuestion()));
+    }
+    lastDraftArticleId = aid;
+    aiQuestion.set(aid ? articleDraftStore.get(aid) : "");
+    articleAttachedQuote.set(null);
+    articlePastedBlocks.set([]);
+    articleDismissedContinueKey.set(null);
+    articleAnswerSelection.set(null);
+    articleFindOpen.set(false);
+    articleFindQuery.set("");
+  });
+
+  // Track unread newly arrived turns while reader is scrolled up browsing history.
+  effect(() => {
+    articleChatScroll.syncTurnCount(articleChat().length);
+  });
+
+  // Gentle composer focus when entering the AI chat tab so typing works immediately.
+  let articleFocusTimer: ReturnType<typeof setTimeout> | null = null;
+  let wasArticleAiTab = false;
+  effect(() => {
+    const isAi = inspectorPage() === "ai";
+    if (isAi && !wasArticleAiTab && !untracked(() => articleNoteSelection.active() || articleFindOpen())) {
+      if (articleFocusTimer) clearTimeout(articleFocusTimer);
+      articleFocusTimer = setTimeout(() => {
+        articleFocusTimer = null;
+        if (inspectorPage() === "ai" && !articleNoteSelection.active() && !articleFindOpen()) {
+          articleComposerInputRef?.focus();
+        }
+      }, 60);
+    } else if (!isAi && articleFocusTimer) {
+      clearTimeout(articleFocusTimer);
+      articleFocusTimer = null;
+    }
+    wasArticleAiTab = isAi;
+  });
+  cleanup(() => {
+    if (articleFocusTimer) clearTimeout(articleFocusTimer);
+  });
+
+  // Drain queued follow-up prompts automatically when the current reply finishes cleanly.
+  let wasArticleBusyForQueue = false;
+  effect(() => {
+    const busy = isThisArticleChatBusy();
+    const aid = activeArticle()?.id ?? "";
+    if (wasArticleBusyForQueue && !busy && aid) {
+      const next = articleChatQueue.dequeueNext();
+      if (next) {
+        const prompt = next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text;
+        void submitAiQuestion(prompt);
+      }
+    }
+    wasArticleBusyForQueue = busy;
+  });
   const docNoteDraft = signal("");
   const docNoteEditing = signal(false);
   const docNoteSavedAt = signal<number>(0);
@@ -1368,6 +1559,42 @@ export function ArticleReader(props: {
     return dw.length > 0 ? applyDifficultWordsToDocument(state.doc, dw, colorScheme()) : state.doc;
   });
 
+  // 临时查看原文，不改全局双语偏好。等 TextView 挂载后让原句落在视口中央。
+  let passageRef: TextViewRef | null = null;
+  const passageMatch = signal<{ articleId: string; start: number; end: number } | null>(null);
+  effect(() => {
+    const target = pendingPassage();
+    const id = activeArticle()?.id;
+    if (!target || target.articleId !== id || articleLoading()) return;
+    clearScrollRestoreTimer();
+    if (articleVersion() !== "original") articleVersion.set("original");
+    if (bilingualMode() !== "orig") bilingualMode.set("orig");
+    const doc = highlightedDoc();
+    if (!doc) return;
+    const timer = setTimeout(() => {
+      if (activeArticle()?.id !== id || pendingPassage() !== target) return;
+      const range = passageRange(TextView.plainText(doc), target);
+      pendingPassage.set(null);
+      if (range && passageRef) {
+        passageMatch.set({ articleId: target.articleId, ...range });
+        passageRef.revealRange(range);
+      } else {
+        notify(t("assistant.passageMoved"));
+      }
+    }, 35);
+    cleanup(() => clearTimeout(timer));
+  });
+  effect(() => {
+    const match = passageMatch();
+    if (!match) return;
+    if (match.articleId !== activeArticle()?.id || articleVersion() !== "original") {
+      passageMatch.set(null);
+      return;
+    }
+    const timer = setTimeout(() => passageMatch.set(null), 3500);
+    cleanup(() => clearTimeout(timer));
+  });
+
   function copyCurrentMarkdown() {
     const art = activeArticle();
     if (!art) return;
@@ -1384,7 +1611,7 @@ export function ArticleReader(props: {
 
   const aiChatMode = signal<AiComposerMode>("ask");
   const articleChatScroll = createChatAutoScroll({
-    isStreaming: () => isThisArticleChatBusy(),
+    isStreaming: () => isThisArticleChatBusy() || articleImageGen.busy() || articleVideoGen.busy(),
   });
   cleanup(() => {
     articleChatScroll.dispose();
@@ -1598,35 +1825,43 @@ export function ArticleReader(props: {
     const t = escapeDismissTick();
     if (t !== lastEscArticleMs) {
       lastEscArticleMs = t;
-      if (articleNoteSelection.active() && !articleNoteSelection.savingMode()) {
+      if (articleFindOpen()) {
+        articleFindOpen.set(false);
+      } else if (articleAnswerSelection()) {
+        articleAnswerSelection.set(null);
+      } else if (articleNoteSelection.active() && !articleNoteSelection.savingMode()) {
         articleNoteSelection.exit();
       }
     }
   });
 
   effect(() => {
-    const canBind = inspectorVisible() && inspectorPage() === "ai" && articleChat().length > 0;
+    const canBind = inspectorVisible() && inspectorPage() === "ai";
     if (!canBind) return;
     return keymap.bind(
       {
         "mod+shift+s": () => {
-          if (articleNoteSelection.active()) return;
+          if (articleChat().length === 0 || articleNoteSelection.active()) return;
           articleNoteSelection.enter(articleChat().map((_, i) => i));
         },
+        "mod+shift+f": () => {
+          if (articleChat().length === 0) return;
+          articleFindOpen.set(true);
+        },
+        "alt+pageup": () => articleChatScroll.scrollBy(-360, false),
+        "alt+pagedown": () => articleChatScroll.scrollBy(360, false),
+        "alt+home": () => articleChatScroll.scrollToTop(true),
+        "alt+end": () => articleChatScroll.jumpToBottom(true),
       },
       { when: "always" }
     );
   });
 
-  // 只在打开问答或切换文章时回到底部；文章对象原地更新（已读、译文、补全文）不能把用户拉回底部。
-  let lastChatResetKey = "";
   effect(() => {
     const visible = inspectorVisible() && inspectorPage() === "ai";
     const aid = activeArticle()?.id ?? "";
-    const key = visible && aid ? aid : "";
-    if (key === lastChatResetKey) return;
-    lastChatResetKey = key;
-    if (key) articleChatScroll.resetToBottom();
+    if (!visible || !aid) return;
+    articleChatScroll.syncScope(`article:${aid}`);
   });
 
   let prevArticleIdForChat = "";
@@ -1741,23 +1976,38 @@ export function ArticleReader(props: {
     });
   }
 
+  const imageSetupTarget = signal<{
+    mode: "create" | "redraw";
+    prompt: string;
+    rawPrompt: string;
+    turnIdx?: number;
+    style: InfographicStyleId;
+    ratio: ImageAspectRatio;
+  } | null>(null);
+
   async function runArticleImageGen(
     promptText: string,
     displayUserLabel?: string,
     turnIdx?: number,
     overrideRatio?: ImageAspectRatio,
-    rawPrompt?: string
+    rawPrompt?: string,
+    overrideStyle?: InfographicStyleId,
+    opts?: { isInfographic?: boolean; isDrawMode?: boolean; persistRatio?: boolean; visualBrief?: boolean }
   ) {
     if (!promptText.trim() || articleImageGen.busy()) return;
-    if (overrideRatio) articleImageGen.setRatio(overrideRatio);
+    if (overrideRatio && opts?.persistRatio !== false) articleImageGen.setRatio(overrideRatio);
     const art = activeArticle();
     const originArticleId = art?.id ?? "";
     const targetKey = `article:${originArticleId}`;
     if (turnIdx !== undefined) aiDrawingTurnIdx.set(turnIdx);
-    appendPersistedArticleTurn(originArticleId, {
-      role: "user",
-      content: displayUserLabel || `/画图 ${promptText}`,
-    });
+    if (!opts?.visualBrief) {
+      appendPersistedArticleTurn(originArticleId, {
+        role: "user",
+        content: displayUserLabel || `/画图 ${promptText}`,
+      });
+    }
+    articleChatScroll.jumpToBottom(true);
+    setTimeout(() => articleChatScroll.jumpToBottom(true), 80);
     try {
       await articleImageGen.start({
         targetKey,
@@ -1767,6 +2017,10 @@ export function ArticleReader(props: {
         body: art?.contentHtml || art?.summary || "",
         kindLabel: "文章",
         aspectRatio: overrideRatio,
+        style: overrideStyle,
+        visualBrief: opts?.visualBrief,
+        isInfographic: opts?.isInfographic,
+        isDrawMode: opts?.isDrawMode,
         onOpen: () => {
           if (originArticleId) requestChatFocus(`article:${originArticleId}`);
           inspectorVisible.set(true);
@@ -1795,9 +2049,31 @@ export function ArticleReader(props: {
     }
   }
 
-  function handleRedrawArticleImage(image: AiImageArtifactData, nextRatio: ImageAspectRatio) {
+  function openArticleImageRedraw(image: AiImageArtifactData) {
     const basePrompt = image.rawPrompt || image.prompt || `《${displayTitle()}》核心视觉图解`;
-    void runArticleImageGen(basePrompt, `按 ${nextRatio} 重画图解`, undefined, nextRatio, basePrompt);
+    const style =
+      image.style && image.style !== "auto"
+        ? normalizeInfographicStyle(image.style)
+        : articleImageGen.style();
+    imageSetupTarget.set({
+      mode: "redraw",
+      prompt: basePrompt,
+      rawPrompt: basePrompt,
+      style,
+      ratio: image.aspectRatio,
+    });
+  }
+
+  function openArticleImageCustomize(answer: string, turnIdx?: number) {
+    const prompt = buildDiagramPromptFromAnswer(answer, displayTitle());
+    imageSetupTarget.set({
+      mode: "create",
+      prompt,
+      rawPrompt: prompt,
+      turnIdx,
+      style: articleImageGen.style(),
+      ratio: articleImageGen.ratio(),
+    });
   }
 
   function handleArticleImageToVideo(image: AiImageArtifactData) {
@@ -1810,10 +2086,35 @@ export function ArticleReader(props: {
   }
 
   async function submitAiQuestion(preset?: string) {
-    const rawQ = (preset ?? aiQuestion()).trim();
-    if (!rawQ || isThisArticleChatBusy()) return;
-    if (!preset) aiQuestion.set("");
-    const q = expandSlashQuickPrompt(rawQ, "article") ?? rawQ;
+    const pasted = preset ? [] : articlePastedBlocks();
+    const rawDraft = (preset ?? aiQuestion()).trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = preset
+      ? rawDraft
+      : composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    if (isThisArticleChatBusy()) {
+      if (!preset) {
+        const quote = articleAttachedQuote() ?? undefined;
+        articleChatQueue.enqueue(rawQ, quote);
+        aiQuestion.set("");
+        articleAttachedQuote.set(null);
+        articlePastedBlocks.set([]);
+        const aid = activeArticle()?.id ?? "";
+        if (aid) articleDraftStore.clear(aid);
+      }
+      return;
+    }
+    const attached = preset ? null : articleAttachedQuote();
+    const expanded = expandSlashQuickPrompt(rawQ, "article") ?? rawQ;
+    const q = attached ? formatQuotedFollowUp(attached, expanded) : expanded;
+    if (!preset) {
+      aiQuestion.set("");
+      articleAttachedQuote.set(null);
+      articlePastedBlocks.set([]);
+      const aid = activeArticle()?.id ?? "";
+      if (aid) articleDraftStore.clear(aid);
+    }
+    articleAnswerSelection.set(null);
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       const promptText = vidIntent.mode === "direct" ? vidIntent.prompt : q;
@@ -1821,25 +2122,116 @@ export function ArticleReader(props: {
       return;
     }
     const intent = detectImageIntent(q);
-    if (aiChatMode() === "draw" || intent.mode === "direct") {
-      const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
-      await runArticleImageGen(promptText, q, undefined, undefined, q);
+    const explicitImageRequest =
+      aiChatMode() === "draw" ||
+      Boolean(parseImageCommand(q)) ||
+      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+    const art = activeArticle();
+    const hasPictures = Boolean(
+      socialMeta()?.images.length || socialMeta()?.quoted?.images.length ||
+      art?.image || /<img\b|!\[[^\]]*\]\(/i.test(art?.contentHtml ?? "")
+    );
+    const derive = hasPictures && (wantsDerivedImage(rawDraft) ||
+      (explicitImageRequest && /原图|原圖|这张|這張|参考|參考|配图|配圖|图中|圖中|第\s*\d+\s*张|this (?:image|picture)/i.test(rawDraft)));
+    if (derive) {
+      const result = await askActiveArticle(q, true);
+      if (result?.imageBrief && result.imageNumbers?.length && activeArticle()?.id === art?.id) {
+        await runArticleImageGen(result.imageBrief, q, undefined, undefined, q, undefined, { visualBrief: true });
+      }
       return;
     }
-    await askActiveArticle(q);
-    if (intent.mode === "with_answer") {
-      const msgs = articleChat();
-      const last = [...msgs].reverse().find((m) => m.role === "assistant" && m.content.trim());
-      if (last) {
-        await runArticleImageGen(
-          buildDiagramPromptFromAnswer(last.content, displayTitle()),
-          "自动配图",
-          undefined,
-          undefined,
-          q
-        );
-      }
+    if (explicitImageRequest) {
+      const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
+      await runArticleImageGen(promptText, q, undefined, undefined, q, undefined, {
+        isDrawMode: aiChatMode() === "draw",
+      });
+      return;
     }
+    const result = await askActiveArticle(q);
+    if (intent.mode === "with_answer" && result?.answer && activeArticle()?.id === art?.id) {
+      await runArticleImageGen(
+        buildDiagramPromptFromAnswer(result.answer, displayTitle()), "自动配图", undefined, undefined, q
+      );
+    }
+  }
+
+  function queueArticleDraft() {
+    const pasted = articlePastedBlocks();
+    const rawDraft = aiQuestion().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    articleChatQueue.enqueue(rawQ, articleAttachedQuote() ?? undefined);
+    aiQuestion.set("");
+    articleAttachedQuote.set(null);
+    articlePastedBlocks.set([]);
+    const aid = activeArticle()?.id ?? "";
+    if (aid) articleDraftStore.clear(aid);
+    articleComposerInputRef?.focus();
+  }
+
+  function steerArticleDraft() {
+    const pasted = articlePastedBlocks();
+    const rawDraft = aiQuestion().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    const attached = articleAttachedQuote();
+    const aid = activeArticle()?.id ?? "";
+    if (aid) {
+      articleChatQueue.pause();
+      stopActiveArticleChat(aid);
+      articleDraftStore.clear(aid);
+    }
+    aiQuestion.set("");
+    articleAttachedQuote.set(null);
+    articlePastedBlocks.set([]);
+    const prompt = attached ? formatQuotedFollowUp(attached, rawQ) : rawQ;
+    void submitAiQuestion(prompt);
+  }
+
+  function handleStopArticleChat() {
+    const aid = activeArticle()?.id ?? "";
+    if (!aid) return;
+    articleChatQueue.pause();
+    stopActiveArticleChat(aid);
+  }
+
+  async function handleRewindArticleTurn(turnIdx: number) {
+    const target = articleChat()[turnIdx];
+    const ok = await rewindActiveArticleChat(turnIdx);
+    if (ok && target?.role === "user") {
+      aiQuestion.set(target.content);
+      articleComposerInputRef?.focus();
+    }
+  }
+
+  function handleArticleAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
+    if (e.dragging) return;
+    const text = (e.text || "").trim();
+    if (text.length < 2 || !e.pageBounds) {
+      articleAnswerSelection.set(null);
+      return;
+    }
+    articleAnswerSelection.set({ text, pageBounds: e.pageBounds });
+  }
+
+  function saveArticleSnippetAsNote(snippet: string) {
+    const art = activeArticle();
+    if (!art || !snippet.trim()) return;
+    void saveHighlight(
+      {
+        sourceKind: articleSourceKind(art),
+        sourceId: art.id,
+        sourceTitle: displayTitle(),
+        sourceAuthor: art.sourceName || "文章",
+        sourceUrl: art.link || "",
+        quoteOrig: snippet.trim().slice(0, 90),
+        quoteZh: "",
+        note: snippet.trim(),
+        color: "sky",
+        timeLabel: AI_NOTE_TAG,
+      },
+      "已存为笔记"
+    );
   }
 
   async function handleSaveArticleHighlight() {
@@ -1976,6 +2368,13 @@ export function ArticleReader(props: {
     const normPlain=prepared?extractDocumentPlainText(prepared.doc):plain;
     return articlePassage(activeArticle()!,displayTitle(),value,sentence,wordStart,articleVersion(),normPlain);
   }
+
+  const matchedArticleHighlight = computed(() => {
+    if (!selectedText().trim() || !activeArticle()) return null;
+    const state = highlightRenderState();
+    const anchorResults = state && "results" in state ? state.results : undefined;
+    return findOverlappingHighlight(passage(), articleHighlights(), { anchorResults });
+  });
 
   function askSelectedText() {
     cancelDismissTimer();
@@ -3070,7 +3469,7 @@ export function ArticleReader(props: {
                   class="rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-75"
                 >
                   <Text class="text-[11.5px] font-medium text-foreground">
-                    ← 返回探索发现
+                    {previewSession()?.returnLabel ? `← ${previewSession()!.returnLabel}` : "← 返回探索发现"}
                   </Text>
                 </View>
                 <Text class="line-clamp-1 text-[12px] text-muted-foreground">
@@ -3605,6 +4004,9 @@ export function ArticleReader(props: {
                       else={
                         <TextView
                           document={highlightedDoc()}
+                          ref={(ref: TextViewRef) => { passageRef = ref; }}
+                          searchMatches={passageMatch() ? [{ start: passageMatch()!.start, end: passageMatch()!.end }] : []}
+                          currentSearchMatch={passageMatch() ? 0 : null}
                           selectable
                           links="open"
                           contextMenu={articleContextMenu()}
@@ -3658,6 +4060,10 @@ export function ArticleReader(props: {
                         rawHtml={rawOriginalHtml}
                         format={rawBodyFormat}
                         baseUrl={() => art().link}
+                        origPlainText={() => {
+                          const prepared = preparedArticleDoc();
+                          return prepared ? extractDocumentPlainText(prepared.doc) : "";
+                        }}
                         translations={bilingualMap}
                         mode={bilingualMode}
                         order={() => sipSettings().bilingualOrder ?? "orig-first"}
@@ -4203,7 +4609,7 @@ export function ArticleReader(props: {
           <Overlay anchor={selectionAnchor()} placement="top" align="center" offset={8} margin={12}
             onPressOutside={dismissSelection} onCancel={dismissSelection}>
             <View onMouseEnter={()=>{pillHovered=true;cancelDismissTimer();}} onMouseLeave={()=>{pillHovered=false;}}>
-              <SelectionBar prefix="article" passage={passage} close={dismissSelection} ask={askSelectedText}
+              <SelectionBar prefix="article" passage={passage} matchedHighlight={matchedArticleHighlight} close={dismissSelection} ask={askSelectedText}
                 read={()=>{const t=selectedText();dismissSelection();if(t)startArticleReadAloud({selectionText:t});}}
                 noteOpen={selectionNoteOpen} hold={v=>{savingSelection.set(v);if(!v)selectionNoteOpen.set(false);}}
                 afterNote={() => {
@@ -4230,7 +4636,7 @@ export function ArticleReader(props: {
           onCommit={(w) => void updateSipTypography({ inspectorWidth: Math.max(INSPECTOR_MIN_WIDTH, w) })}
         />
         <View
-          class="bg-background flex-col relative overflow-hidden"
+          class="bg-sip-companion flex-col relative overflow-hidden"
           testID="article-inspector"
           style={{ width: fittedInspector(), flexShrink: 0 }}
         >
@@ -4453,7 +4859,26 @@ export function ArticleReader(props: {
 
             {/* Tab 1: AI 对话 (SubCast-style empty intro + real-time streaming replies) */}
             <If when={inspectorPage() === "ai"}>
-              <View class="flex-1 flex-col overflow-hidden">
+              <View
+                class="flex-1 flex-col overflow-hidden"
+                onKeyDown={(e) => {
+                  if (
+                    articleComposerFocused() ||
+                    articleFindOpen() ||
+                    articleNoteSelection.active() ||
+                    e.defaultPrevented ||
+                    e.isComposing ||
+                    e.modifiers.platform ||
+                    e.modifiers.control ||
+                    e.modifiers.alt ||
+                    e.key.length !== 1
+                  ) {
+                    return;
+                  }
+                  articleComposerInputRef?.focus();
+                  articleComposerInputRef?.insertText(e.key);
+                }}
+              >
                 <View class="flex-1 relative overflow-hidden">
                 <Scroll
                   ref={articleChatScroll.scrollRef}
@@ -4519,15 +4944,21 @@ export function ArticleReader(props: {
                   >
                     <Each of={articleChat()}>
                       {(turn, idx) => (
+                        <View class="gap-2">
+                          <If when={articleChatScroll.unreadStartIndex() === idx()}>
+                            <AiNewRowsMarker />
+                          </If>
                         <AiSelectableMessageRow
                           rowRef={(r) => {
                             if (idx() === latestArticleUserIdx()) articleChatScroll.anchorRef(r);
                           }}
                           onLayout={(e) => {
+                            articleChatScroll.onTurnLayout(idx(), e);
                             if (idx() === latestArticleUserIdx()) articleChatScroll.onAnchorLayout(e);
                           }}
                           selecting={() => articleNoteSelection.active()}
                           selected={() => articleNoteSelection.isSelected(idx())}
+                          highlighted={() => highlightedArticleTurnIdx() === idx()}
                           onToggle={(shift) =>
                             articleNoteSelection.toggle(
                               idx(),
@@ -4535,6 +4966,20 @@ export function ArticleReader(props: {
                               articleChat().map((_, i) => i)
                             )
                           }
+                          onContextEdit={
+                            turn().role === "user"
+                              ? () => {
+                                  aiQuestion.set(turn().content);
+                                  articleComposerInputRef?.focus();
+                                }
+                              : undefined
+                          }
+                          onContextRewind={
+                            turn().role === "user"
+                              ? () => void handleRewindArticleTurn(idx())
+                              : undefined
+                          }
+                          rewindFollowingCount={() => Math.max(0, articleChat().length - idx() - 1)}
                           onContextSaveSingle={() =>
                             void saveArticleSingleTurn(idx(), "pair")
                           }
@@ -4542,7 +4987,8 @@ export function ArticleReader(props: {
                             articleNoteSelection.enter([idx()])
                           }
                           onContextCopy={() => {
-                            void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                            const cleaned = formatCleanCopyText(cleanAiTurnContent(turn())) || cleanAiTurnContent(turn());
+                            void Clipboard.write({ text: cleaned });
                             notify("已复制内容");
                           }}
                           class={
@@ -4557,9 +5003,18 @@ export function ArticleReader(props: {
                               <View class="gap-1.5">
                                 <AiArtifactMessage
                                   markdown={() => turn().content}
+                                  cardScope={{
+                                    surface: "article",
+                                    scopeId: activeArticle()?.id ?? "article",
+                                    messageId: `art-${idx()}`,
+                                    sourceTitle: activeArticle()?.title,
+                                    sourceUrl: activeArticle()?.link,
+                                  }}
+                                  onDiscussItem={(prompt) => void submitAiQuestion(prompt)}
                                   onEditVideo={runArticleVideoGen}
-                                  onRedrawImage={handleRedrawArticleImage}
+                                  onOpenImageRedraw={openArticleImageRedraw}
                                   onImageToVideo={handleArticleImageToVideo}
+                                  onSelectionChange={handleArticleAnswerSelection}
                                   onImagePress={({ image }) =>
                                     openMarkdownImageLightbox(
                                       turn().content,
@@ -4606,22 +5061,22 @@ export function ArticleReader(props: {
                                 <If when={!articleNoteSelection.active()}>
                                   <AiAnswerActionBar
                                     modelLabel={() => turn().model || "AI"}
-                                    content={() => turn().content}
+                                    content={() => projectMarkdownWithSipUi(turn().content, "markdown")}
+                                    speechContent={() => projectMarkdownWithSipUi(turn().content, "speech")}
                                     drawing={() => aiDrawingTurnIdx() === idx()}
                                     imageRatio={() => articleImageGen.ratio()}
-                                    onDrawDiagram={(overrideRatio) =>
-                                      void runArticleImageGen(
-                                        buildDiagramPromptFromAnswer(turn().content, displayTitle()),
-                                        overrideRatio
-                                          ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                                          : "将上面的回答画成知识图解",
-                                        idx(),
-                                        overrideRatio
-                                      )
+                                    imageStyle={() => articleImageGen.style()}
+                                    onDrawDiagram={() =>
+                                      openArticleImageCustomize(turn().content, idx())
                                     }
                                     videoGenerating={() => articleVideoGen.busy()}
                                     suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                                     onGenerateVideo={() => articleVideoGen.popoverOpen.set(true)}
+                                    onRegenerate={
+                                      idx() > 0 && articleChat()[idx() - 1]?.role === "user"
+                                        ? () => void submitAiQuestion(articleChat()[idx() - 1]!.content)
+                                        : undefined
+                                    }
                                     saved={() => articleNoteSelection.wasSaved({ ...turn(), index: idx() })}
                                     onSaveNote={() => void saveArticleSingleTurn(idx(), "pair")}
                                     onSaveAnswerOnly={() => void saveArticleSingleTurn(idx(), "answer_only")}
@@ -4633,6 +5088,7 @@ export function ArticleReader(props: {
                                       void appendArticleTurnsToDocNote(prev ? [prev, cur] : [cur]);
                                     }}
                                     onEnterMultiSelect={() => articleNoteSelection.enter([idx()])}
+                                    readAloudOwnerId={() => `art-chat:${activeArticle()?.id ?? ""}:${idx()}`}
                                     onSaveAllChat={() =>
                                       articleNoteSelection.enter(articleChat().map((_, i) => i))
                                     }
@@ -4652,6 +5108,7 @@ export function ArticleReader(props: {
                             />
                           </If>
                         </AiSelectableMessageRow>
+                        </View>
                       )}
                     </Each>
                   </If>
@@ -4677,6 +5134,15 @@ export function ArticleReader(props: {
                           streaming={() => true}
                           streamingCaret={<AiStreamCaret />}
                           selectable
+                          cardScope={{
+                            surface: "article",
+                            scopeId: activeArticle()?.id ?? "article",
+                            messageId: `art-${articleChat().length}`,
+                            sourceTitle: activeArticle()?.title,
+                            sourceUrl: activeArticle()?.link,
+                            preview: true,
+                          }}
+                          onDiscussItem={(prompt) => void submitAiQuestion(prompt)}
                           onImagePress={({ image }) =>
                             openMarkdownImageLightbox(
                               articleChatStream()?.text ?? "",
@@ -4737,6 +5203,25 @@ export function ArticleReader(props: {
                     />
                   </If>
 
+                  <If when={articleInterruptedBanner()}>
+                    {(banner) => (
+                      <AiInterruptedContinueBanner
+                        message={() => banner().label}
+                        onContinue={() => {
+                          const aid = activeArticle()?.id ?? "";
+                          if (aid) dismissInterruptedRecovery(`article:${aid}`);
+                          articleDismissedContinueKey.set(banner().key);
+                          void submitAiQuestion(CONTINUE_GENERATION_PROMPT);
+                        }}
+                        onDismiss={() => {
+                          const aid = activeArticle()?.id ?? "";
+                          if (aid) dismissInterruptedRecovery(`article:${aid}`);
+                          articleDismissedContinueKey.set(banner().key);
+                        }}
+                      />
+                    )}
+                  </If>
+
                   <If when={!articleNoteSelection.active() && !isThisArticleChatBusy() && articleChat().length > 0}>
                     <AiFollowUpChips
                       suggestions={() => ["用通俗例子再讲一遍", "列出 3 个反方观点", "/视频 把本文核心洞见做成讲解短视频"]}
@@ -4750,13 +5235,88 @@ export function ArticleReader(props: {
                   />
                   <View style={{ height: articleChatScroll.spacerHeight() }} />
                 </Scroll>
+                <AiMessageNavRail
+                  items={() => articleNavItems()}
+                  activeTurnIndex={articleChatScroll.activeTurnIndex}
+                  onJump={(turnIdx) => flashArticleTurn(turnIdx)}
+                />
+                <AiPrevQuestionChip
+                  target={() =>
+                    articleFindOpen() ? null : articleChatScroll.prevQuestionAbove(articleChat())
+                  }
+                  onJump={(turnIdx) => {
+                    articleChatScroll.dismissPrevQuestionForTurn(turnIdx);
+                    flashArticleTurn(turnIdx);
+                  }}
+                />
+                <AiChatFindBar
+                  open={() => articleFindOpen()}
+                  query={() => articleFindQuery()}
+                  onQueryChange={(q) => articleFindQuery.set(q)}
+                  matchCount={() => articleFindMatches().length}
+                  activeIndex={() => articleFindIdx()}
+                  onPrev={() => stepArticleFind(-1)}
+                  onNext={() => stepArticleFind(1)}
+                  onClose={() => {
+                    articleFindOpen.set(false);
+                    articleFindQuery.set("");
+                    articleComposerInputRef?.focus();
+                  }}
+                />
                 <AiScrollToBottomPill
                   testID="article-chat-jump-bottom"
                   visible={articleChatScroll.showJumpPill}
                   streaming={() => isThisArticleChatBusy()}
+                  unreadCount={() => articleChatScroll.unreadCount(articleChat().length)}
                   onPress={() => articleChatScroll.jumpToBottom(true)}
                 />
+                <AiAnswerSelectionPill
+                  selection={() => articleAnswerSelection()}
+                  onQuoteAsk={(text) => {
+                    articleAttachedQuote.set(text);
+                    articleComposerInputRef?.focus();
+                  }}
+                  onSaveNote={(text) => saveArticleSnippetAsNote(text)}
+                  onDismiss={() => articleAnswerSelection.set(null)}
+                />
                 </View>
+
+                <ImageGenSetupDialog
+                  open={() => Boolean(imageSetupTarget())}
+                  onClose={() => imageSetupTarget.set(null)}
+                  mode={() => imageSetupTarget()?.mode ?? "create"}
+                  contentTitle={() => displayTitle()}
+                  contentKindLabel={() => "文章"}
+                  initialStyle={() => imageSetupTarget()?.style ?? articleImageGen.style()}
+                  initialRatio={() => imageSetupTarget()?.ratio ?? articleImageGen.ratio()}
+                  busy={() => articleImageGen.busy()}
+                  onGenerate={({ style, ratio, extraInstruction, saveAsDefault }) => {
+                    const target = imageSetupTarget();
+                    if (!target) return;
+                    imageSetupTarget.set(null);
+                    if (saveAsDefault) {
+                      articleImageGen.setStyle(style);
+                      articleImageGen.setRatio(ratio);
+                    }
+                    const styleLabel = getImageStylePreset(style).label;
+                    const finalPrompt = extraInstruction
+                      ? `${target.prompt}\n\n补充要求：${extraInstruction}`
+                      : target.prompt;
+                    const userLabel =
+                      target.mode === "redraw"
+                        ? `按「${styleLabel} · ${ratio}」重画信息图`
+                        : `按「${styleLabel} · ${ratio}」将上面的回答画成信息图`;
+                    void runArticleImageGen(
+                      finalPrompt,
+                      userLabel,
+                      target.turnIdx,
+                      ratio,
+                      target.rawPrompt,
+                      style,
+                      { isInfographic: true, persistRatio: saveAsDefault }
+                    );
+                  }}
+                />
 
                 <VideoGenSetupDialog
                   open={() => articleVideoGen.popoverOpen()}
@@ -4787,29 +5347,96 @@ export function ArticleReader(props: {
                 <If
                   when={articleNoteSelection.active()}
                   else={
-                    <AiUnifiedComposer
-                      scope="article"
-                      value={() => aiQuestion()}
-                      onChange={(v) => aiQuestion.set(v)}
-                      onSubmit={() => void submitAiQuestion()}
-                      placeholder={() => "就这篇文章提问，或让 AI 画图解…"}
-                      busy={() => isThisArticleChatBusy()}
-                      mode={() => aiChatMode()}
-                      onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") articleVideoGen.popoverOpen.set(false); }}
-                      ratio={() => articleImageGen.ratio()}
-                      onRatioChange={(r) => articleImageGen.setRatio(r)}
-                      imageStyle={() => articleImageGen.style()}
-                      onImageStyleChange={(s) => articleImageGen.setStyle(s)}
-                      onToggleVideoConfig={() => articleVideoGen.popoverOpen.update((v) => !v)}
-                      videoConfigOpen={() => articleVideoGen.popoverOpen()}
-                      quickPrompts={() => ARTICLE_PROMPTS}
-                      onPickPrompt={(p) => void submitAiQuestion(p)}
-                      hasTurns={() => articleChat().length > 0}
-                      onEnterMultiSelect={() =>
-                        articleNoteSelection.enter(articleChat().map((_, i) => i))
-                      }
-                      onClear={() => void clearActiveArticleChat()}
-                    />
+                    <View class="flex-col">
+                      <AiComposerQueueTray
+                        items={articleChatQueue.items}
+                        paused={articleChatQueue.paused}
+                        onResume={() => {
+                          articleChatQueue.resume();
+                          if (!isThisArticleChatBusy()) {
+                            const next = articleChatQueue.dequeueNext();
+                            if (next) {
+                              void submitAiQuestion(
+                                next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text
+                              );
+                            }
+                          }
+                        }}
+                        onClear={() => articleChatQueue.clear()}
+                        onMoveUp={(id) => articleChatQueue.moveUp(id)}
+                        onRemove={(id) => articleChatQueue.remove(id)}
+                        onSendNow={(id) => {
+                          const entry = articleChatQueue.pullForEdit(id);
+                          if (!entry) return;
+                          const aid = activeArticle()?.id ?? "";
+                          if (aid) {
+                            articleChatQueue.pause();
+                            stopActiveArticleChat(aid);
+                          }
+                          void submitAiQuestion(
+                            entry.quote ? formatQuotedFollowUp(entry.quote, entry.text) : entry.text
+                          );
+                        }}
+                        onEdit={(id) => {
+                          const entry = articleChatQueue.pullForEdit(id);
+                          if (entry) {
+                            aiQuestion.set(entry.text);
+                            articleAttachedQuote.set(entry.quote ?? null);
+                            articleComposerInputRef?.focus();
+                          }
+                        }}
+                      />
+                      <AiUnifiedComposer
+                        voiceTarget={() => inspectorVisible() && !articleFindOpen() ? activeArticle()?.id ?? "" : ""}
+                        scope="article"
+                        value={() => aiQuestion()}
+                        onChange={(v) => aiQuestion.set(v)}
+                        onSubmit={() => void submitAiQuestion()}
+                        onStop={handleStopArticleChat}
+                        onQueueSubmit={queueArticleDraft}
+                        onSteerSubmit={steerArticleDraft}
+                        pastedBlocks={() => articlePastedBlocks()}
+                        onAddPastedBlock={(blk) => articlePastedBlocks.update((prev) => [...prev, blk])}
+                        onRemovePastedBlock={(id) =>
+                          articlePastedBlocks.update((prev) => prev.filter((b) => b.id !== id))
+                        }
+                        promptHistory={() => articlePromptHistory()}
+                        contextUsage={() => articleContextUsage()}
+                        onFocusedChange={(f) => articleComposerFocused.set(f)}
+                        onUserTyping={() => articleChatScroll.clearUnread()}
+                        placeholder={() => "就这篇文章提问，或让 AI 画图解…"}
+                        busy={() => isThisArticleChatBusy()}
+                        mode={() => aiChatMode()}
+                        onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") articleVideoGen.popoverOpen.set(false); }}
+                        ratio={() => articleImageGen.ratio()}
+                        onRatioChange={(r) => articleImageGen.setRatio(r)}
+                        imageStyle={() => articleImageGen.style()}
+                        onImageStyleChange={(s) => articleImageGen.setStyle(s)}
+                        onToggleVideoConfig={() => articleVideoGen.popoverOpen.update((v) => !v)}
+                        videoConfigOpen={() => articleVideoGen.popoverOpen()}
+                        quickPrompts={() => ARTICLE_PROMPTS}
+                        onPickPrompt={(p) => void submitAiQuestion(p)}
+                        hasTurns={() => articleChat().length > 0}
+                        onOpenFind={() => articleFindOpen.set(true)}
+                        onEnterMultiSelect={() =>
+                          articleNoteSelection.enter(articleChat().map((_, i) => i))
+                        }
+                        onClear={() => {
+                          articleChatQueue.clear();
+                          articleAttachedQuote.set(null);
+                          articlePastedBlocks.set([]);
+                          articleFindOpen.set(false);
+                          articleFindQuery.set("");
+                          void clearActiveArticleChat();
+                          articleChatScroll.resetToBottom();
+                        }}
+                        attachedQuote={() => articleAttachedQuote()}
+                        onClearQuote={() => articleAttachedQuote.set(null)}
+                        inputRef={(r) => {
+                          articleComposerInputRef = r;
+                        }}
+                      />
+                    </View>
                   }
                 >
                   <AiMultiSelectActionBar
@@ -4824,6 +5451,24 @@ export function ArticleReader(props: {
                     onAiRefineSave={() => void saveArticleTurnsRefined()}
                     onSaveEach={() => void saveArticleTurnsEach()}
                     onAppendDocNote={() => void appendArticleTurnsToDocNote()}
+                    onSharePoster={() => {
+                      const pickedIds = new Set(articleNoteSelection.selectedIndices());
+                      const picked = buildArticleSelectableTurns().filter((t) =>
+                        pickedIds.has(t.index)
+                      );
+                      if (picked.length === 0) return;
+                      openPosterForQuote(
+                        buildMultiSelectPosterDraft({
+                          turns: picked,
+                          sourceTitle: displayTitle(),
+                          sourceAuthor:
+                            activeArticle()?.sourceName ||
+                            "Sip 文章伴读",
+                          shareUrl: activeArticle()?.link,
+                        })
+                      );
+                      articleNoteSelection.exit();
+                    }}
                     onClose={() => articleNoteSelection.exit()}
                   />
                 </If>
@@ -5430,19 +6075,13 @@ export function ArticleReader(props: {
                               </If>
 
                               <View class="flex-row items-center justify-between pt-0.5">
-                                <View class="flex-row items-center gap-1.5">
-                                  <View
-                                    style={{
-                                      width: 8,
-                                      height: 8,
-                                      borderRadius: 4,
-                                      backgroundColor: col().dot,
-                                    }}
-                                  />
-                                  <Text class="text-muted-foreground" style={{ fontSize: metaFs() }}>
-                                    {col().label}
-                                  </Text>
-                                </View>
+                                <HighlightColorDotPicker
+                                  highlight={h}
+                                  size={8}
+                                  showLabel
+                                  labelFontSize={metaFs()}
+                                  testIDPrefix={`article-hl-color-${h().id}`}
+                                />
                                 <View class="flex-row items-center gap-1">
                                   <If when={!isEditing()}>
                                     <View
@@ -5481,14 +6120,11 @@ export function ArticleReader(props: {
                                       做海报
                                     </Text>
                                   </View>
-                                  <View
-                                    onPress={() => void deleteHighlightById(h().id)}
-                                    role="button"
-                                    style={{ cursor: "pointer" }}
-                                    class="p-1 rounded hover:bg-[#FEE2E2] dark:hover:bg-[#3B1818] active:opacity-75"
-                                  >
-                                    <Ico icon={Trash2} size={11.5} class="text-muted-foreground" />
-                                  </View>
+                                  <HighlightDeleteAction
+                                    highlight={h}
+                                    iconSize={11.5}
+                                    testIDPrefix={`article-hl-del-${h().id}`}
+                                  />
                                 </View>
                               </View>
                             </View>

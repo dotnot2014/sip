@@ -1,7 +1,7 @@
 /**
  * [INPUT]: wechat_mp 统一公众号链接。rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
- * [OUTPUT]: 批量映射文章标题和来源。同毫秒反馈按行号倒排。迁移合并公众号重复文章和阅读记录。摘要刷新保留全文。音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
- * [POS]: 文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。提供本地订阅、文章、已读、标注与偏好存储。
+ * [OUTPUT]: 改色按独立时间戳同步，保留批注和线型。支持轻量两级分组（`feed_folder_parents`、严格封顶两层、`create_feed_folder_with_parent`/`set_feed_folder_parent`/`folder_and_descendants`、同级上移下移、重命名级联与删除自动提升子分组，以及父分组文章聚合查询）。批量映射文章标题和来源。同毫秒反馈按行号倒排。迁移合并公众号重复文章和阅读记录。摘要刷新保留全文。音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
+ * [POS]: 单篇详情只读补齐旧网页视频。全文回填核对原文链接。仅为订阅补齐缺失的视频和封面。文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。为网页划线提供有效网址索引。提供本地订阅、文章、已读、标注与偏好存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use anyhow::Result;
@@ -193,6 +193,8 @@ pub struct HighlightItem {
     pub position_order: f64,
     #[serde(default)]
     pub external_id: String,
+    #[serde(default)]
+    pub color_updated_at: i64,
 }
 
 fn default_true() -> bool { true }
@@ -304,6 +306,8 @@ pub struct SipSettings {
     pub show_discover: bool,
     #[serde(default = "default_true")]
     pub show_for_you: bool,
+    #[serde(default = "default_true")]
+    pub show_assistant: bool,
     #[serde(default = "default_true")]
     pub show_walk: bool,
     #[serde(default = "default_true")]
@@ -504,6 +508,7 @@ impl Default for SipSettings {
             show_images: true,
             show_discover: true,
             show_for_you: true,
+            show_assistant: true,
             show_walk: true,
             show_featured: true,
             show_bookshelf: true,
@@ -684,6 +689,28 @@ pub struct RssDb {
     conn: Connection,
 }
 
+pub(crate) fn sanitize_folder_parents(
+    folders: &[String],
+    raw: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let valid: HashSet<&str> = folders.iter().map(|s| s.as_str()).collect();
+    let mut filtered: BTreeMap<String, String> = BTreeMap::new();
+    for (child, parent) in raw {
+        let c = child.trim();
+        let p = parent.trim();
+        if !c.is_empty() && !p.is_empty() && c != p && valid.contains(c) && valid.contains(p) {
+            filtered.insert(c.to_string(), p.to_string());
+        }
+    }
+    let child_keys: HashSet<String> = filtered.keys().cloned().collect();
+    filtered.retain(|_, parent| !child_keys.contains(parent));
+    filtered
+}
+
+fn folder_parents_json(map: &BTreeMap<String, String>) -> Result<String> {
+    Ok(serde_json::to_string(map)?)
+}
+
 impl RssDb {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
@@ -862,6 +889,7 @@ impl RssDb {
             ",
         )?;
         crate::activity_history::ensure_schema(&conn)?;
+        crate::ai_card_state::ensure_schema(&conn)?;
         // Smooth backward-compatible column migrations on highlights, personal_feeds, articles
         for ddl in [
             "ALTER TABLE highlights ADD COLUMN color TEXT NOT NULL DEFAULT 'amber'",
@@ -876,6 +904,7 @@ impl RssDb {
             "ALTER TABLE highlights ADD COLUMN position_order REAL NOT NULL DEFAULT 0",
             "ALTER TABLE highlights ADD COLUMN external_id TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE highlights ADD COLUMN deleted_at INTEGER",
+            "ALTER TABLE highlights ADD COLUMN color_updated_at INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE qiaomu_sources ADD COLUMN custom_name TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE qiaomu_sources ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE qiaomu_sources ADD COLUMN subscribed INTEGER NOT NULL DEFAULT 1",
@@ -901,6 +930,13 @@ impl RssDb {
         );
         let _ = conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_highlights_active_kind_source ON highlights(source_kind, source_id) WHERE deleted_at IS NULL",
+            [],
+        );
+        // 与 browser_reading 的网址范围查询共用表达式。兼容含前导空白的旧摘录。
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_highlights_active_url ON highlights(
+                ltrim(source_url,char(9,10,11,12,13,32)) COLLATE NOCASE
+             ) WHERE deleted_at IS NULL AND source_url<>''",
             [],
         );
         let mut db = Self { conn };
@@ -1901,13 +1937,69 @@ impl RssDb {
         folders
     }
 
+    pub fn get_feed_folder_parents(&self) -> BTreeMap<String, String> {
+        let raw: BTreeMap<String, String> = self
+            .get_kv("feed_folder_parents")
+            .and_then(|s| serde_json::from_str::<BTreeMap<String, String>>(&s).ok())
+            .unwrap_or_default();
+        if raw.is_empty() {
+            return raw;
+        }
+        sanitize_folder_parents(&self.list_feed_folders(), raw)
+    }
+
+    fn save_feed_folder_parents(
+        &self,
+        map: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>> {
+        let clean = sanitize_folder_parents(&self.list_feed_folders(), map.clone());
+        self.set_kv("feed_folder_parents", &folder_parents_json(&clean)?)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let _ = self.set_kv("subscriptions_org_updated_at", &now.to_string());
+        Ok(clean)
+    }
+
+    pub fn folder_and_descendants(&self, name: &str) -> Vec<String> {
+        let target = name.trim();
+        if target.is_empty() {
+            return Vec::new();
+        }
+        let folders = self.list_feed_folders();
+        let parents = self.get_feed_folder_parents();
+        let mut out = vec![target.to_string()];
+        for f in folders {
+            if f != target && parents.get(&f).map(String::as_str) == Some(target) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
     pub fn move_feed_folder(&self, name: &str, up: bool) -> Result<Vec<String>> {
         let mut folders = self.list_feed_folders();
         let index = folders.iter().position(|f| f == name)
             .ok_or_else(|| anyhow::anyhow!("分组已不存在"))?;
-        let target = if up { index.saturating_sub(1) } else { (index + 1).min(folders.len() - 1) };
-        folders.swap(index, target);
+        let parents = self.get_feed_folder_parents();
+        let my_parent = parents.get(name).map(String::as_str);
+        let siblings: Vec<usize> = folders
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| parents.get(f.as_str()).map(String::as_str) == my_parent)
+            .map(|(i, _)| i)
+            .collect();
+        let sib_pos = siblings
+            .iter()
+            .position(|&i| i == index)
+            .ok_or_else(|| anyhow::anyhow!("分组已不存在"))?;
+        let target_sib_pos = if up {
+            sib_pos.saturating_sub(1)
+        } else {
+            (sib_pos + 1).min(siblings.len() - 1)
+        };
+        folders.swap(siblings[sib_pos], siblings[target_sib_pos]);
         self.set_kv("feed_folders", &serde_json::to_string(&folders)?)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let _ = self.set_kv("subscriptions_org_updated_at", &now.to_string());
         Ok(folders)
     }
 
@@ -1999,6 +2091,87 @@ impl RssDb {
         Ok(folders)
     }
 
+    pub fn create_feed_folder_with_parent(
+        &self,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return Err(anyhow::anyhow!("分组名称不能为空"));
+        }
+        let clean_parent = parent.map(str::trim).filter(|s| !s.is_empty());
+        let Some(p) = clean_parent else {
+            let folders = self.create_feed_folder(clean)?;
+            return Ok((folders, self.get_feed_folder_parents()));
+        };
+        if clean == p {
+            return Err(anyhow::anyhow!("子分组名称不能与父分组相同"));
+        }
+        let mut parents = self.get_feed_folder_parents();
+        if parents.contains_key(p) {
+            return Err(anyhow::anyhow!("二级分组下不能再创建子分组"));
+        }
+        if parents.values().any(|pv| pv == clean) {
+            return Err(anyhow::anyhow!("已有子分组的目录不能设为子分组"));
+        }
+        let _ = self.clear_sync_tombstone("folder", p);
+        let _ = self.clear_sync_tombstone("folder", clean);
+        let mut folders = self.list_feed_folders();
+        if !folders.iter().any(|f| f == p) {
+            folders.push(p.to_string());
+        }
+        if !folders.iter().any(|f| f == clean) {
+            let mut insert_at = folders.len();
+            if let Some(p_idx) = folders.iter().position(|f| f == p) {
+                insert_at = p_idx + 1;
+                for (idx, f) in folders.iter().enumerate().skip(p_idx + 1) {
+                    if parents.get(f).map(String::as_str) == Some(p) {
+                        insert_at = idx + 1;
+                    }
+                }
+            }
+            folders.insert(insert_at, clean.to_string());
+        }
+        self.set_kv("feed_folders", &serde_json::to_string(&folders)?)?;
+        parents.insert(clean.to_string(), p.to_string());
+        let saved_parents = self.save_feed_folder_parents(&parents)?;
+        Ok((folders, saved_parents))
+    }
+
+    pub fn set_feed_folder_parent(
+        &self,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+        let clean = name.trim();
+        let folders = self.list_feed_folders();
+        if clean.is_empty() || !folders.iter().any(|f| f == clean) {
+            return Err(anyhow::anyhow!("分组已不存在"));
+        }
+        let mut parents = self.get_feed_folder_parents();
+        let clean_parent = parent.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(p) = clean_parent {
+            if p == clean {
+                return Err(anyhow::anyhow!("不能将分组设为自己的子分组"));
+            }
+            if !folders.iter().any(|f| f == p) {
+                return Err(anyhow::anyhow!("目标父分组不存在"));
+            }
+            if parents.contains_key(p) {
+                return Err(anyhow::anyhow!("二级分组下不能再嵌套子分组"));
+            }
+            if parents.values().any(|pv| pv == clean) {
+                return Err(anyhow::anyhow!("已有子分组的目录不能设为子分组"));
+            }
+            parents.insert(clean.to_string(), p.to_string());
+        } else {
+            parents.remove(clean);
+        }
+        let saved_parents = self.save_feed_folder_parents(&parents)?;
+        Ok((folders, saved_parents))
+    }
+
     pub fn rename_feed_folder(&self, old_name: &str, new_name: &str) -> Result<Vec<String>> {
         let old = old_name.trim();
         let next = new_name.trim();
@@ -2059,6 +2232,24 @@ impl RssDb {
             let _ = self.set_subscription_order(&sub_orders);
         }
         self.set_kv("feed_folders", &serde_json::to_string(&out)?)?;
+        let mut parents = self
+            .get_kv("feed_folder_parents")
+            .and_then(|s| serde_json::from_str::<BTreeMap<String, String>>(&s).ok())
+            .unwrap_or_default();
+        let old_parent = parents.remove(old);
+        let mut updated_parents: BTreeMap<String, String> = BTreeMap::new();
+        for (child, p) in parents {
+            let next_p = if p == old { next.to_string() } else { p };
+            if child != next_p {
+                updated_parents.insert(child, next_p);
+            }
+        }
+        if let Some(p) = old_parent {
+            if p != next && !updated_parents.values().any(|pv| pv == next) {
+                updated_parents.insert(next.to_string(), p);
+            }
+        }
+        let _ = self.save_feed_folder_parents(&updated_parents);
         if old != next {
             let _ = self.record_sync_tombstone("folder", old, chrono::Utc::now().timestamp_millis());
         }
@@ -2110,6 +2301,13 @@ impl RssDb {
             .filter(|f| f != target)
             .collect();
         self.set_kv("feed_folders", &serde_json::to_string(&folders)?)?;
+        let mut parents = self
+            .get_kv("feed_folder_parents")
+            .and_then(|s| serde_json::from_str::<BTreeMap<String, String>>(&s).ok())
+            .unwrap_or_default();
+        parents.remove(target);
+        parents.retain(|_, p| p != target);
+        let _ = self.save_feed_folder_parents(&parents);
         let _ = self.record_sync_tombstone("folder", target, chrono::Utc::now().timestamp_millis());
         Ok(folders)
     }
@@ -2381,6 +2579,23 @@ impl RssDb {
         Ok(added)
     }
 
+    pub(crate) fn update_article_fulltext(
+        &self,
+        id: &str,
+        link: &str,
+        article: &crate::readability::ExtractedArticle,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE articles SET
+               content_html = COALESCE(?3, content_html),
+               video_url = CASE WHEN trim(COALESCE(video_url, '')) = '' THEN ?4 ELSE video_url END,
+               image = CASE WHEN trim(COALESCE(image, '')) = '' THEN ?5 ELSE image END
+             WHERE id = ?1 AND link = ?2 AND origin IN ('personal', 'newsletter_pool', 'qiaomu')",
+            params![id, link, article.fulltext_body(), article.video_url, article.lead_image],
+        )?;
+        Ok(())
+    }
+
     pub fn update_article_versions(
         &self,
         id: &str,
@@ -2567,10 +2782,16 @@ impl RssDb {
             bind.push(div.to_string());
         }
         if let Some(grp) = group_name.filter(|s| !s.is_empty()) {
-            sql.push_str(" AND (pf.group_name = ? OR (qs.group_name = ? AND qs.subscribed = 1) OR os.group_name = ?)");
-            bind.push(grp.to_string());
-            bind.push(grp.to_string());
-            bind.push(grp.to_string());
+            let targets = self.folder_and_descendants(grp);
+            let placeholders = vec!["?"; targets.len()].join(", ");
+            sql.push_str(&format!(
+                " AND (pf.group_name IN ({placeholders}) OR (qs.group_name IN ({placeholders}) AND qs.subscribed = 1) OR os.group_name IN ({placeholders}))"
+            ));
+            for _ in 0..3 {
+                for t in &targets {
+                    bind.push(t.clone());
+                }
+            }
         }
         if only_unread {
             sql.push_str(" AND rs.article_id IS NULL");
@@ -2751,6 +2972,7 @@ impl RssDb {
             .optional()?;
         if let Some(ref mut art) = res {
             crate::x_bookmarks::hydrate_x_bookmark_article(&self.conn, art);
+            crate::article_media::restore_embedded_video(art);
         }
         Ok(res)
     }
@@ -3033,8 +3255,8 @@ impl RssDb {
             "INSERT OR REPLACE INTO highlights(
                 id, source_kind, source_id, source_title, source_author, source_url,
                 quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
-                color, tags_json, anchor_json, position_order, external_id, deleted_at
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,NULL)",
+                color, tags_json, anchor_json, position_order, external_id, deleted_at, color_updated_at
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,NULL,?18)",
             params![
                 h.id,
                 h.source_kind,
@@ -3052,7 +3274,8 @@ impl RssDb {
                 tags_json,
                 anchor_json,
                 h.position_order,
-                h.external_id
+                h.external_id,
+                h.color_updated_at
             ],
         )?;
         let _ = self.clear_sync_tombstone("highlight", &h.id);
@@ -3073,7 +3296,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights WHERE deleted_at IS NULL",
         );
         let mut bind: Vec<String> = Vec::new();
@@ -3122,6 +3346,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         let mut items: Vec<HighlightItem> = Vec::new();
@@ -3215,6 +3440,7 @@ impl RssDb {
                 anchor_json: r#"{"kind":"doc_note"}"#.to_string(),
                 position_order: 0.0,
                 external_id: String::new(),
+                color_updated_at: 0,
             })
         })?;
         let mut items = Vec::new();
@@ -3261,7 +3487,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights WHERE deleted_at IS NULL
              ORDER BY created_at DESC LIMIT ?1",
         )?;
@@ -3286,6 +3513,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3325,7 +3553,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights
              WHERE deleted_at IS NULL AND (",
         );
@@ -3366,6 +3595,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3395,7 +3625,8 @@ impl RssDb {
             "SELECT h.id, h.source_kind, h.source_id, h.source_title, h.source_author, h.source_url,
                     h.quote_orig, h.quote_zh, h.note, h.time_label, h.timestamp_sec, h.created_at,
                     COALESCE(h.color, 'amber'), COALESCE(h.tags_json, '[]'),
-                    COALESCE(h.anchor_json, '{}'), COALESCE(h.position_order, 0), COALESCE(h.external_id, '')
+                    COALESCE(h.anchor_json, '{}'), COALESCE(h.position_order, 0), COALESCE(h.external_id, ''),
+                    COALESCE(h.color_updated_at, 0)
              FROM highlights h
              JOIN highlights_fts f ON f.highlight_id = h.id
              WHERE highlights_fts MATCH ?1 AND h.deleted_at IS NULL
@@ -3423,6 +3654,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3792,12 +4024,15 @@ impl RssDb {
 
     pub fn get_highlight(&self, id: &str) -> Result<Option<HighlightItem>> {
         self.conn
-            .query_row(
+            .prepare_cached(
                 "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                         quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                         COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                        COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                        COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                        COALESCE(color_updated_at, 0)
                  FROM highlights WHERE id = ?1 AND deleted_at IS NULL",
+            )?
+            .query_row(
                 params![id],
                 |r| {
                     let tags_raw: String = r.get(13)?;
@@ -3820,6 +4055,7 @@ impl RssDb {
                         anchor_json: r.get(14)?,
                         position_order: r.get(15)?,
                         external_id: r.get(16)?,
+                        color_updated_at: r.get(17)?,
                     })
                 },
             )
@@ -3843,6 +4079,25 @@ impl RssDb {
             params![id, clean_note, norm_color],
         )?;
         Ok(())
+    }
+
+    pub fn update_highlight_color(&self, id: &str, color: &str) -> Result<String> {
+        let norm_color = parse_strict_highlight_color(color).ok_or_else(|| {
+            anyhow::anyhow!("无效的划线颜色: {color}（支持 amber/rose/violet/sky/emerald）")
+        })?;
+        let now = chrono::Utc::now().timestamp_millis();
+        // 改色保留原划线的直线或波浪线。单条语句返回实际保存值。
+        self.conn.query_row(
+            "UPDATE highlights
+             SET color = ?2 || CASE
+                 WHEN color LIKE '%:underline' THEN ':underline'
+                 WHEN color LIKE '%:wavy' THEN ':wavy'
+                 ELSE '' END,
+                 color_updated_at = MAX(COALESCE(color_updated_at, 0) + 1, ?3)
+             WHERE id = ?1 AND deleted_at IS NULL RETURNING color",
+            params![id, norm_color, now],
+            |row| row.get(0),
+        ).optional()?.ok_or_else(|| anyhow::anyhow!("未找到划线: {id}"))
     }
 
     pub fn delete_highlight(&self, id: &str) -> Result<()> {
@@ -4471,17 +4726,33 @@ pub struct HnDiscussionRow {
     pub fetched_at: i64,
 }
 
+/// Strictly parses any supported color token or Chinese label into Sip's canonical 5-color palette.
+/// Returns `None` for empty or unknown/misspelled values so write endpoints never silently coerce them to `amber`.
+pub fn parse_strict_highlight_color(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "rose" | "red" | "pink" | "coral" | "crimson" | "柔红" | "柔粉" | "红色" | "红" => Some("rose"),
+        "violet" | "purple" | "lavender" | "plum" | "淡紫" | "紫色" | "紫" => Some("violet"),
+        "sky" | "blue" | "cyan" | "indigo" | "晴蓝" | "蓝色" | "蓝" => Some("sky"),
+        "emerald" | "green" | "olive" | "sage" | "mint" | "浅翠" | "绿色" | "绿" => Some("emerald"),
+        "amber" | "yellow" | "orange" | "gold" | "暖黄" | "黄色" | "黄" => Some("amber"),
+        _ => None,
+    }
+}
+
 /// Normalizes any color token or Chinese label into Sip's canonical 5-color palette
 /// matching WeRead 1:1 (`amber` 黄, `rose` 红, `violet` 紫, `sky` 蓝, `emerald` 绿).
 pub fn normalize_highlight_color(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "rose" | "red" | "pink" | "coral" | "crimson" | "柔红" | "柔粉" | "红色" | "红" => "rose",
-        "violet" | "purple" | "lavender" | "plum" | "淡紫" | "紫色" | "紫" => "violet",
-        "sky" | "blue" | "cyan" | "indigo" | "晴蓝" | "蓝色" | "蓝" => "sky",
-        "emerald" | "green" | "olive" | "sage" | "mint" | "浅翠" | "绿色" | "绿" => "emerald",
-        "amber" | "yellow" | "orange" | "gold" | "暖黄" | "黄色" | "黄" | "" => "amber",
-        _ => "amber",
+    // 对齐前端 encodeHighlightColor。旧数据和普通荧光笔只保存色名。
+    const STYLED: [&str; 10] = [
+        "amber:underline", "rose:underline", "violet:underline", "sky:underline", "emerald:underline",
+        "amber:wavy", "rose:wavy", "violet:wavy", "sky:wavy", "emerald:wavy",
+    ];
+    if raw.contains(':') {
+        if let Some(value) = STYLED.into_iter().find(|v| v.eq_ignore_ascii_case(raw.trim())) {
+            return value;
+        }
     }
+    parse_strict_highlight_color(raw).unwrap_or("amber")
 }
 
 fn parse_note_color_prefix(s: &str) -> Option<(&'static str, &str)> {
@@ -4568,6 +4839,119 @@ fn subscription_order_and_folder_reorder_survive_rename_and_delete() {
     db.delete_feed_folder("人工智能", false).unwrap();
     let after_delete = db.get_subscription_order();
     assert!(!after_delete.contains_key("folder:人工智能"));
+}
+
+#[test]
+fn two_level_folder_hierarchy_enforces_cap_cascades_and_aggregates_articles() -> Result<()> {
+    let mut db = RssDb::open(Path::new(":memory:"))?;
+    db.create_feed_folder("AI")?;
+    let (folders, parents) = db.create_feed_folder_with_parent("播客", Some("AI"))?;
+    assert_eq!(folders, ["AI", "播客"]);
+    assert_eq!(parents.get("播客").map(String::as_str), Some("AI"));
+
+    // Create a second child and verify sibling-only move
+    db.create_feed_folder_with_parent("论文", Some("AI"))?;
+    db.create_feed_folder("生活")?;
+    assert_eq!(db.move_feed_folder("论文", true)?, ["AI", "论文", "播客", "生活"]);
+    // Moving parent down swaps with top-level sibling ("生活"), not child
+    let after_parent_down = db.move_feed_folder("AI", false)?;
+    assert_eq!(after_parent_down, ["生活", "论文", "播客", "AI"]);
+    assert_eq!(db.move_feed_folder("AI", true)?, ["AI", "论文", "播客", "生活"]);
+
+    // Strict 2-level cap rejections
+    assert!(db.create_feed_folder_with_parent("孙目录", Some("播客")).is_err());
+    assert!(db.set_feed_folder_parent("AI", Some("生活")).is_err());
+    assert!(db.set_feed_folder_parent("生活", Some("播客")).is_err());
+    assert!(db.set_feed_folder_parent("生活", Some("生活")).is_err());
+
+    // Nesting & unnesting an existing top-level folder
+    let (_, parents) = db.set_feed_folder_parent("生活", Some("AI"))?;
+    assert_eq!(parents.get("生活").map(String::as_str), Some("AI"));
+    let (_, parents) = db.set_feed_folder_parent("生活", None)?;
+    assert!(!parents.contains_key("生活"));
+
+    // Article aggregation across parent + child folders
+    db.upsert_personal_feed(&PersonalFeed {
+        id: "f-parent".into(),
+        title: "Parent Blog".into(),
+        url: "https://example.com/parent.xml".into(),
+        group_name: "AI".into(),
+        site_url: None,
+        updated_at: 100,
+        last_error: None,
+        unread_count: 0,
+        feed_kind: "rss".into(),
+        platform: String::new(),
+        handle: String::new(),
+        avatar_url: None,
+        created_at: 100,
+        article_count: 0,
+        latest_published_ts: 0,
+    })?;
+    db.upsert_personal_feed(&PersonalFeed {
+        id: "f-child".into(),
+        title: "Child Pod".into(),
+        url: "https://example.com/child.xml".into(),
+        group_name: "播客".into(),
+        site_url: None,
+        updated_at: 100,
+        last_error: None,
+        unread_count: 0,
+        feed_kind: "rss".into(),
+        platform: String::new(),
+        handle: String::new(),
+        avatar_url: None,
+        created_at: 100,
+        article_count: 0,
+        latest_published_ts: 0,
+    })?;
+    db.upsert_articles(&[
+        RssArticle {
+            id: "a-parent".into(),
+            origin: "personal".into(),
+            source_id: "f-parent".into(),
+            source_name: "Parent Blog".into(),
+            title: "Parent Article".into(),
+            link: "https://example.com/1".into(),
+            published_ts: 200,
+            ..Default::default()
+        },
+        RssArticle {
+            id: "a-child".into(),
+            origin: "personal".into(),
+            source_id: "f-child".into(),
+            source_name: "Child Pod".into(),
+            title: "Child Article".into(),
+            link: "https://example.com/2".into(),
+            published_ts: 300,
+            ..Default::default()
+        },
+    ])?;
+    let parent_arts = db.list_articles(None, None, None, Some("AI"), false, false, None, 20)?;
+    assert_eq!(parent_arts.len(), 2);
+    let child_arts = db.list_articles(None, None, None, Some("播客"), false, false, None, 20)?;
+    assert_eq!(child_arts.len(), 1);
+    assert_eq!(child_arts[0].id, "a-child");
+
+    // Rename parent cascades to children
+    db.rename_feed_folder("AI", "人工智能")?;
+    let parents = db.get_feed_folder_parents();
+    assert_eq!(parents.get("播客").map(String::as_str), Some("人工智能"));
+    assert_eq!(parents.get("论文").map(String::as_str), Some("人工智能"));
+
+    // Rename child keeps parent link
+    db.rename_feed_folder("播客", "音频")?;
+    let parents = db.get_feed_folder_parents();
+    assert!(!parents.contains_key("播客"));
+    assert_eq!(parents.get("音频").map(String::as_str), Some("人工智能"));
+
+    // Delete parent promotes children safely to top-level
+    db.delete_feed_folder("人工智能", false)?;
+    assert!(db.get_feed_folder_parents().is_empty());
+    let remaining = db.list_feed_folders();
+    assert!(remaining.contains(&"音频".to_string()));
+    assert!(remaining.contains(&"论文".to_string()));
+    Ok(())
 }
 
 #[test]
@@ -4827,6 +5211,7 @@ fn fts5_trigram_search_readonly_pool_and_batch_highlights() -> Result<()> {
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
     db.insert_highlight(&HighlightItem {
         id: "hl-book".into(),
@@ -4846,6 +5231,7 @@ fn fts5_trigram_search_readonly_pool_and_batch_highlights() -> Result<()> {
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
 
     let ro = RssDb::open_readonly(&path)?;
@@ -4976,6 +5362,7 @@ fn two_char_cjk_ascii_and_mixed_queries_recall_body_and_use_fts_narrowing() -> R
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
 
     // 1. 2-char CJK body-only recall ("路亚" is ONLY in content_html, not title/summary)
@@ -5124,6 +5511,16 @@ fn migrate_legacy_t5t6_wechat_feeds_switches_to_bestblogs_and_clears_error() -> 
                 Option::<String>::None
             ],
         )?;
+        db.conn.execute(
+            "INSERT INTO personal_feeds(id, title, url, group_name, last_error) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                "feed:unmatched",
+                "未收录测试公众号-XYZ",
+                "https://rss.t5t6.com/weread/MP_WXS_0000000001.xml",
+                "微信公众号",
+                Option::<String>::None
+            ],
+        )?;
         // Also insert an already-existing BestBlogs feed for 赛博禅心 and a duplicate legacy t5t6 feed
         db.conn.execute(
             "INSERT INTO personal_feeds(id, title, url, group_name) VALUES (?1, ?2, ?3, ?4)",
@@ -5154,9 +5551,16 @@ fn migrate_legacy_t5t6_wechat_feeds_switches_to_bestblogs_and_clears_error() -> 
     );
     assert!(agentju.last_error.is_none());
 
-    // Account without BestBlogs entry remains untouched
+    // 葬AI is now present in BestBlogs 674-feed catalog and migrates cleanly
     let zangai = feeds.iter().find(|f| f.id == "feed:zangai").unwrap();
-    assert_eq!(zangai.url, "https://rss.t5t6.com/weread/MP_WXS_3988614169.xml");
+    assert_eq!(
+        zangai.url,
+        "https://wechat2rss.bestblogs.dev/feed/1246d10fc107e600ae8897ec3dcb9be31cda79d7.xml"
+    );
+
+    // Account without BestBlogs entry remains untouched
+    let unmatched = feeds.iter().find(|f| f.id == "feed:unmatched").unwrap();
+    assert_eq!(unmatched.url, "https://rss.t5t6.com/weread/MP_WXS_0000000001.xml");
 
     // Duplicate legacy row is skipped cleanly without UNIQUE constraint error
     let cyber_old = feeds.iter().find(|f| f.id == "feed:cyberzen-old").unwrap();
@@ -5651,4 +6055,77 @@ fn sip_settings_defaults_ui_typography_and_audio_subtitles_next() {
     assert_eq!(serialized["uiFontMono"], "JetBrains Mono");
     assert_eq!(serialized["uiFontScale"], 1.05);
     assert_eq!(serialized["audioSubtitlesShowNext"], false);
+}
+
+#[test]
+fn update_highlight_color_normalizes_preserves_note_and_rejects_missing_id() -> Result<()> {
+    let db = RssDb::open(Path::new(":memory:"))?;
+    let hl = HighlightItem {
+        id: "hl-color-1".into(),
+        source_kind: "article".into(),
+        source_id: "art-1".into(),
+        source_title: "Title".into(),
+        source_author: "Author".into(),
+        source_url: "https://example.invalid/a".into(),
+        quote_orig: "Original quote".into(),
+        quote_zh: String::new(),
+        note: "Keep this thought untouched".into(),
+        time_label: String::new(),
+        timestamp_sec: None,
+        created_at: 1000,
+        color: "amber".into(),
+        tags: Vec::new(),
+        anchor_json: String::new(),
+        position_order: 0.0,
+        external_id: String::new(),
+        color_updated_at: 0,
+    };
+    db.insert_highlight(&hl)?;
+
+    for style in ["underline", "wavy"] {
+        let mut styled = hl.clone();
+        styled.id = format!("styled-{style}");
+        styled.color = format!("sky:{style}");
+        db.insert_highlight(&styled)?;
+        assert_eq!(db.get_highlight(&styled.id)?.unwrap().color, styled.color);
+        assert_eq!(db.update_highlight_color(&styled.id, "green")?, format!("emerald:{style}"));
+        let saved = db.get_highlight(&styled.id)?.unwrap();
+        assert_eq!(saved.color, format!("emerald:{style}"));
+        assert_eq!(saved.note, styled.note);
+    }
+    for color in ["amber", "rose", "violet", "sky", "emerald"] {
+        let updated = db.update_highlight_color(&hl.id, color)?;
+        assert_eq!(updated, color);
+        let row = db.get_highlight(&hl.id)?.expect("highlight exists");
+        assert_eq!(row.color, color);
+        assert_eq!(row.note, "Keep this thought untouched");
+    }
+
+    assert_eq!(db.update_highlight_color(&hl.id, "blue")?, "sky");
+    assert_eq!(db.update_highlight_color(&hl.id, "绿色")?, "emerald");
+    assert_eq!(db.update_highlight_color(&hl.id, "RED")?, "rose");
+    assert_eq!(db.update_highlight_color(&hl.id, "purple")?, "violet");
+    let after_violet = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(after_violet.color, "violet");
+    assert!(after_violet.color_updated_at > 0);
+    assert_eq!(after_violet.note, "Keep this thought untouched");
+
+    // Strict validation: empty or unknown/misspelled colors must fail without mutating color
+    assert!(db.update_highlight_color(&hl.id, "").is_err());
+    assert!(db.update_highlight_color(&hl.id, "   ").is_err());
+    assert!(db.update_highlight_color(&hl.id, "bleu").is_err());
+    assert!(db.update_highlight_color(&hl.id, "invalid-color").is_err());
+    let still_violet = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(still_violet.color, "violet");
+    assert_eq!(still_violet.color_updated_at, after_violet.color_updated_at);
+
+    // Monotonic color_updated_at on subsequent recolor
+    assert_eq!(db.update_highlight_color(&hl.id, "amber")?, "amber");
+    let final_row = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(final_row.color, "amber");
+    assert!(final_row.color_updated_at > after_violet.color_updated_at);
+    assert_eq!(final_row.note, "Keep this thought untouched");
+
+    assert!(db.update_highlight_color("hl-missing", "sky").is_err());
+    Ok(())
 }

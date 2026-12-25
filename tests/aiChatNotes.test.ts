@@ -1,9 +1,10 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", aiChatNotes helpers from ../src/utils/aiChatNotes, and slash menu helpers from ../src/utils/quickPrompts
- * [OUTPUT]: verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift 连选、历史裁剪、迟到回执、部分失败重试与 /笔记 入口
+ * [OUTPUT]: 断言截图问法触发读图与生图。切篇并输入新问题后才放行听写，验证旧回执失效。verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift 连选、历史裁剪、迟到回执、部分失败重试与 /笔记 入口
  * [POS]: Automated regression suite for WeChat-style multi-select & instant save-to-note across Article, Book, and Media AI companions
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { wantsDerivedImage } from "../src/utils/imageArtifacts";
 import { expect, open, test } from "nsh/test";
 import {
   AI_NOTE_TAG,
@@ -284,4 +285,43 @@ test("文章追加笔记期间切篇，迟到完成不改新文章的草稿", as
 
   await app.press("id:doc-note-done-btn");
   await app.waitFor("text:article-B|第二篇保留的笔记");
+});
+
+test("文章伴读听写 · 切篇后迟到的转写不能改写新问题", async () => {
+  using app = await open("./ArticleChatNotes.tsx", {
+    platform: "macos", locale: "zh-CN", storage: { "voice.mode": "late" },
+  });
+  await app.waitFor("id:ai-voice-mic");
+  await app.press("id:ai-voice-mic");
+  await app.waitFor("id:ai-voice-recording");
+  await app.press("id:ai-voice-mic");
+  await app.waitUntil(() => !!app.storage()["voice.finished"]);
+  await app.press("id:switch-article");
+  await app.waitFor("id:ai-composer-input");
+  await app.type("id:ai-composer-input", "新文章的问题");
+  await app.press("id:voice-deliver");
+  await app.waitUntil(() => app.storage()["voice.delivered"] === app.storage()["voice.finished"]);
+  expect(app.storage()["voice.cancelled"]).toBe(app.storage()["voice.finished"]);
+  expect(app.value("id:ai-composer-input")).toBe("新文章的问题");
+  expect(app.shows("id:ai-voice-review")).toBe(false);
+});
+
+test("帖子读图 · 从输入框先问图，再将本轮方案交给生图服务", async () => {
+  using app = await open("./ArticleChatNotes.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.waitFor("id:ai-composer-input");
+  await app.type("id:ai-composer-input", "描述下图片内容，衍生做一个新图");
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => !!app.storage()["vision.output"]);
+  expect(app.storage()["vision.input"]).toBe("article-A|true");
+  expect(app.storage()["vision.output"]).toBe("true|橘色小狐狸在浅绿色雪地里放风筝");
+  expect(app.storage()["vision.duplicate"]).toBe(undefined);
+});
+
+test("帖子读图 · 仅提问、拒绝出图和索要提示词都不启动生图", () => {
+  for (const q of ["描述下图片内容", "图2 是什么", "只分析画风，不要生成新图", "参考原图生成新图的提示词", "如何生成新图？", "找出图里的动物", "描述这张插画图片", "生成图表"]) {
+    expect(wantsDerivedImage(q)).toBe(false);
+  }
+  for (const q of ["描述下图片内容，衍生做一个新图", "参考这张图再画一张", "生成一幅新的插画", "Describe the image and create a new illustration"]) {
+    expect(wantsDerivedImage(q)).toBe(true);
+  }
 });

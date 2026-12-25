@@ -1,14 +1,14 @@
 /**
- * [INPUT]: depends on sipApi from ../api/client, RssArticle/ChatMessage/SipSettings from ../types, articleFulltext policy (needsFulltextEnrichment, shouldAcceptFulltextReplacement), and bilingual helpers (extractTranslatableBlocks, isPredominantlyForeignArticle)
- * [OUTPUT]: exports speculative article prefetch cache (getPrefetchedArticle, setPrefetchedArticle, getPrefetchedBilingual, mergePrefetchedBilingual, scheduleNextArticlesPrefetch, cancelScheduledPrefetch, clearPrefetchCache)
- * [POS]: 预取后两篇正文和首屏译文。预取只填缓存，已读由打开文章的操作写入。
+ * [INPUT]: sipApi 以未读标记关闭的方式加载文章。articleFulltext 决定正文与媒体如何合并。
+ * [OUTPUT]: 缓存后两篇正文、媒体和首屏译文。已开始的抓取回填原篇，切篇停止后续预取。
+ * [POS]: 预取不写已读。打开文章时由 appStore 写入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { sipApi } from "../api/client";
+import { sipApi, type ArticleFulltextResult } from "../api/client";
 import type { ChatTurn, RssArticle, SipSettings } from "../types";
 import {
+  mergeArticleFulltext,
   needsFulltextEnrichment,
-  shouldAcceptFulltextReplacement,
 } from "./articleFulltext";
 import {
   extractTranslatableBlocks,
@@ -66,14 +66,14 @@ export function setPrefetchedArticle(article: RssArticle, chat: ChatTurn[]) {
   trimMap(articleCache);
 }
 
-export function patchPrefetchedArticleHtml(articleId: string, contentHtml: string) {
+export function updatePrefetchedArticle(articleId: string, update: (article: RssArticle) => RssArticle) {
   const hit = articleCache.get(articleId);
-  if (!hit) return;
-  articleCache.set(articleId, {
-    ...hit,
-    article: { ...hit.article, contentHtml },
-    fetchedAt: Date.now(),
-  });
+  if (!hit) return null;
+  const article = update(hit.article);
+  if (article !== hit.article) {
+    articleCache.set(articleId, { ...hit, article, fetchedAt: Date.now() });
+  }
+  return article;
 }
 
 export function getPrefetchedBilingual(articleId: string): Record<string, string> | null {
@@ -117,7 +117,7 @@ export interface SchedulePrefetchOptions {
   list: RssArticle[];
   settings: SipSettings;
   attemptedFulltextIds?: Set<string>;
-  onFulltextPatched?: (articleId: string, contentHtml: string) => void;
+  onFulltextPatched?: (articleId: string, link: string, result: ArticleFulltextResult) => void;
 }
 
 /**
@@ -185,13 +185,16 @@ async function runSequentialPrefetch(
     ) {
       opts.attemptedFulltextIds?.add(id);
       try {
-        const res = await sipApi.fetchArticleFulltext(fullArticle.link, id);
-        if (epoch !== prefetchEpoch) return;
-        const fetchedHtml = res?.contentHtml?.trim() || "";
-        if (shouldAcceptFulltextReplacement(fullArticle.contentHtml, fetchedHtml, false)) {
-          fullArticle = { ...fullArticle, contentHtml: fetchedHtml };
-          patchPrefetchedArticleHtml(id, fetchedHtml);
-          opts.onFulltextPatched?.(id, fetchedHtml);
+        const link = fullArticle.link;
+        const res = await sipApi.fetchArticleFulltext(link, id);
+        // 切到预取的文章后，已发出的请求仍可回填。后续文章由新预取序列接手。
+        const latest = getPrefetchedArticle(id)?.article;
+        if (!latest || latest.link !== link) continue;
+        const merged = mergeArticleFulltext(latest, link, res);
+        fullArticle = merged;
+        if (merged !== latest) {
+          updatePrefetchedArticle(id, () => merged);
+          opts.onFulltextPatched?.(id, link, res);
         }
       } catch {
         // Silent background failure — user can still manually extract when opened

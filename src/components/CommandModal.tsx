@@ -499,7 +499,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
           onPress={() => {}}
           focusable={false}
           testID="command-surface"
-          class="rounded-2xl bg-card border border-border overflow-hidden flex-col shadow-2xl"
+          class="rounded-2xl bg-card text-foreground border border-border overflow-hidden flex-col shadow-2xl"
           style={{ width: 856, maxWidth: "94%", height: panelHeight(), maxHeight: "86%" }}
         >
         <View

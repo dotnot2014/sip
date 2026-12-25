@@ -1,11 +1,12 @@
 /**
- * [INPUT]: 分别预置文章和音视频侧栏标签。模拟拖入地址并记录书架接到的原始字符串。读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 可记录文章 PDF 传递的字体。文章和单集分别保存收藏。可预置跨页播客、视频、独立 X 书签和剪藏计数。可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。模拟设置页中的 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [INPUT]: 分别预置文章和音视频侧栏标签。模拟拖入地址并记录书架接到的原始字符串。读取测试存储中的订阅规模和显示偏好。按主程序选择各平台标题栏。使用真实 SipShell。
+ * [OUTPUT]: 可模拟浏览器打开百段长文内的重复引文。可预置首篇已读。可记录文章 PDF 传递的字体。文章和单集分别保存收藏。可预置跨页播客、视频、独立 X 书签和剪藏计数。可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。模拟设置页中的 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。将接口收到的文章侧栏偏好写回测试存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
+import { platform } from "os";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
 import { activeChannel, sipSettings } from "../src/store/appStore";
@@ -50,6 +51,7 @@ let settings = {
 activeChannel.set({ mode: "all", label: "全部订阅" });
 sipApi.bootstrap = async () => {
   const count = Number(await Storage.getItem("audit.size")) || 1000;
+  if (await Storage.getItem("audit.firstArticleRead") === "1") articles[0].isRead = true;
   const articleTabs = await Storage.getItem("audit.articleTabs");
   const mediaTabs = await Storage.getItem("audit.mediaTabs");
   if (articleTabs) settings.subcast.sipArticleTabs = JSON.parse(articleTabs);
@@ -103,6 +105,22 @@ sipApi.bootstrap = async () => {
     }
   }
   longArticle = Boolean(await Storage.getItem("audit.long"));
+  if (await Storage.getItem("audit.clip")) {
+    const { id, sourceId, sourceName, title } = articles[1];
+    const quoteOrig = paragraphs[3];
+    const first = { id: "focus-hl", sourceKind: "obsidian" as const, sourceId: id, sourceTitle: title,
+      sourceAuthor: "", sourceUrl: "", quoteOrig, quoteZh: "", note: "", timeLabel: "", createdAt: 1,
+      anchorJson: JSON.stringify({ quote: { exact: quoteOrig, prefix: "第 76 段 · ", suffix: " 第 77 段" } }),
+    };
+    sipApi.listHighlights = async () => ({ highlights: [first] });
+    let delivered = false;
+    sipApi.getObsidianRevision = async () => {
+      if (delivered) return { revision: 1 };
+      delivered = true;
+      return { revision: 1, pendingClip: { articleId: id, sourceId, sourceName, title,
+        openInSip: true, focusHighlightId: first.id } };
+    };
+  }
   const paging = await Storage.getItem("audit.paged");
   paged = Boolean(paging);
   syncBeforeNextPage = paging === "sync";
@@ -243,7 +261,7 @@ sipApi.syncQiaomu = async () => ({
 });
 sipApi.getDailyBriefing = async () => { throw Error("测试不联网"); };
 mount(() => (
-  <Window id="main" title="Sip" defaultSize={{ width: 1380, height: 860 }} titleBar={{ style: "hidden", height: 36 }}>
+  <Window id="main" title="Sip" defaultSize={{ width: 1380, height: 860 }} titleBar={platform() === "windows" ? { style: "default" } : { style: "hidden", height: 36 }}>
     <SipShell />
   </Window>
 ));

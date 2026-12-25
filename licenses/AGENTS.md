@@ -6,6 +6,7 @@ book-engine.txt: 阅读页面和 Kindle 转换的 JS 依赖许可。
 elton-reader-MIT.txt: 阅读器上游声明。
 joka-MIT.txt: 海报画布与主题许可。
 lyceum-MIT.txt: AZW3 写入器许可。
+markdown-MIT.txt: Markdown 解析库、unicode-id 和 unicode-segmentation 的 MIT 许可。
 oar-NOTICE.txt: 与固定 Git 提交一致的 OAR Rust 本机客户端上游声明。
 pdfjs-Apache-2.0.txt: PDF.js 和 OAR 使用的 Apache 2.0 许可。
 pdfjs-data.txt: 字符映射和图像解码组件声明。

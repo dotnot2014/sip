@@ -1,5 +1,5 @@
 //! [INPUT]: 启动 Python 合成工具并读取进程记录。
-//! [OUTPUT]: 验证代理入口、进程复用、取消、退出清理和生图隔离。
+//! [OUTPUT]: 验证三种协议的本轮图片、代理入口、进程复用、取消、退出清理和生图隔离。
 //! [POS]: 在 Unix 上离线测试 Sip 与 OAR 的边界。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 #![cfg(unix)]
@@ -667,4 +667,53 @@ async fn codex_auto_effort_and_multilingual_claude_instructions_are_preserved() 
     );
     assert!(agents::shutdown_pool(Duration::from_secs(4)).await);
     assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn article_vision_native_image_blocks_and_capability_refusal() {
+    use oar::local::{Pool, Prompt, Target};
+    let _guard = SERIAL.lock().await;
+    let pool = Pool::default();
+    for (kind, mode) in [
+        (Kind::Codex, "vision"),
+        (Kind::Claude, "vision"),
+        (Kind::Gemini, "vision"),
+        (Kind::Gemini, "normal"),
+    ] {
+        let peer = Peer::new(mode);
+        let target = Target::new(kind.into(), &peer.path);
+        let prompt = Prompt {
+            text: "描述画面",
+            images: &["YWJj".to_string()],
+            ..Default::default()
+        };
+        let reply = timeout(
+            Duration::from_secs(15),
+            pool.complete(&target, prompt, Default::default(), |_| {}, |_| {}),
+        ).await.unwrap();
+        if mode == "normal" {
+            assert!(reply.unwrap_err().to_string().contains("does not support image"));
+            assert!(peer.params("session/prompt").is_empty());
+            continue;
+        }
+        reply.unwrap();
+        match kind {
+            Kind::Codex => {
+                let parts = &peer.params("turn/start")[0]["input"];
+                assert_eq!(parts[1], json!({"type":"image","url":"data:image/jpeg;base64,YWJj"}));
+            }
+            Kind::Claude => {
+                let log = peer.log();
+                let msg = log.iter().find(|m| m["type"] == "user").unwrap();
+                let part = &msg["message"]["content"][1];
+                assert_eq!(part["source"]["media_type"], "image/jpeg");
+                assert_eq!(part["source"]["data"], "YWJj");
+            }
+            _ => {
+                let parts = &peer.params("session/prompt")[0]["prompt"];
+                assert_eq!(parts[1], json!({"type":"image","mimeType":"image/jpeg","data":"YWJj"}));
+            }
+        }
+    }
+    pool.shutdown(Duration::from_secs(2)).await;
 }

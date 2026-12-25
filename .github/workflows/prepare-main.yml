@@ -1,0 +1,43 @@
+# [INPUT]: 仓库所有者推送到 main 的实际提交，以及仅可派发 Actions 的 GITHUB_TOKEN。
+# [OUTPUT]: 先并行派发 Windows 与 Linux 候选。上传含两个准确任务编号或跳过标记的回执。
+# [POS]: 同一提交只保留最新派发。过时提交不能派发新包。回执只供本机复核来源和收包。工作流没有发布权限。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+name: Prepare main desktop candidates
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      !github.event.deleted && github.event.after == github.sha
+    concurrency:
+      group: sip-prepare-main-${{ github.sha }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Dispatch desktop candidates and record the run IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 -B scripts/ci_dispatch.py "$PUSH_BEFORE" "$GITHUB_SHA" "$RUNNER_TEMP/sip-main-receipt/receipt.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sip-main-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sip-main-receipt/receipt.json
+          if-no-files-found: error
+          retention-days: 14

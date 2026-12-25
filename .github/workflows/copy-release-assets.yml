@@ -1,6 +1,6 @@
 # [INPUT]: release.sh 给出的固定提交、草稿编号、已通过的 Actions 任务和八份本地摘要。
 # [OUTPUT]: 默认只读验收。copy 只向原草稿补齐两份镜像别名和六个桌面文件。
-# [POS]: 仓库所有者在 main 手动触发。工作流不能公开草稿，也不持有签名凭证。
+# [POS]: 仓库所有者从 main 派发。预传只使用下个候选版本。工作流不能公开草稿，也不持有签名凭证。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Verify or copy Sip draft assets
 on:
@@ -43,7 +43,8 @@ jobs:
   copy:
     if: >-
       inputs.mode == 'copy' && github.repository == 'joeseesun/sip' &&
-      github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     permissions:
       contents: write
       actions: read

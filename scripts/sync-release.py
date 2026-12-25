@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-[INPUT]: release_api 查询的 Sip 公开 Release、本地签名产物、sip-website 和 SIP_WAIT_FOR_DESKTOP。
-[OUTPUT]: 同步已上传的安装包。仅在 AppImage 与校验文件匹配时写入官网元数据和 README 条目。
+[INPUT]: Homebrew Tap 的单应用同步工作流、release_api 查询的 Sip 公开 Release、本地签名产物、sip-website 和 SIP_WAIT_FOR_DESKTOP。
+[OUTPUT]: 同步已上传的安装包。--with-cask 同步并复验双架构 Homebrew 校验值。仅在 AppImage 与校验文件匹配时写入官网元数据和 README 条目。
 [POS]: release.sh 的最后一步。并发核对官网五个入口。只重试 GitHub 读取。全平台发布可等齐 CI 文件再切换官网。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -15,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from release_api import DESKTOP_ARCHIVES, REPO, ROOT, appimage_names, github, require
+from release_api import DESKTOP_ARCHIVES, REPO, ROOT, appimage_names, github, read_github, require
 
 SITE = ROOT.parent / "sip-website"
 OUT = ROOT / ".nsh/release-out"
@@ -206,15 +206,65 @@ def live(data):
     raise RuntimeError("官网尚未同步，请检查 sip-website 的部署任务")
 
 
+TAP = "joeseesun/homebrew-tap"
+
+
+def cask_matches(data):
+    # 读取主干上的配方。版本和两种架构的安装包必须同时吻合。
+    body = read_github(lambda: subprocess.check_output(["gh", "api", f"repos/{TAP}/contents/Casks/sip.rb?ref=main",
+        "-H", "Accept: application/vnd.github.raw+json"], stderr=subprocess.PIPE, timeout=30)).decode()
+    return (re.findall(r'^\s*version\s+"([^"]+)"', body, re.M) == [data["version"]]
+            and re.findall(r'\barm:\s+"([0-9a-f]{64})"', body) == [data["dmgSha256"]]
+            and re.findall(r'\bintel:\s+"([0-9a-f]{64})"', body) == [data["intelSha"]])
+
+
+def sync_cask(data, check):
+    require(data["tag"] == "v" + data["version"], "只同步完整正式版")
+    if cask_matches(data):
+        print("Homebrew 已核验", data["tag"])
+        return
+    require(not check, "Homebrew 配方与当前正式版不符")
+    require(github("releases/latest")["tag_name"] == data["tag"], "正式版已变化，停止旧版同步")
+    reply = run("gh", "workflow", "run", "sync-casks.yml", "--repo", TAP, "--ref", "main", "-f", "app=sip")
+    link = re.search(rf"https://github.com/{re.escape(TAP)}/actions/runs/(\d+)\b", reply)
+    require(link, "没有返回 Homebrew 任务编号，请先核对运行状态")
+    print("Homebrew", link[0], flush=True)
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        job = json.loads(read_github(lambda: subprocess.check_output(
+            ["gh", "api", f"repos/{TAP}/actions/runs/{link[1]}"], stderr=subprocess.PIPE, timeout=30)))
+        require(job["id"] == int(link[1]) and job["head_branch"] == "main"
+                and job["event"] == "workflow_dispatch" and job["path"] == ".github/workflows/sync-casks.yml"
+                and job["head_repository"]["full_name"] == TAP, "Homebrew 工作流身份不符")
+        if job["status"] == "completed":
+            require(job["conclusion"] == "success", "请检查 Homebrew 工作流 " + link[0])
+            if cask_matches(data):
+                print("Homebrew 双架构已核验", data["tag"])
+                return
+        time.sleep(5)
+    raise RuntimeError("Homebrew 尚未同步，请核对 " + link[0])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("tag")
     parser.add_argument("--check",action="store_true")
+    parser.add_argument("--with-cask", action="store_true", help="正式发布后并行同步 Homebrew")
     args = parser.parse_args()
     wait = os.environ.get("SIP_WAIT_FOR_DESKTOP") == "1" and not args.check
     current = current_release(args.tag, wait)
     full = github("releases/tags/"+args.tag.split("-")[0]) if "-ota." in args.tag else current
     data = metadata(current, full)
+    if args.with_cask:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            task = pool.submit(sync_cask, data, args.check)
+            sync_site(args, data)
+            task.result()
+    else:
+        sync_site(args, data)
+
+
+def sync_site(args, data):
     if not args.check:
         with ThreadPoolExecutor(max_workers=2) as pool:
             reader = pool.submit(prepare, ROOT, REPO, "README.md")

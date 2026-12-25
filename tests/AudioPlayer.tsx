@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 纯音频单集、播放器设置与双语字幕。音频命令只在无头测试中启用。
+ * [INPUT]: voiceFixture 模拟听写。纯音频单集、播放器设置与双语字幕。音频命令只在无头测试中启用。
  * [OUTPUT]: 记录四类媒体 PDF 导出的字体。挂载实际的 MediaWorkspace，允许切换布局、延迟译文和模拟较老的偏好。
  * [POS]: AudioPlayer.test.tsx 的离线窗口。不访问真实播客或保存用户偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import "./voiceFixture";
 import { mount, Storage } from "nsh";
 import { setLocale } from "nsh/i18n";
 import { Window } from "nsh/desktop";

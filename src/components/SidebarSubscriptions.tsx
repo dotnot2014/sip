@@ -28,6 +28,7 @@ import {
   enterSidebarEditMode,
   escapeDismissTick,
   feedFolders,
+  folderParents,
   groupIndex,
   hideSidebarKey,
   hideSidebarModule,
@@ -51,6 +52,7 @@ import {
   saveSubscriptionOrderBucket,
   saveSubscriptionOrderMap,
   selectChannel,
+  setFeedFolderParent,
   setSidebarExpandedFolders,
   setSidebarHiddenKeysBatch,
   setSidebarSortMode,
@@ -91,6 +93,14 @@ import {
   type SidebarMember,
 } from "../utils/sidebarOrder";
 import { resolveSocialMediaUrl } from "../utils/socialMeta";
+import {
+  flattenFoldersHierarchical,
+  getChildFolders,
+  getFolderParent,
+  getFolderScopeNames,
+  getTopLevelFolders,
+  hasChildFolders,
+} from "../utils/folderTree";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
 import type { KubaiIconName } from "../utils/kubaiIconsData";
@@ -361,7 +371,9 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
   const folderStatsMap = computed(() => {
     const stats = new Map<string, { unread: number; latestTs: number }>();
     const idx = groupIndex();
-    for (const folder of feedFolders()) {
+    const folders = feedFolders();
+    const parents = folderParents();
+    for (const folder of folders) {
       const g = idx.get(folder);
       let unread = 0;
       let latestTs = 0;
@@ -396,6 +408,17 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
       }
       stats.set(folder, { unread, latestTs });
     }
+    // Roll up child folder stats into their top-level parent
+    for (const folder of folders) {
+      const p = getFolderParent(folder, parents);
+      if (!p || !stats.has(p)) continue;
+      const childStat = stats.get(folder)!;
+      const parentStat = stats.get(p)!;
+      stats.set(p, {
+        unread: parentStat.unread + childStat.unread,
+        latestTs: Math.max(parentStat.latestTs, childStat.latestTs),
+      });
+    }
     return stats;
   });
 
@@ -404,6 +427,24 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
     if (sidebarEditMode()) return all;
     return all.filter((name) => !hiddenKeySet().has(makeFolderHiddenKey(name)));
   });
+
+  const orderedTopFolders = computed(() => {
+    const tops = getTopLevelFolders(feedFolders(), folderParents());
+    const sorted = sortSidebarFolders(tops, folderStatsMap(), sortMode());
+    if (sidebarEditMode()) return sorted;
+    return sorted.filter((name) => !hiddenKeySet().has(makeFolderHiddenKey(name)));
+  });
+
+  const editHierarchicalFolders = computed(() =>
+    flattenFoldersHierarchical(feedFolders(), folderParents())
+  );
+
+  function orderedChildFolders(parent: string): string[] {
+    const children = getChildFolders(parent, feedFolders(), folderParents());
+    const sorted = sortSidebarFolders(children, folderStatsMap(), sortMode());
+    if (sidebarEditMode()) return sorted;
+    return sorted.filter((name) => !hiddenKeySet().has(makeFolderHiddenKey(name)));
+  }
 
   // Total unread across all active subscriptions
   const totalUnreadCount = computed(() => {
@@ -610,10 +651,25 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
   async function commitDragDrop(drag: SidebarDragItem, drop: ResolvedDrop) {
     const wasNonManual = sortMode() !== "manual";
 
+    if (drag.dragKind === "folder" && drop.action === "nest-folder") {
+      const dragHasChildren = hasChildFolders(drag.folderName, feedFolders(), folderParents());
+      if (dragHasChildren) return;
+      if (getFolderParent(drop.parentFolder, folderParents())) return;
+      await setFeedFolderParent(drag.folderName, drop.parentFolder);
+      return;
+    }
+
     if (drag.dragKind === "folder" && drop.action === "reorder-folder") {
-      const currentOrder = orderedFolders();
+      const parents = folderParents();
+      const dragParent = getFolderParent(drag.folderName, parents);
+      const targetParent = getFolderParent(drop.targetFolder, parents);
+      if (dragParent !== targetParent) {
+        if (targetParent && hasChildFolders(drag.folderName, feedFolders(), parents)) return;
+        const reparentOk = await setFeedFolderParent(drag.folderName, targetParent || null);
+        if (!reparentOk) return;
+      }
       const nextFolders = computeReorderedKeys(
-        currentOrder,
+        feedFolders(),
         drag.folderName,
         drop.targetFolder,
         drop.position
@@ -888,9 +944,18 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
   }
 
   function openFolderContextMenu(folderName: string, pos: { x: number; y: number }) {
-    const members = buildFolderMembers(folderName);
-    const readableIds = members.filter((m) => m.kind !== "show").map((m) => m.id);
+    const folders = feedFolders();
+    const parents = folderParents();
+    const parent = getFolderParent(folderName, parents);
+    const hasChildren = hasChildFolders(folderName, folders, parents);
+    const scopeNames = getFolderScopeNames(folderName, folders, parents);
+    const readableIds = scopeNames.flatMap((n) =>
+      buildFolderMembers(n)
+        .filter((m) => m.kind !== "show")
+        .map((m) => m.id)
+    );
     const expanded = isFolderExpanded(folderName);
+    const otherTopFolders = getTopLevelFolders(folders, parents).filter((f) => f !== folderName);
 
     const items: (MenuItem | false)[] = [
       readableIds.length > 0 && {
@@ -902,6 +967,35 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         label: expanded ? "折叠分组" : "展开分组",
         symbol: expanded ? "chevron.up" : "chevron.down",
         onSelect: () => toggleFolderExpanded(folderName),
+      },
+      !parent && {
+        label: "新建子分组…",
+        symbol: "folder.badge.plus",
+        onSelect: () =>
+          subscriptionActionState.set({
+            mode: "create-folder",
+            parentFolder: folderName,
+            nonce: Date.now(),
+          }),
+      },
+      Boolean(parent) && {
+        label: "移出父分组",
+        symbol: "folder.badge.minus",
+        onSelect: () => void setFeedFolderParent(folderName, null),
+      },
+      !parent && !hasChildren && otherTopFolders.length > 0 && {
+        label: "移入父分组",
+        symbol: "folder",
+        submenu: otherTopFolders.map((targetParent) => ({
+          label: targetParent,
+          onSelect: () => void setFeedFolderParent(folderName, targetParent),
+        })),
+      },
+      {
+        label: "批量整理此分组…",
+        symbol: "slider.horizontal.3",
+        onSelect: () =>
+          openSubscriptionManager({ tab: "subscriptions", kind: "all", group: folderName }),
       },
       {
         label: "重命名…",
@@ -918,7 +1012,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         onSelect: () => void hideSidebarKey(makeFolderHiddenKey(folderName), folderName),
       },
       {
-        label: "删除分组（保留订阅）",
+        label: hasChildren ? "删除分组（保留子分组与订阅）" : "删除分组（保留订阅）",
         symbol: "trash",
         destructive: true,
         onSelect: () => void deleteFeedFolder(folderName, false),
@@ -929,6 +1023,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
 
   function openSubscriptionContextMenu(member: SidebarMember, pos: { x: number; y: number }) {
     const folders = feedFolders();
+    const flatFolders = flattenFoldersHierarchical(folders, folderParents());
     let target: SubscriptionActionTarget;
     let curGroup = "";
     let openLinkUrl = "";
@@ -984,10 +1079,10 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
             label: "移至分组",
             symbol: "folder",
             submenu: [
-              ...folders.map((folder) => ({
-                label: folder,
-                checked: curGroup === folder,
-                onSelect: () => void moveSubscriptionToFolder(target, folder),
+              ...flatFolders.map((item) => ({
+                label: item.depth === 1 ? `  └ ${item.name}` : item.name,
+                checked: curGroup === item.name,
+                onSelect: () => void moveSubscriptionToFolder(target, item.name),
               })),
               ...(curGroup
                 ? [
@@ -1014,6 +1109,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           };
 
     const moreItems: (MenuItem | false)[] = [
+      {
+        label: "批量整理订阅…",
+        symbol: "slider.horizontal.3",
+        onSelect: () =>
+          openSubscriptionManager({ tab: "subscriptions", kind: "all", group: curGroup }),
+      },
+      { type: "separator" },
       {
         label: "重命名…",
         symbol: "pencil",
@@ -1411,6 +1513,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
     const d = activeDrag();
     if (!d) return "";
     const drop = activeDrop();
+    if (drop?.action === "nest-folder") return `${d.label} → 放入「${drop.parentFolder}」下`;
     if (drop?.action === "move-into-folder") return `${d.label} → 移入「${drop.folderName}」`;
     if (drop?.action === "ungroup-sub") return `${d.label} → 移出分组`;
     if (
@@ -1614,19 +1717,20 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
             </View>
           </If>
 
-          <If when={orderedFolders().length > 0}>
+          <If when={editHierarchicalFolders().length > 0}>
             <View class="gap-0.5 pt-1">
-              <Each of={orderedFolders()}>
-                {(folder, idx) => (
+              <Each of={editHierarchicalFolders()}>
+                {(entry, idx) => (
                   <SidebarEditCheckRow
                     testID={`sidebar-edit-folder-${idx()}`}
-                    label={folder()}
+                    label={entry().name}
                     kubai="folder"
+                    indent={entry().depth}
                     checked={() =>
-                      !isSidebarKeyHidden(sipSettings(), makeFolderHiddenKey(folder()))
+                      !isSidebarKeyHidden(sipSettings(), makeFolderHiddenKey(entry().name))
                     }
                     onToggle={() =>
-                      void toggleSidebarHiddenKey(makeFolderHiddenKey(folder()))
+                      void toggleSidebarHiddenKey(makeFolderHiddenKey(entry().name))
                     }
                   />
                 )}
@@ -1741,183 +1845,231 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         </View>
       </If>
 
-      {/* Optional Custom Folders (Only shown if user created folders; collapsed by default) */}
-      <If when={!sidebarEditMode() && orderedFolders().length > 0}>
+      {/* Optional Custom Folders (Max 2 levels; collapsed by default) */}
+      <If when={!sidebarEditMode() && orderedTopFolders().length > 0}>
         <View class="gap-0.5 pt-1">
-          <Each of={orderedFolders()}>
-            {(folder, index) => {
-              const members = computed(() => buildFolderMembers(folder()));
-              const folderUnread = computed(() => folderStatsMap().get(folder())?.unread ?? 0);
-              const expanded = () => isFolderExpanded(folder());
-              const folderHovered = signal(false);
-              const isFolderActive = () => {
-                const ch = activeChannel();
-                return ch.mode === "personal" && ch.groupName === folder();
-              };
-              const isDraggedFolder = () => {
-                const d = activeDrag();
-                return d?.dragKind === "folder" && d.folderName === folder();
-              };
-              const folderReorderPos = () => {
-                const drop = activeDrop();
-                if (drop?.action === "reorder-folder" && drop.targetFolder === folder()) {
-                  return drop.position;
-                }
-                return null;
-              };
-              const isDropReceiver = () => {
-                const drop = activeDrop();
-                return drop?.action === "move-into-folder" && drop.folderName === folder();
-              };
-              const folderDragHandlers = makeDragHandlers(() => ({
-                dragKind: "folder",
-                folderName: folder(),
-                label: folder(),
-              }));
+          <Each of={orderedTopFolders()}>
+            {(topFolder, topIndex) => {
+              function FolderNode(p: { name: () => string; depth: 0 | 1; testID: string; toggleTestID: string }) {
+                const members = computed(() => buildFolderMembers(p.name()));
+                const childFolders = computed(() =>
+                  p.depth === 0 ? orderedChildFolders(p.name()) : []
+                );
+                const folderUnread = computed(() => folderStatsMap().get(p.name())?.unread ?? 0);
+                const expanded = () => isFolderExpanded(p.name());
+                const folderHovered = signal(false);
+                const isFolderActive = () => {
+                  const ch = activeChannel();
+                  return ch.mode === "personal" && ch.groupName === p.name();
+                };
+                const isDraggedFolder = () => {
+                  const d = activeDrag();
+                  return d?.dragKind === "folder" && d.folderName === p.name();
+                };
+                const folderReorderPos = () => {
+                  const drop = activeDrop();
+                  if (drop?.action === "reorder-folder" && drop.targetFolder === p.name()) {
+                    return drop.position;
+                  }
+                  return null;
+                };
+                const isDropReceiver = () => {
+                  const drop = activeDrop();
+                  return (
+                    (drop?.action === "move-into-folder" && drop.folderName === p.name()) ||
+                    (drop?.action === "nest-folder" && drop.parentFolder === p.name())
+                  );
+                };
+                const folderDragHandlers = makeDragHandlers(() => ({
+                  dragKind: "folder",
+                  folderName: p.name(),
+                  parentFolder: getFolderParent(p.name(), folderParents()) || undefined,
+                  hasChildren:
+                    p.depth === 0 &&
+                    hasChildFolders(p.name(), feedFolders(), folderParents()),
+                  label: p.name(),
+                }));
+                const folderRef = useDropTarget(
+                  () => `folder:${p.name()}`,
+                  () => ({
+                    targetKind: "folder",
+                    folderName: p.name(),
+                    parentFolder: getFolderParent(p.name(), folderParents()) || undefined,
+                    hasChildren:
+                      p.depth === 0 &&
+                      hasChildFolders(p.name(), feedFolders(), folderParents()),
+                    bucket: folderBucketKey(p.name()),
+                  })
+                );
+                const rowPadLeft = p.depth === 1 ? 20 : 6;
+                const memberPadLeft = p.depth === 1 ? 38 : 24;
 
-              const folderRef = useDropTarget(
-                () => `folder:${folder()}`,
-                () => ({
-                  targetKind: "folder",
-                  folderName: folder(),
-                  bucket: folderBucketKey(folder()),
-                })
-              );
-
-              return (
-                <View class="gap-0.5 relative">
-                  <If when={folderReorderPos() === "before"}>
-                    <DropLine />
-                  </If>
-                  <If
-                    when={renamingFolder() === folder()}
-                    else={
-                      <View
-                        testID={`sidebar-folder-${index()}`}
-                        ref={folderRef}
-                        {...folderDragHandlers}
-                        onMouseEnter={() => folderHovered.set(true)}
-                        onMouseLeave={() => folderHovered.set(false)}
-                        onContextMenu={(e) => openFolderContextMenu(folder(), e.pagePosition)}
-                        style={{
-                          minHeight: 27,
-                          paddingLeft: 6,
-                          cursor: "pointer",
-                          opacity: isDraggedFolder() ? 0.32 : 1,
-                        }}
-                        class={
-                          isDropReceiver()
-                            ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.06] border border-sip-dot/25 pr-2 py-[3px]"
-                            : isFolderActive()
-                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[3px]"
-                              : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[3px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                        }
-                      >
-                        <View class="flex-row items-center gap-1 flex-1 min-w-0">
-                          <View
-                            testID={`sidebar-folder-toggle-${index()}`}
-                            accessibilityLabel={folder()}
-                            accessibilityState={{ expanded: expanded() }}
-                            onPress={() => {
-                              if (Date.now() < suppressPressUntil) return;
-                              toggleFolderExpanded(folder());
-                            }}
-                            role="button"
-                            style={{ cursor: "pointer", flexShrink: 0 }}
-                            class="w-4 h-4 items-center justify-center rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
-                          >
-                            <Ico
-                              icon={expanded() ? ChevronDown : ChevronRight}
-                              size={10}
-                              class="text-muted-foreground/80"
-                            />
-                          </View>
-                          <View
-                            onPress={() => {
-                              if (Date.now() < suppressPressUntil) return;
-                              void selectChannel({
-                                mode: "personal",
-                                groupName: folder(),
-                                label: folder(),
-                              });
-                            }}
-                            role="button"
-                            class="flex-row items-center gap-1.5 flex-1 min-w-0"
-                          >
-                            <View style={{ flexShrink: 0, width: 15, height: 15 }} class="items-center justify-center">
-                              <KubaiIcon
-                                name={() => (expanded() ? "folder-open" : "folder")}
-                                size={14}
-                                active={isFolderActive}
-                                hovered={folderHovered}
+                return (
+                  <View class="gap-0.5 relative">
+                    <If when={folderReorderPos() === "before"}>
+                      <DropLine />
+                    </If>
+                    <If
+                      when={renamingFolder() === p.name()}
+                      else={
+                        <View
+                          testID={p.testID}
+                          ref={folderRef}
+                          {...folderDragHandlers}
+                          onMouseEnter={() => folderHovered.set(true)}
+                          onMouseLeave={() => folderHovered.set(false)}
+                          onContextMenu={(e) => openFolderContextMenu(p.name(), e.pagePosition)}
+                          style={{
+                            minHeight: 27,
+                            paddingLeft: rowPadLeft,
+                            cursor: "pointer",
+                            opacity: isDraggedFolder() ? 0.32 : 1,
+                          }}
+                          class={
+                            isDropReceiver()
+                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.06] border border-sip-dot/25 pr-2 py-[3px]"
+                              : isFolderActive()
+                                ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[3px]"
+                                : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[3px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                          }
+                        >
+                          <View class="flex-row items-center gap-1 flex-1 min-w-0">
+                            <View
+                              testID={p.toggleTestID}
+                              accessibilityLabel={p.name()}
+                              accessibilityState={{ expanded: expanded() }}
+                              onPress={() => {
+                                if (Date.now() < suppressPressUntil) return;
+                                toggleFolderExpanded(p.name());
+                              }}
+                              role="button"
+                              style={{ cursor: "pointer", flexShrink: 0 }}
+                              class="w-4 h-4 items-center justify-center rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                            >
+                              <Ico
+                                icon={expanded() ? ChevronDown : ChevronRight}
+                                size={10}
+                                class="text-muted-foreground/80"
                               />
                             </View>
-                            <Text
-                              class={
-                                isFolderActive()
-                                  ? "line-clamp-1 text-[12.5px] leading-[18px] font-semibold text-foreground flex-1 min-w-0"
-                                  : "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground/85 flex-1 min-w-0"
-                              }
+                            <View
+                              onPress={() => {
+                                if (Date.now() < suppressPressUntil) return;
+                                void selectChannel({
+                                  mode: "personal",
+                                  groupName: p.name(),
+                                  label: p.name(),
+                                });
+                              }}
+                              role="button"
+                              class="flex-row items-center gap-1.5 flex-1 min-w-0"
                             >
-                              {folder()}
-                            </Text>
+                              <View style={{ flexShrink: 0, width: 15, height: 15 }} class="items-center justify-center">
+                                <KubaiIcon
+                                  name={() => (expanded() ? "folder-open" : "folder")}
+                                  size={p.depth === 1 ? 13 : 14}
+                                  active={isFolderActive}
+                                  hovered={folderHovered}
+                                />
+                              </View>
+                              <Text
+                                class={
+                                  isFolderActive()
+                                    ? "line-clamp-1 text-[12.5px] leading-[18px] font-semibold text-foreground flex-1 min-w-0"
+                                    : p.depth === 1
+                                      ? "line-clamp-1 text-[12px] leading-[18px] font-medium text-foreground/80 flex-1 min-w-0"
+                                      : "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground/85 flex-1 min-w-0"
+                                }
+                              >
+                                {p.name()}
+                              </Text>
+                            </View>
                           </View>
+                          <If when={folderUnread() > 0}>
+                            <View
+                              class="rounded-full bg-black/[0.055] dark:bg-white/[0.09] px-1.5 py-[0.5px]"
+                              style={{ flexShrink: 0 }}
+                            >
+                              <Text class="text-[10px] font-semibold text-foreground/75">
+                                {String(folderUnread())}
+                              </Text>
+                            </View>
+                          </If>
                         </View>
-                        <If when={folderUnread() > 0}>
-                          <View
-                            class="rounded-full bg-black/[0.055] dark:bg-white/[0.09] px-1.5 py-[0.5px]"
-                            style={{ flexShrink: 0 }}
+                      }
+                    >
+                      <View
+                        class="mx-1.5 my-0.5 flex-row items-center gap-1 rounded-lg border border-sip-dot/30 bg-card px-2 py-1"
+                        style={p.depth === 1 ? { marginLeft: 20 } : undefined}
+                      >
+                        <Input
+                          value={renameFolderInput()}
+                          autoFocus
+                          onChange={(e) => renameFolderInput.set(e.value)}
+                          onSubmit={() => void commitRenameFolder()}
+                          onBlur={() => void commitRenameFolder()}
+                          class="flex-1 text-[12px] text-foreground"
+                        />
+                      </View>
+                    </If>
+
+                    <If when={folderReorderPos() === "after"}>
+                      <DropLine bottom />
+                    </If>
+
+                    <If when={expanded()}>
+                      <View class="gap-[1px] pb-1">
+                        <If when={childFolders().length > 0}>
+                          <Each of={childFolders()}>
+                            {(childName, childIdx) => (
+                              <FolderNode
+                                name={childName}
+                                depth={1}
+                                testID={`sidebar-folder-${topIndex()}-child-${childIdx()}`}
+                                toggleTestID={`sidebar-folder-toggle-${topIndex()}-child-${childIdx()}`}
+                              />
+                            )}
+                          </Each>
+                        </If>
+                        <If when={members().length > 0}>
+                          <List
+                            viewport="parent"
+                            each={members()}
+                            keyExtractor={(m) => m.subKey}
+                            estimatedItemSize={28}
+                            contentClass="gap-[1px]"
                           >
-                            <Text class="text-[10px] font-semibold text-foreground/75">
-                              {String(folderUnread())}
-                            </Text>
-                          </View>
+                            {(m) => (
+                              <SubMemberRow
+                                member={m()}
+                                bucket={folderBucketKey(p.name())}
+                                currentGroup={p.name()}
+                                paddingLeft={memberPadLeft}
+                              />
+                            )}
+                          </List>
+                        </If>
+                        <If when={childFolders().length === 0 && members().length === 0}>
+                          <Text
+                            class="py-1 text-[11px] text-muted-foreground/65"
+                            style={{ paddingLeft: memberPadLeft }}
+                          >
+                            拖拽或右键任意订阅移入
+                          </Text>
                         </If>
                       </View>
-                    }
-                  >
-                    <View class="mx-1.5 my-0.5 flex-row items-center gap-1 rounded-lg border border-sip-dot/30 bg-card px-2 py-1">
-                      <Input
-                        value={renameFolderInput()}
-                        autoFocus
-                        onChange={(e) => renameFolderInput.set(e.value)}
-                        onSubmit={() => void commitRenameFolder()}
-                        onBlur={() => void commitRenameFolder()}
-                        class="flex-1 text-[12px] text-foreground"
-                      />
-                    </View>
-                  </If>
+                    </If>
+                  </View>
+                );
+              }
 
-                  <If when={folderReorderPos() === "after"}>
-                    <DropLine bottom />
-                  </If>
-
-                  <If when={expanded()}>
-                    <View class="gap-[1px] pb-1">
-                      <List
-                        viewport="parent"
-                        each={members()}
-                        keyExtractor={(m) => m.subKey}
-                        estimatedItemSize={28}
-                        contentClass="gap-[1px]"
-                      >
-                        {(m) => (
-                          <SubMemberRow
-                            member={m()}
-                            bucket={folderBucketKey(folder())}
-                            currentGroup={folder()}
-                            paddingLeft={24}
-                          />
-                        )}
-                      </List>
-                      <If when={members().length === 0}>
-                        <Text class="pl-[24px] py-1 text-[11px] text-muted-foreground/65">
-                          拖拽或右键任意订阅移入
-                        </Text>
-                      </If>
-                    </View>
-                  </If>
-                </View>
+              return (
+                <FolderNode
+                  name={topFolder}
+                  depth={0}
+                  testID={`sidebar-folder-${topIndex()}`}
+                  toggleTestID={`sidebar-folder-toggle-${topIndex()}`}
+                />
               );
             }}
           </Each>

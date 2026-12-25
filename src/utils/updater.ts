@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on AppUpdate and PackageUpdate types from "nsh/updater"
- * [OUTPUT]: resolveWindowsRelease 比较数字版本并构造固定站点的 ZIP 下载地址。exports SIP_RELEASES_URL, BETA_UPDATE_CHANNEL, ResolvedUpdate, ClassifiedUpdateError, TransferMeter, isPrereleaseVersion, defaultBetaChannel, resolveUpdateChannel, isNotFoundError, resolveAvailableUpdate (native shell update prioritized over TSX hot-package without swallowing errors), updateVersionKey, createTransferMeter, formatUpdateBytes, formatUpdateSpeed, formatEtaSeconds, formatUpdateProgressText, formatLastChecked, classifyUpdateError, and isAbortError
+ * [OUTPUT]: shouldAutoDownload 核对偏好与跳过记录。createUpdateProgress 合并连续下载进度。resolveWindowsRelease 比较数字版本并构造固定站点的 ZIP 下载地址。exports SIP_RELEASES_URL, BETA_UPDATE_CHANNEL, ResolvedUpdate, ClassifiedUpdateError, TransferMeter, isPrereleaseVersion, defaultBetaChannel, resolveUpdateChannel, isNotFoundError, resolveAvailableUpdate (native shell update prioritized over TSX hot-package without swallowing errors), updateVersionKey, createTransferMeter, formatUpdateBytes, formatUpdateSpeed, formatEtaSeconds, formatUpdateProgressText, formatLastChecked, classifyUpdateError, and isAbortError
  * [POS]: Pure updater orchestration, channel resolution, transfer speed/ETA smoothing, and error classification helpers shared by store/updater, SettingsAboutPanel, Sidebar, and tests
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -137,6 +137,33 @@ export function updateVersionKey(update: ResolvedUpdate): string {
     return `pkg:${update.version}#${update.build}`;
   }
   return `app:${update.version}`;
+}
+
+/** 跳过的版本允许手动查看，下载仍需明确点击。 */
+export function shouldAutoDownload(update: ResolvedUpdate, enabled: boolean, skipped: string | null): boolean {
+  return enabled && (update.kind === "pkg" || update.canInstall) && updateVersionKey(update) !== skipped;
+}
+
+/** 进度按时间合并。首次收包、差分回退和传输结束立即刷新。 */
+export function createUpdateProgress() {
+  const meter = createTransferMeter();
+  let lastAt = -Infinity;
+  let lastBytes = -1;
+  let lastTotal: number | null = null;
+  return (received: number, total: number | null, now = Date.now()) => {
+    if (lastTotal === total && lastBytes === received) return null;
+    const completed = total !== null && total > 0 && received >= total;
+    if (!completed && total === lastTotal && received > lastBytes && now >= lastAt && now - lastAt < 200) {
+      return null;
+    }
+    if (total !== lastTotal || received < lastBytes) meter.reset();
+    lastAt = now;
+    lastBytes = received;
+    lastTotal = total;
+    const metrics = meter.sample(received, total, now);
+    const { pct, text } = formatUpdateProgressText(received, total, metrics);
+    return { received, total, ...metrics, pct, progressText: text };
+  };
 }
 
 /**

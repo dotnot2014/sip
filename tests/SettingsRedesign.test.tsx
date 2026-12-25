@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 用旧版自动检查偏好验证新版本只接受手动操作。depends on expect, open, test from "nsh/test"
- * [OUTPUT]: 校验窄窗设置搜索的键盘路径和落点可见性。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
+ * [OUTPUT]: 校验窄窗设置搜索和双击查词的键盘路径与落点。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
  * [POS]: Regression suite for redesigned Sip Settings architecture & large model catalog UX
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -215,7 +215,7 @@ test("设置搜索直达可见卡片，切换分类回到页首，窄窗临时�
   await app.keyboard.press("escape");
   expect(app.shows("id:settings-content")).toBe(true);
   for (const [query, target] of [["Anki","anki"], ["MCP","mcp"], ["字幕","subtitles"], ["海报","poster"],
-    ["选文工具栏","selection"], ["预热","prefetch"], ["缓存","storage"], ["缩略图","density"]]) {
+    ["选文工具栏","selection"], ["双击查词","book-lookup"], ["预热","prefetch"], ["缓存","storage"], ["缩略图","density"]]) {
     await app.type(search, query);
     await app.submit(search);
     const id = "id:settings-target-" + target;
@@ -225,6 +225,14 @@ test("设置搜索直达可见卡片，切换分类回到页首，窄窗临时�
     const content = app.layout("id:settings-content")!;
     if (!frame || frame.y < content.y - 2 || frame.y >= content.y + content.height - 52) {
       throw new Error(query + " did not reveal " + target + " at " + JSON.stringify(frame));
+    }
+    if (target === "book-lookup") {
+      await app.waitFor("id:book-lookup-default-ai");
+      expect(app.layout("id:book-lookup-default-ai")!.clipped).toBe(false);
+      try { await app.screenshot(".nsh/settings-lookup-narrow.png"); }
+      catch (error) {
+        if (!String(error).includes("a screenshot needs a real platform")) throw error;
+      }
     }
   }
   await app.press("id:settings-nav-appearance");

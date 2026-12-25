@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 选文存储提供书内浮卡偏好。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
- * [OUTPUT]: 页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
+ * [INPUT]: 选文存储提供书内浮卡偏好与划线记忆色（resolveHighlightColor）。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [OUTPUT]: 确认保存封面后刷新缓存。区分本地有声书、同步播放和朗读。页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,10 +8,12 @@ import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressSty
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
+import { BookHighlightPopover } from "./HighlightManageControls";
+import { findOverlappingHighlight } from "../utils/highlightOverlap";
 import { BookSelectionPopover } from "./BookSelectionPopover";
 import { TtsTransportBar } from "./TtsTransportBar";
 import { createReadingPulse, ReadingProgressText } from "./ReadingProgress";
-import { bookPassage, bookPopoverPreference, wordSource, type BookPopoverMode } from "../store/selection";
+import { bookPassage, bookPopoverPreference, resolveHighlightColor, wordSource, type BookPopoverMode } from "../store/selection";
 import { englishTerm } from "./WordCard";
 import { sipTts } from "../utils/ttsController";
 import { t } from "../utils/i18n";
@@ -42,6 +44,7 @@ import {
   INSPECTOR_MIN_WIDTH,
   inspectorWidth,
   notify,
+  notifyFileSaved,
   takeBrowseStep,
   pendingChatFocus,
   readerReturnStack,
@@ -62,9 +65,12 @@ import {
   bookServer,
   books,
   coverCacheBust,
+  getLegadoBookBlockReason,
   kindleModalBookId,
   metaScraperBookId,
+  openBookReader,
   openBookshelf,
+  removeBookFromLibrary,
   scheduleWebDavAutoSync,
   trackBookProgressSave,
   updateBookAppearance,
@@ -85,9 +91,11 @@ import {
   resolveEffectiveBookEnglishFont,
   systemFonts,
 } from "../utils/fonts";
-import { parseHighlightColor } from "../utils/textHighlights";
+import { encodeHighlightColor, parseHighlightColor, parseHighlightStyle, stripHighlightColorTag } from "../utils/textHighlights";
+import { isNetBookSourcesEnabled } from "../utils/labs";
 import { ReaderReturnButton } from "./AmbientRecallCards";
 import { BookReadAlongBar } from "./BookReadAlongBar";
+import { BookSourceReaderControls } from "./BookSourceReaderControls";
 import {
   BookReaderInspector,
   type BookAiContextState,
@@ -135,6 +143,8 @@ import { Splitter } from "./Splitter";
 interface SelectionPayload {
   text: string;
   sentence: string;
+  contextBefore?: string;
+  contextAfter?: string;
   cfi: string;
   page: number;
   rect: { x: number; y: number; width: number; height: number };
@@ -195,7 +205,21 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const pdfViewMode = signal<"original" | "split" | "reflow" | "translation">("original");
   const layoutModelBusy = signal(false);
   const exportingAnnotatedPdf = signal(false);
-  const highlightUndoStack = signal<string[]>([]);
+  const highlightUndoStack = signal<Array<{ id: string; bookId: string }>>([]);
+  let undoingHighlight = false;
+  const currentBookUndoStack = computed(() => {
+    const bid = activeBookDetail()?.book?.id;
+    if (!bid) return [];
+    const liveIds = new Set(highlights().map((h) => h.id));
+    return highlightUndoStack().filter((entry) => entry.bookId === bid && liveIds.has(entry.id));
+  });
+  effect(() => {
+    const liveIds = new Set(highlights().map((h) => h.id));
+    highlightUndoStack.update((stack) => {
+      const pruned = stack.filter((entry) => liveIds.has(entry.id));
+      return pruned.length === stack.length ? stack : pruned;
+    });
+  });
 
   function switchPdfViewMode(mode: "original" | "split" | "reflow" | "translation") {
     pdfViewMode.set(mode);
@@ -233,26 +257,22 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   }
 
   async function undoLastHighlight() {
-    const stack = highlightUndoStack();
-    if (!stack.length) {
+    if (undoingHighlight) return;
+    const bid = book()?.id;
+    const liveStack = currentBookUndoStack();
+    if (!bid || !liveStack.length) {
       notify("暂无可撤销的批注操作");
       return;
     }
-    const targetId = stack[stack.length - 1]!;
-    highlightUndoStack.set(stack.slice(0, -1));
+    const target = liveStack[liveStack.length - 1]!;
+    undoingHighlight = true;
     try {
-      await deleteHighlightById(targetId);
-      const b = book();
-      if (b) {
-        books.update((list) =>
-          list.map((x) =>
-            x.id === b.id ? { ...x, highlightCount: Math.max(0, x.highlightCount - 1) } : x
-          )
-        );
+      const ok = await deleteHighlightById(target.id, "已撤销最近一次批注");
+      if (ok) {
+        highlightUndoStack.update((stack) => stack.filter((entry) => entry.id !== target.id));
       }
-      notify("已撤销最近一次批注");
-    } catch (e) {
-      notify(`撤销失败：${String(e)}`, "error");
+    } finally {
+      undoingHighlight = false;
     }
   }
 
@@ -340,6 +360,33 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const bilingualBusy = signal(false);
   const bilingualCache = new Map<string, Array<{ idx: number; zh: string }>>();
   let canvas:ViewRef|undefined;
+  const activeHighlight = signal<{ id: string; rect: SelectionPayload["rect"] } | null>(null);
+  const activeHighlightBounds = signal<Bounds | null>(null);
+  let suppressTapZone = false;
+  let suppressTapZoneTimer: ReturnType<typeof setTimeout> | null = null;
+  function armTapZoneSuppression() {
+    suppressTapZone = true;
+    if (suppressTapZoneTimer) clearTimeout(suppressTapZoneTimer);
+    suppressTapZoneTimer = setTimeout(() => {
+      suppressTapZone = false;
+      suppressTapZoneTimer = null;
+    }, 120);
+  }
+  cleanup(() => {
+    if (suppressTapZoneTimer) {
+      clearTimeout(suppressTapZoneTimer);
+      suppressTapZoneTimer = null;
+    }
+  });
+  const activeHighlightItem = computed(() => {
+    const ah = activeHighlight();
+    if (!ah) return null;
+    return highlights().find((h) => h.id === ah.id) ?? null;
+  });
+  function clearActiveHighlight() {
+    activeHighlight.set(null);
+    activeHighlightBounds.set(null);
+  }
   function clearSelection(){
     held.set(false);selection.set(null);selectionBounds.set(null);
     inlinePopoverMode.set(null);selectionNoteOpen.set(false);
@@ -363,6 +410,11 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
   const detail = computed(() => activeBookDetail());
   const book = computed(() => detail()?.book ?? null);
+  const legadoBlockReason = computed(() => {
+    const d = detail();
+    return d ? getLegadoBookBlockReason(d) : null;
+  });
+  const removingBlockedBook = signal(false);
 
   // 画布加载前沿用书架记录，避免闪现 0% 或前一本书的位置。
   const positionLabel = computed(() => {
@@ -403,6 +455,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
           id: h.id,
           quoteOrig: h.quoteOrig,
           colorId: parseHighlightColor(h.color, h.note).id,
+          style: parseHighlightStyle(h.color),
+          note: stripHighlightColorTag(h.note || ""),
           locationCfi,
           locationPage,
         };
@@ -490,6 +544,10 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   function openCurrentBookInCanvas() {
     const d = detail();
     if (!d || !webViewReady || !webViewRef) return;
+    if (getLegadoBookBlockReason(d)) {
+      openedBookId = d.book.id;
+      return;
+    }
     if (openedBookId && openedBookId !== d.book.id) {
       flushBookReadingSession(true);
     }
@@ -525,6 +583,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     currentFraction.set(d.book.progressFraction || 0);
     currentChapter.set(d.book.currentChapter || "");
     sessionSeconds.set(0);
+    clearActiveHighlight();
+    highlightUndoStack.update((stack) => stack.filter((entry) => entry.bookId === d.book.id));
     selection.set(null);
     held.set(false);
     returnPoint.set(null);
@@ -637,6 +697,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       aaPopoverOpen.set(false);
       timerPopoverOpen.set(false);
       overflowOpen.set(false);
+      clearActiveHighlight();
       selection.set(null);
       held.set(false);
       postToCanvas({ type: "clearSelection" });
@@ -748,8 +809,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         }
         const coverUrl = typeof msg.coverDataUrl === "string" ? msg.coverDataUrl : "";
         if (!b.coverPath && coverUrl.startsWith("data:image/")) {
-          void sipApi.saveBookCover(b.id, coverUrl).then(() => {
-            coverCacheBust.update((n) => n + 1);
+          void sipApi.saveBookCover(b.id, coverUrl).then((res) => {
+            if (res?.ok) coverCacheBust.update((n) => n + 1);
           });
         }
       }
@@ -767,6 +828,9 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       const reason = String(msg.reason || "");
       // 首次定位、重排和朗读跟随仍保存位置，不唤出滚动提示。
       const moved = pg !== currentPage() || frac !== currentFraction() || cfi !== currentCfi();
+      if (pg !== currentPage() || cfi !== currentCfi()) {
+        clearActiveHighlight();
+      }
       if (moved && loadedBookId() === book()?.id && hudVisible() &&
           reason !== "init" && reason !== "resize" && reason !== "tts-follow") {
         readingPulse.show();
@@ -926,11 +990,14 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       const sel: SelectionPayload = {
         text: String(msg.text || ""),
         sentence: String(msg.sentence || msg.text || ""),
+        contextBefore: typeof msg.contextBefore === "string" ? msg.contextBefore : "",
+        contextAfter: typeof msg.contextAfter === "string" ? msg.contextAfter : "",
         cfi: String(msg.cfi || currentCfi()),
         page: Number(msg.page || currentPage()),
         rect: (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 120, height: 24 },
       };
       if (!sel.text) return;
+      clearActiveHighlight();
       const isDblClick = msg.trigger === "dblclick";
       selection.set(sel);
       selectionNoteOpen.set(false);
@@ -959,6 +1026,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     if (type === "vocabClick") {
       const word = String(msg.word || "").trim();
       if (!word) return;
+      clearActiveHighlight();
       const sel: SelectionPayload = {
         text: word,
         sentence: String(msg.sentence || word),
@@ -1019,10 +1087,12 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         }
       } else if (key === "h") {
         const p = selectedPassage();
-        void saveHighlight({ ...p.quote, color: "amber" }, "已保存高亮").then((item) => {
-          if (item) p.onSaved?.();
-          clearSelection();
-        });
+        void resolveHighlightColor()
+          .then((color) => saveHighlight({ ...p.quote, color: encodeHighlightColor(color, bookAppearance().highlightStyle ?? "marker") }, "已保存高亮"))
+          .then((item) => {
+            if (item) p.onSaved?.();
+            clearSelection();
+          });
       } else if (key === "a") {
         selectionAction("analyze", { passage: selectedPassage, close: clearSelection });
       } else if (key === "n") {
@@ -1088,8 +1158,26 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       return;
     }
     if (type === "highlightClick") {
-      inspectorTab.set("notes");
-      inspectorVisible.set(true);
+      armTapZoneSuppression();
+      const id = String(msg.id || "").trim();
+      const hit = id ? highlights().find((h) => h.id === id) : undefined;
+      if (!hit) {
+        inspectorTab.set("notes");
+        inspectorVisible.set(true);
+        return;
+      }
+      clearSelection();
+      const rect = (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 120, height: 24 };
+      const target = { id: hit.id, rect };
+      activeHighlight.set(target);
+      activeHighlightBounds.set(null);
+      void canvas?.measure().then((bounds) => {
+        if (activeHighlight() !== target || !bounds) return;
+        activeHighlightBounds.set({
+          origin: { x: bounds.pagePosition.x + rect.x, y: bounds.pagePosition.y + rect.y },
+          size: { width: rect.width, height: rect.height },
+        });
+      });
       return;
     }
     if (type === "searchResults") {
@@ -1140,6 +1228,10 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         items,
         index: 0,
         selectionOnly: ttsSelectionScope(),
+        nowPlaying: {
+          title: book()?.title || "Sip · 细品",
+          subtitle: currentChapter() || "",
+        },
         callbacks: {
           onSegment: (item) => {
             postToCanvas({
@@ -1148,7 +1240,11 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               page: item.page,
               text: item.text,
               follow: sipTts.follow(),
+              spotlight: Boolean(bookAppearance().ttsSpotlight),
             });
+          },
+          onProgress: (progress) => {
+            postToCanvas({ type: "ttsProgress", progress });
           },
           onClearHighlight: () => postToCanvas({ type: "ttsClear" }),
           hasNextSection: () => !ttsSelectionScope() && ttsHasNextSection(),
@@ -1157,7 +1253,20 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       });
       return;
     }
+    if (type === "saveBookImage") {
+      const dataUrl = String(msg.dataUrl || "");
+      if (dataUrl.startsWith("data:image/")) {
+        void sipApi
+          .savePoster(dataUrl)
+          .then((saved) => notifyFileSaved("图片已保存至 " + saved.filePath, saved.filePath))
+          .catch((e) => notify("保存图片失败：" + String(e), "error"));
+      } else {
+        notify("该图片无法直接导出保存", "error");
+      }
+      return;
+    }
     if (type === "tapZone") {
+      if (suppressTapZone) return;
       if (focusMode()) hudVisible.update((v) => !v);
       return;
     }
@@ -1202,12 +1311,20 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     else if (rp.page) postToCanvas({ type: "navigate", action: "gotoPage", target: rp.page });
   }
 
+  const matchedBookHighlight = computed(() => {
+    if (!selection() || !book()) return null;
+    return findOverlappingHighlight(selectedPassage(), highlights());
+  });
+
   function selectedPassage(){
     const b=book()!,sel=selection()!,prefs=bookAppearance();
     return {...bookPassage(b,sel,currentChapter()),engine:prefs.translateEngine,target:prefs.translateTo,
       onSaved:(saved?: { id?: string })=>{
         if (saved?.id) {
-          highlightUndoStack.update((s) => [...s.slice(-99), saved.id!]);
+          highlightUndoStack.update((s) => [
+            ...s.filter((entry) => entry.id !== saved.id!).slice(-99),
+            { id: saved.id!, bookId: b.id },
+          ]);
         }
         books.update(list=>list.map(x=>x.id===b.id?{...x,highlightCount:x.highlightCount+1}:x));
       }};
@@ -1465,7 +1582,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                 <Ico icon={Search} size={14} class={hudMutedClass()} />
               </View>
 
-              {/* EPUB3 SMIL / Local Audiobook Read-Along */}
+              {/* EPUB3 SMIL / Local Audiobook Read-Along (shown only when active/available; otherwise accessible from overflow menu) */}
+              <If when={readAlongOpen() || smilAvailable() || Boolean(bookAudioState()?.attached)}>
               <View
                 onPress={() => {
                   const next = !readAlongOpen();
@@ -1481,6 +1599,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   }
                 }}
                 role="button"
+                tooltip={<SipTooltip label={smilAvailable() ? "EPUB3 视听同步" : "本地有声书"} />}
                 style={{ cursor: "pointer" }}
                 class={
                   readAlongOpen() || smilAvailable() || bookAudioState()?.attached
@@ -1503,6 +1622,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   </Text>
                 </If>
               </View>
+              </If>
 
               {/* Chapter Inline Bilingual Toggle (EPUB/TXT; shortcut T) */}
               <If when={!isPdf()}>
@@ -1541,6 +1661,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   }
                 }}
                 role="button"
+                accessibilityLabel={ttsOpen() ? "停止朗读" : "朗读听书"}
+                tooltip={<SipTooltip label={ttsOpen() ? "停止朗读" : "朗读听书"} />}
                 style={{ cursor: "pointer" }}
                 class={
                   ttsOpen()
@@ -1577,6 +1699,31 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   </Text>
                 </If>
               </View>
+
+              {/* Legado 3.0 Source Switcher / Cache / Solidify EPUB */}
+              <If when={isNetBookSourcesEnabled()}>
+                <BookSourceReaderControls
+                  book={book}
+                  chapterIdx={() => {
+                    const m = currentCfi().match(/\/6\/(\d+)!/);
+                    if (m) {
+                      const n = Number(m[1]);
+                      if (Number.isFinite(n) && n >= 2 && n % 2 === 0) return n / 2 - 1;
+                    }
+                    const chTitle = currentChapter().trim();
+                    if (chTitle) {
+                      const idx = toc().findIndex((t) => t.label.trim() === chTitle);
+                      if (idx >= 0) return idx;
+                    }
+                    return book()?.serialMeta?.currentChapterIdx ?? 0;
+                  }}
+                  onSourceSwitched={(matchedIdx) => {
+                    const b = book();
+                    if (!b) return;
+                    void openBookReader(b.id, { targetCfi: `epubcfi(/6/${2 * (matchedIdx + 1)}!/4/2)` });
+                  }}
+                />
+              </If>
 
               {/* Aa Appearance & Typography */}
               <View ref={aaPopoverOpenAnchor.ref}
@@ -1621,6 +1768,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
               {/* Reader Overflow */}
               <View ref={overflowOpenAnchor.ref}
+                testID="book-more-options"
                 onPress={() => {
                   overflowOpen.update((v) => !v);
                   aaPopoverOpen.set(false);
@@ -1659,6 +1807,12 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         <If when={ttsOpen()}>
           <TtsTransportBar
             hudBackdrop
+            spotlight={() => Boolean(bookAppearance().ttsSpotlight)}
+            onToggleSpotlight={() => {
+              const next = !bookAppearance().ttsSpotlight;
+              void updateBookAppearance({ ttsSpotlight: next });
+              postToCanvas({ type: "setTtsSpotlight", enabled: next });
+            }}
             onClose={() => {
               stopTtsPlayback();
               ttsOpen.set(false);
@@ -1680,14 +1834,66 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               </View>
             }
           >
-            <BookCanvas
-              ref={(r) => {
-                webViewRef = r;
-              }}
-              src={detail()!.engineUrl}
-              onMessage={handleWebViewMessage}
-              class="flex-1 w-full h-full"
-            />
+            <If
+              when={!legadoBlockReason()}
+              else={
+                <View class="flex-1 items-center justify-center px-6">
+                  <View class="max-w-[440px] w-full rounded-xl border border-border bg-card p-6 gap-3">
+                    <Text class="text-[15px] font-semibold text-foreground">
+                      当前版本无法打开此网络书源书籍
+                    </Text>
+                    <Text class="text-[13px] leading-[20px] text-muted-foreground">
+                      {legadoBlockReason()}
+                    </Text>
+                    <View class="flex-row items-center gap-2.5 pt-2">
+                      <View
+                        testID="legado-fallback-back"
+                        role="button"
+                        style={{ cursor: "pointer" }}
+                        onPress={() => openBookshelf("all")}
+                        class="h-8 px-3.5 rounded-lg border border-border bg-background items-center justify-center hover:bg-muted active:opacity-75"
+                      >
+                        <Text class="text-[12.5px] font-medium text-foreground">返回书架</Text>
+                      </View>
+                      <View
+                        testID="legado-fallback-remove"
+                        role="button"
+                        aria-disabled={removingBlockedBook()}
+                        style={{ cursor: removingBlockedBook() ? "default" : "pointer" }}
+                        onPress={() => {
+                          const b = book();
+                          if (!b || removingBlockedBook()) return;
+                          removingBlockedBook.set(true);
+                          void removeBookFromLibrary(b.id, false)
+                            .then(() => {
+                              notify(`已从书架移除《${b.title}》`);
+                              openBookshelf("all");
+                            })
+                            .catch((e) => {
+                              notify(`移除失败：${String(e).replace(/^Error:\s*/i, "")}`, "error");
+                            })
+                            .finally(() => removingBlockedBook.set(false));
+                        }}
+                        class="h-8 px-3.5 rounded-lg border border-destructive/30 bg-destructive/10 items-center justify-center hover:bg-destructive/15 active:opacity-75"
+                      >
+                        <Text class="text-[12.5px] font-medium text-destructive">
+                          {() => (removingBlockedBook() ? "移除中…" : "从书架移除")}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              }
+            >
+              <BookCanvas
+                ref={(r) => {
+                  webViewRef = r;
+                }}
+                src={detail()!.engineUrl}
+                onMessage={handleWebViewMessage}
+                class="flex-1 w-full h-full"
+              />
+            </If>
           </If>
 
           <If when={selection() && selectionBounds() && book()}>
@@ -1699,6 +1905,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   <SelectionBar
                     prefix="book"
                     passage={selectedPassage}
+                    matchedHighlight={matchedBookHighlight}
                     close={clearSelection}
                     hold={(v) => held.set(v)}
                     noteOpen={selectionNoteOpen}
@@ -1723,6 +1930,28 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   />
                 </If>
               </If>
+            </Overlay>
+          </If>
+
+          <If when={activeHighlightItem() && activeHighlightBounds()}>
+            <Overlay
+              anchor={activeHighlightBounds()}
+              placement="top"
+              align="center"
+              offset={8}
+              margin={12}
+              onPressOutside={clearActiveHighlight}
+              onCancel={clearActiveHighlight}
+            >
+              <BookHighlightPopover
+                highlight={() => activeHighlightItem()!}
+                onClose={clearActiveHighlight}
+                onViewInInspector={() => {
+                  inspectorTab.set("notes");
+                  inspectorVisible.set(true);
+                  clearActiveHighlight();
+                }}
+              />
             </Overlay>
           </If>
 
@@ -2019,7 +2248,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   </Text>
                 </View>
               </If>
-              <If when={highlightUndoStack().length > 0}>
+              <If when={currentBookUndoStack().length > 0}>
                 <View
                   onPress={() => {
                     overflowOpen.set(false);
@@ -2030,7 +2259,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   class="rounded-lg px-3 py-2 hover:bg-accent active:opacity-75"
                 >
                   <Text class="text-[12.5px] text-foreground">
-                    撤销最近批注（{highlightUndoStack().length}）
+                    撤销最近批注（{currentBookUndoStack().length}）
                   </Text>
                 </View>
               </If>
@@ -2211,6 +2440,25 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
             if (!q.trim()) {
               searchHits.set([]);
               postToCanvas({ type: "searchClear" });
+              return;
+            }
+            const curBook = book();
+            if (curBook?.format === "legado") {
+              const reqSeq = ++activeSearchId;
+              searchBusy.set(true);
+              void sipApi
+                .searchLegadoCachedChapters(curBook.id, q.trim())
+                .then((res) => {
+                  if (reqSeq !== activeSearchId) return;
+                  searchHits.set(res.hits);
+                  if (res.hits.length === 0) {
+                    notify(`已检索 ${res.cachedChapters}/${res.totalChapters} 个已缓存章节，暂未命中`);
+                  }
+                })
+                .catch((e) => notify(`搜索失败：${String(e)}`, "error"))
+                .finally(() => {
+                  if (reqSeq === activeSearchId) searchBusy.set(false);
+                });
               return;
             }
             activeSearchId++;

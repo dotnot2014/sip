@@ -1,9 +1,14 @@
+//! [INPUT]: Sip 为本轮问题提供按原文排序的 JPEG 附件。
+//! [OUTPUT]: 将附件编码为 acp 图片内容块。
+//! [POS]: Sip 对内嵌 OAR 的本机问答适配。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //! ACP conversations are single-use, even on a long-lived transport.
 use super::*;
 use tokio_util::task::AbortOnDropHandle;
 
 pub struct Acp {
     cwd: PathBuf,
+    accepts_images: bool,
     prepared: Option<AbortOnDropHandle<Result<Value>>>,
 }
 
@@ -30,7 +35,7 @@ impl Client<Acp> {
             args.into_iter().map(Into::into).collect(),
             Codec::Rpc,
         )?;
-        peer.wire.startup(peer.call("initialize", json!({
+        let caps = peer.wire.startup(peer.call("initialize", json!({
             "protocolVersion":1,
             "clientInfo":opts.client_info(),
             "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}
@@ -39,6 +44,7 @@ impl Client<Acp> {
             peer,
             protocol: Acp {
                 cwd: opts.cwd,
+                accepts_images: caps["agentCapabilities"]["promptCapabilities"]["image"].as_bool().unwrap_or(false),
                 prepared: None,
             },
         })
@@ -122,6 +128,23 @@ impl AcpSession<'_> {
         cancel: impl Future<Output = ()>,
         on_delta: impl FnMut(&str),
     ) -> Result<String> {
+        self.prompt_with_images(text, &[], cancel, on_delta).await
+    }
+
+    pub async fn prompt_with_images(
+        self,
+        text: &str,
+        images: &[String],
+        cancel: impl Future<Output = ()>,
+        on_delta: impl FnMut(&str),
+    ) -> Result<String> {
+        if !images.is_empty() && !self.client.protocol.accepts_images {
+            return Err(Error::protocol("ACP agent does not support image input"));
+        }
+        let mut parts = vec![json!({"type":"text","text":text})];
+        for data in images {
+            parts.push(json!({"type":"image","mimeType":"image/jpeg","data":data}));
+        }
         let peer = &self.client.peer;
         let mut turn = peer.listen();
         let result = peer
@@ -131,7 +154,7 @@ impl AcpSession<'_> {
                         .start(
                             "session/prompt",
                             json!({
-                                "sessionId":self.id,"prompt":[{"type":"text","text":text}]
+                                "sessionId":self.id,"prompt":parts
                             }),
                             &self.id,
                         )

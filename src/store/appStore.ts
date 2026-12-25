@@ -1,18 +1,27 @@
 /**
  * [INPUT]: aiChatNotes 提供勾选消息类型。recommendation 写入偏好并阻止并发重复。mediaReading 分别过滤文章、音视频的无效标签。后台发现工具与用户主动检查更新分离。desktopFiles 提供文件管理器和回收站名称。saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: importTranscriptFile 导入字幕文件并保留上一版。文章笔记按 ID 串行写入。逐条保存返回成功消息。成功后仅更新原列表。推荐续页按已取条数前进。subscribeSmart 返回已保存条目的入口。伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [OUTPUT]: importTranscriptFile 导入字幕文件并保留上一版。文章问答仅在原篇未取消时返回当前答复。图库过滤空图时同步对齐各图原帖。单篇精读按来源返回原搜索结果或预览列表。文章全文按编号与链接回填正文、视频和封面。只补缺失媒体。扩展练习把划线编号交给窗口注册的入口。推荐直达只等待目标正文。同步列表不阻塞原句定位。剪藏和助理按划线或限时选读的原句定位正文。保存全部订阅的仅未读偏好。历史恢复使用原筛选。文章笔记按 ID 串行写入。逐条保存返回成功消息。成功后仅更新原列表。推荐续页按已取条数前进。subscribeSmart 返回已保存条目的入口。伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 剪藏与导入支持三栏混排（`mode: "clips"` / `visibleClipItems` / `clipsActiveDetailKind` / `loadOlderClips` / `openClipMixedItem`）。启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import type { DiscoverResultMode } from "../components/DiscoverContentResults";
+import type { DiscoverSearchScope } from "../components/DiscoverScopeBar";
 import type { AiSelectableTurn } from "../utils/aiChatNotes";
+import {
+  buildInterruptedReplyMarkdown,
+  clearChatInFlight,
+  markChatInFlight,
+} from "../utils/chatInteractions";
+import { getFolderScopeNames } from "../utils/folderTree";
 import { savePreference, type Preference } from "./recommendation";
 import { moveInHistory, readingPosition, recordDeparture, sameFilters, type BrowseDirection, type BrowsePoint,
   type ForYouReadingTarget, type HnSort, type LinkPlatform, type StreamFilter } from "./navigation";
 import { INSPECTOR_MIN } from "../utils/workspaceLayout";
 import { readArticleTabs, readMediaTabs, type OptionalArticleTab, type OptionalMediaTab } from "./mediaReading";
 import { desktopFiles } from "../utils/desktopFiles";
+import { Window } from "nsh/desktop";
 import { colorScheme, computed, effect, lifecycle, signal, Storage } from "nsh";
-import { bumpSettingsWriteEpoch, getSettingsWriteEpoch, sipApi } from "../api/client";
+import { bumpSettingsWriteEpoch, getSettingsWriteEpoch, sipApi, type ArticleFulltextResult } from "../api/client";
 import { formatAiMemoryPrefix } from "../utils/aiMemoryPrompt";
 import { classifyAiError } from "../utils/aiErrorAction";
 import type { AiArtifact } from "../utils/aiArtifacts";
@@ -46,6 +55,11 @@ import type {
   ChatTurn,
   ClipsMixedItem,
   DiscoverPreviewTarget,
+  DiscoveryItem,
+  MediaSearchResult,
+  SocialConfigStatus,
+  SocialContentItem,
+  SocialSearchPerson,
   EpisodeDetail,
   HighlightItem,
   LocalAgentInfo,
@@ -97,16 +111,17 @@ import {
 } from "../utils/i18n";
 import { isEpisodeWatched, isLikelyMediaUrl, isLikelySocialUrl, looksLikeLink } from "../utils/format";
 import {
+  fillMissingArticleMedia,
   isWebArticleEligibleForFulltext,
+  mergeArticleFulltext,
   needsFulltextEnrichment,
-  shouldAcceptFulltextReplacement,
 } from "../utils/articleFulltext";
 import {
   cancelScheduledPrefetch,
   getPrefetchedArticle,
-  patchPrefetchedArticleHtml,
   scheduleNextArticlesPrefetch,
   setPrefetchedArticle,
+  updatePrefetchedArticle,
 } from "../utils/articlePrefetch";
 import {
   ensureBuiltInFont,
@@ -119,7 +134,7 @@ import {
   syncCustomFontsToNative,
 } from "../utils/fonts";
 import { inferSocialAuthPlatform, parseSocialMeta } from "../utils/socialMeta";
-import { hydrateBooksFromBootstrap } from "./bookStore";
+import { books, hydrateBooksFromBootstrap } from "./bookStore";
 import {
   refreshXStatus,
   startXBookmarksWatcher,
@@ -141,6 +156,7 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
   showImages: true,
   showDiscover: true,
   showForYou: true,
+  showAssistant: true,
   showWalk: true,
   showFeatured: true,
   showBookshelf: true,
@@ -288,6 +304,7 @@ export const escapeDismissTick = signal(0);
 export const lightboxActive = signal(false);
 
 export interface ImageLightboxState {
+  originUrls?: string[];
   images: string[];
   captions?: (string | null | undefined)[];
   index: number;
@@ -299,9 +316,10 @@ export const imageLightbox = signal<ImageLightboxState | null>(null);
 export function openImageLightbox(
   images: string[],
   index = 0,
-  opts?: { originUrl?: string | null; captions?: (string | null | undefined)[] }
+  opts?: { originUrl?: string | null; originUrls?: string[]; captions?: (string | null | undefined)[] }
 ) {
   const cleanImages: string[] = [];
+  const cleanOrigins: string[] = [];
   const cleanCaptions: (string | null | undefined)[] = [];
   let mappedIndex = -1;
 
@@ -312,6 +330,7 @@ export function openImageLightbox(
       mappedIndex = cleanImages.length;
     }
     cleanImages.push(trimmed);
+    if (opts?.originUrls) cleanOrigins.push(opts.originUrls[i] ?? "");
     cleanCaptions.push(opts?.captions?.[i] ?? null);
   }
 
@@ -322,6 +341,7 @@ export function openImageLightbox(
   );
   imageLightbox.set({
     images: cleanImages,
+    originUrls: opts?.originUrls ? cleanOrigins : undefined,
     captions: opts?.captions ? cleanCaptions : undefined,
     index: clamped,
     originUrl: opts?.originUrl ?? null,
@@ -476,6 +496,7 @@ export const socialFeeds = computed(() =>
   personalFeeds().filter((f) => f.feedKind === "social")
 );
 export const feedFolders = signal<string[]>([]);
+export const folderParents = signal<Record<string, string>>({});
 export const subscriptionOrder = signal<Record<string, string[]>>({});
 export const mediaShowGroups = signal<Record<string, string>>({});
 export const mediaShows = signal<MediaShow[]>([]);
@@ -510,6 +531,27 @@ export const groupIndex = computed(() => {
   for (const obs of obsidianSources()) bucket(obs.groupName?.trim() || "").obsidian.push(obs);
   return groups;
 });
+export function getAggregatedGroupMembers(groupName: string) {
+  const idx = groupIndex();
+  const names = getFolderScopeNames(groupName, feedFolders(), folderParents());
+  const out = {
+    feeds: [] as PersonalFeed[],
+    socials: [] as PersonalFeed[],
+    qiaomu: [] as QiaomuSource[],
+    shows: [] as MediaShow[],
+    obsidian: [] as ObsidianSource[],
+  };
+  for (const name of names) {
+    const g = idx.get(name);
+    if (!g) continue;
+    out.feeds.push(...g.feeds);
+    out.socials.push(...g.socials);
+    out.qiaomu.push(...g.qiaomu);
+    out.shows.push(...g.shows);
+    out.obsidian.push(...g.obsidian);
+  }
+  return out;
+}
 export const allLabels = signal<string[]>([]);
 export const vaultRevision = signal<number>(1);
 export const unifiedSettings = signal<UnifiedSettings | null>(null);
@@ -517,6 +559,8 @@ export const sipSettings = computed<SipSettings>(() => {
   const saved = unifiedSettings()?.sip;
   return saved ? { ...DEFAULT_SIP_SETTINGS, ...saved } : DEFAULT_SIP_SETTINGS;
 });
+
+export type AssistantDensity = "compact" | "comfortable" | "relaxed";
 
 export interface CompanionTypographyPrefs {
   articlePanelLeft: boolean;
@@ -537,6 +581,11 @@ export interface CompanionTypographyPrefs {
   chatLineHeight: number;
   chatParaSpacing: number;
   chatLetterSpacing: number;
+  assistantFont: string;
+  assistantFontSize: number;
+  assistantDensity: AssistantDensity;
+  assistantMaxWidth: number;
+  assistantPaper: "default" | "paper" | "mist";
   subtitleFont: string;
   subtitleLineHeight: number;
   subtitleZhColor: string;
@@ -545,10 +594,13 @@ export interface CompanionTypographyPrefs {
   cardExportDir: string;
 }
 
-/** Independent persisted typography & export preferences for Article, Deep Read/Guide, AI Chat, and Subtitles. */
+/** Independent persisted typography & export preferences for Article, Deep Read/Guide, AI Chat, Learning Assistant, and Subtitles. */
 export const companionPrefs = computed<CompanionTypographyPrefs>(() => {
   const sub = (unifiedSettings()?.subcast ?? {}) as Record<string, unknown>;
   const fallbackFont = sipSettings().fontFamily || "LXGW WenKai";
+  const rawAssistantSize = typeof sub.sipAssistantFontSize === "number" ? sub.sipAssistantFontSize : 15;
+  const rawAssistantDensity = sub.sipAssistantDensity;
+  const rawAssistantWidth = sub.sipAssistantMaxWidth;
   return {
     articlePanelLeft: sub.sipArticlePanelLeft === true,
     mediaPanelLeft: sub.sipMediaPanelLeft === true,
@@ -571,6 +623,23 @@ export const companionPrefs = computed<CompanionTypographyPrefs>(() => {
     chatLineHeight: typeof sub.sipChatLineHeight === "number" ? sub.sipChatLineHeight : 1.68,
     chatParaSpacing: typeof sub.sipChatPara === "number" ? sub.sipChatPara : 0.8,
     chatLetterSpacing: typeof sub.sipChatTrack === "number" ? sub.sipChatTrack : 0,
+    assistantFont:
+      typeof sub.sipAssistantFont === "string" && sub.sipAssistantFont
+        ? sub.sipAssistantFont
+        : "PingFang SC",
+    assistantFontSize: Math.min(22, Math.max(13, rawAssistantSize)),
+    assistantDensity:
+      rawAssistantDensity === "compact" || rawAssistantDensity === "relaxed"
+        ? rawAssistantDensity
+        : "comfortable",
+    assistantMaxWidth:
+      rawAssistantWidth === 680 || rawAssistantWidth === 800 || rawAssistantWidth === 940
+        ? rawAssistantWidth
+        : 800,
+    assistantPaper:
+      sub.sipAssistantPaper === "paper" || sub.sipAssistantPaper === "mist"
+        ? sub.sipAssistantPaper
+        : "default",
     subtitleFont:
       typeof sub.sipSubtitleFont === "string" && sub.sipSubtitleFont
         ? sub.sipSubtitleFont
@@ -611,6 +680,11 @@ export async function updateCompanionPrefs(patch: Partial<CompanionTypographyPre
   if (patch.chatLineHeight !== undefined) nextSub.sipChatLineHeight = patch.chatLineHeight;
   if (patch.chatParaSpacing !== undefined) nextSub.sipChatPara = patch.chatParaSpacing;
   if (patch.chatLetterSpacing !== undefined) nextSub.sipChatTrack = patch.chatLetterSpacing;
+  if (patch.assistantFont !== undefined) nextSub.sipAssistantFont = patch.assistantFont;
+  if (patch.assistantFontSize !== undefined) nextSub.sipAssistantFontSize = Math.min(22, Math.max(13, patch.assistantFontSize));
+  if (patch.assistantDensity !== undefined) nextSub.sipAssistantDensity = patch.assistantDensity;
+  if (patch.assistantMaxWidth !== undefined) nextSub.sipAssistantMaxWidth = patch.assistantMaxWidth;
+  if (patch.assistantPaper !== undefined) nextSub.sipAssistantPaper = patch.assistantPaper;
   if (patch.subtitleFont !== undefined) nextSub.sipSubtitleFont = patch.subtitleFont;
   if (patch.subtitleLineHeight !== undefined) nextSub.sipSubtitleLineHeight = patch.subtitleLineHeight;
   if (patch.subtitleZhColor !== undefined) nextSub.sipSubtitleZhColor = patch.subtitleZhColor;
@@ -730,7 +804,7 @@ export async function forgetImportedFontSettings(aliases: ReadonlySet<string>) {
     applySipAppearance(currentThemeId(), currentColorMode(), nextTypo);
     persistAppearanceCache(currentThemeId(), currentColorMode(), nextTypo);
   }
-  for (const key of ["sipReadFont", "sipChatFont", "sipSubtitleFont"]) {
+  for (const key of ["sipReadFont", "sipChatFont", "sipSubtitleFont", "sipAssistantFont"]) {
     if (!matches(subcast[key])) continue;
     subcast[key] = "";
     patch.subcast = subcast;
@@ -743,7 +817,7 @@ export async function forgetImportedFontSettings(aliases: ReadonlySet<string>) {
   if (patch.sip || patch.subcast) await saveFontSettings(current, patch);
 }
 
-export async function resetTypographyScope(scope: "article" | "read" | "chat" | "subtitle") {
+export async function resetTypographyScope(scope: "article" | "read" | "chat" | "subtitle" | "assistant") {
   if (scope === "article") {
     await updateSipTypography({
       fontFamily: "LXGW WenKai",
@@ -774,6 +848,14 @@ export async function resetTypographyScope(scope: "article" | "read" | "chat" | 
       chatLineHeight: 1.68,
       chatParaSpacing: 0.8,
       chatLetterSpacing: 0,
+    });
+  } else if (scope === "assistant") {
+    await updateCompanionPrefs({
+      assistantFont: "PingFang SC",
+      assistantFontSize: 15,
+      assistantDensity: "comfortable",
+      assistantMaxWidth: 800,
+      assistantPaper: "default",
     });
   } else {
     await updateSipTypography({
@@ -1281,7 +1363,7 @@ function fetchEpisodeListPage(
   const showId = ch.mode === "media" ? ch.showId : undefined;
   const collection = ch.mode === "media" ? ch.collection : undefined;
   const scopeShowIds = ch.mode === "personal" && ch.groupName
-    ? (groupIndex().get(ch.groupName)?.shows ?? []).map((show) => show.id)
+    ? getAggregatedGroupMembers(ch.groupName).shows.map((show) => show.id)
     : undefined;
   const limit = requestedLimit ?? (showId ? (offset ? SHOW_LOAD_MORE_PAGE_SIZE : SHOW_INITIAL_PAGE_SIZE) : 80);
   const platform =
@@ -1332,6 +1414,34 @@ export const translatedTitles = signal<Record<string, string>>({});
 export const streamLoading = signal(false);
 export const streamError = signal<string | null>(null);
 export const streamFilter = signal<StreamFilter>("all");
+const ALL_SUBSCRIPTIONS_UNREAD_KEY = "sip.allSubscriptions.unreadOnly";
+let allSubscriptionsUnreadOnly: boolean | undefined;
+let unreadPreferenceLoad: Promise<boolean> | undefined;
+let unreadPreferenceSave = Promise.resolve();
+
+async function readAllSubscriptionsUnreadOnly() {
+  if (allSubscriptionsUnreadOnly === undefined) {
+    unreadPreferenceLoad ??= Storage.getItem(ALL_SUBSCRIPTIONS_UNREAD_KEY)
+      .then(value => value === "1", () => false);
+    const saved = await unreadPreferenceLoad;
+    allSubscriptionsUnreadOnly ??= saved;
+  }
+  return allSubscriptionsUnreadOnly;
+}
+
+export function setStreamFilterFromUser(filter: StreamFilter) {
+  const changed = streamFilter() !== filter;
+  streamFilter.set(filter);
+  if (activeChannel().mode === "all") {
+    const unreadOnly = filter === "unread";
+    allSubscriptionsUnreadOnly = unreadOnly;
+    unreadPreferenceSave = unreadPreferenceSave
+      .then(() => Storage.setItem(ALL_SUBSCRIPTIONS_UNREAD_KEY, unreadOnly ? "1" : "0"))
+      .catch(() => {});
+  }
+  return changed;
+}
+
 export const streamModality = signal<StreamModality>("all");
 export const isEffectiveMediaView = computed(() => {
   const ch = activeChannel();
@@ -1668,25 +1778,67 @@ function isMissingAiKeyError(err: unknown): boolean {
   );
 }
 
+type Arrival = NonNullable<Awaited<ReturnType<typeof sipApi.getObsidianRevision>>["pendingClip"]>;
+
+// 主窗口在轮询前接入练习。独立窗口无需反向加载依赖 appStore 的助理分块。
+type PracticeHandler = (highlightId: string) => Promise<void>;
+let practiceHandler: PracticeHandler | undefined;
+export function registerHighlightPractice(handler: PracticeHandler) {
+  practiceHandler = handler;
+}
+
+// 前台请求共享一个队列。练习不产生剪藏，不变更当前文件夹，也不触发剪藏提示。
+export async function openArrivedClip(clip: Arrival) {
+  if (lifecycle() !== "active") {
+    try { Window.get("main")?.focus(); } catch { /* 无窗口时仍能接收阅读请求。 */ }
+  }
+  if ("practiceHighlightId" in clip) {
+    if (!practiceHandler) {
+      notify(t("assistant.practiceFailed"), "error");
+      return;
+    }
+    return practiceHandler(clip.practiceHighlightId);
+  }
+  const channel: ChannelSelection = { mode: "obsidian", sourceId: clip.sourceId, label: clip.sourceName };
+  const id = clip.articleId;
+  if (!id) {
+    await selectChannel(channel);
+    return;
+  }
+  rememberDeparture(channel, id);
+  await selectChannel(channel, { restore: directPoint(channel, id, null) });
+  if (activeChannel() !== channel || activeArticle()?.id !== id) return;
+  if (clip.focusHighlightId) await focusArticlePassage(id, clip.focusHighlightId);
+}
+
 export function startTaskPolling() {
   if (taskPollTimer) return;
   let nextRevisionAt = 0;
   let idleTick = 0;
   let revInFlight = false;
 
-  const pollObsidianRevisionNow = () => {
+  const pollObsidianRevisionNow = (openOnly = false) => {
     if (revInFlight) return;
     revInFlight = true;
-    nextRevisionAt = Date.now() + 3000;
+    nextRevisionAt = Date.now() + (openOnly ? 1500 : 3000);
     void sipApi
-      .getObsidianRevision()
+      .getObsidianRevision(openOnly)
       .then(async ({ revision, pendingClip }) => {
+        if (openOnly && !pendingClip) return;
+        if (pendingClip && "practiceHighlightId" in pendingClip) {
+          // 未消费的书库版本留给下一次轮询。练习不等待文件夹重载。
+          if (pendingClip.openInSip) await openArrivedClip(pendingClip);
+          return;
+        }
         if (revision > vaultRevision() || pendingClip) {
           if (revision > vaultRevision()) {
             vaultRevision.set(revision);
           }
-          const { sources } = await sipApi.listObsidianSources();
-          obsidianSources.set(sources);
+          // 列表失败或扫描中也能按编号跳转。
+          const before = obsidianSources();
+          void sipApi.listObsidianSources().then(({ sources }) => {
+            if (obsidianSources() === before && revision === vaultRevision()) obsidianSources.set(sources);
+          }).catch(() => {});
           void refreshFolderBookmarks();
           if (pendingClip) {
             triggerClipArrival(
@@ -1696,15 +1848,7 @@ export function startTaskPolling() {
               pendingClip.articleId ?? null
             );
             if (pendingClip.openInSip) {
-              await selectChannel({
-                mode: "obsidian",
-                sourceId: pendingClip.sourceId,
-                label: pendingClip.sourceName,
-              });
-              if (pendingClip.articleId) {
-                void openArticle(pendingClip.articleId);
-              }
-              notify(`已从乔木剪藏打开「${pendingClip.title}」`);
+              await openArrivedClip(pendingClip);
             } else {
               const ch = activeChannel();
               if (ch.mode === "clips" || (ch.mode === "obsidian" && (!ch.sourceId || ch.sourceId === pendingClip.sourceId))) {
@@ -1716,20 +1860,11 @@ export function startTaskPolling() {
                 pendingClip.highlightsImported && pendingClip.highlightsImported > 0
                   ? `（含 ${pendingClip.highlightsImported} 条划线）`
                   : "";
-              notify(`已收到乔木剪藏「${pendingClip.title}」${hlHint}`, "info", {
+              notify(`已剪藏「${pendingClip.title}」${hlHint}`, "info", {
                 label: "立即阅读",
                 onPress: () => {
                   clipArrival.set(null);
-                  void (async () => {
-                    await selectChannel({
-                      mode: "obsidian",
-                      sourceId: pendingClip.sourceId,
-                      label: pendingClip.sourceName,
-                    });
-                    if (pendingClip.articleId) {
-                      void openArticle(pendingClip.articleId);
-                    }
-                  })();
+                  void openArrivedClip(pendingClip);
                 },
               });
             }
@@ -1779,15 +1914,13 @@ export function startTaskPolling() {
   const pollOnce = async () => {
     try {
       const appActive = lifecycle() === "active";
+      if (Date.now() >= nextRevisionAt) pollObsidianRevisionNow(!appActive);
       const hasRunningTasks = activeTasks().some((t) => !t.done);
       if (!appActive && !hasRunningTasks) {
         idleTick++;
         if (idleTick % 8 !== 0) return;
       } else {
         idleTick = 0;
-      }
-      if (appActive && Date.now() >= nextRevisionAt) {
-        pollObsidianRevisionNow();
       }
       const current = ++requestNumber;
       const { tasks } = await sipApi.tasks();
@@ -2216,6 +2349,9 @@ export interface PreviewSessionState {
   url: string;
   target?: DiscoverPreviewTarget;
   articles?: RssArticle[];
+  returnChannel?: ChannelSelection;
+  returnLabel?: string;
+  searchReturn?: DiscoverReturnState;
 }
 
 export interface DiscoverReturnState {
@@ -2224,6 +2360,20 @@ export interface DiscoverReturnState {
   readwiseMode?: "threads" | "tweets";
   readwiseLimit?: number;
   socialBrowseQuery?: string;
+  search?: {
+    query: string;
+    scope: DiscoverSearchScope;
+    mode: DiscoverResultMode;
+    scrollY: number;
+    config: SocialConfigStatus | null;
+    media: MediaSearchResult[];
+    mediaWarning: string | null;
+    rss: DiscoveryItem[];
+    people: SocialSearchPerson[];
+    content: SocialContentItem[];
+    notice: string | null;
+    failure: string;
+  };
 }
 
 export const previewSession = signal<PreviewSessionState | null>(null);
@@ -2277,11 +2427,33 @@ export function findSubscribedChannelForPreview(): ChannelSelection | null {
   return null;
 }
 export const pendingDiscoverPreview = signal<DiscoverPreviewTarget | null>(null);
+export const pendingAssistantPreview = signal<DiscoverPreviewTarget | null>(null);
 export const pendingDiscoverReturn = signal<DiscoverReturnState | null>(null);
 export const pendingDiscoverQiaomuDivider = signal<string | null>(null);
 export const pendingDiscoverQuery = signal<string | null>(null);
+export const pendingDiscoverScope = signal<DiscoverSearchScope | null>(null);
 export const pendingDiscoverBookQuery = signal<string | null>(null);
 export const pendingHighlightFocus = signal<{ id: string; query: string } | null>(null);
+export const pendingPassage = signal<{ articleId: string; id: string; quoteOrig: string; anchorJson?: string } | null>(null);
+
+// 回复只交给仍在看的那篇。历史消息和剪藏回执复用同一个入口。
+export async function focusArticlePassage(articleId: string, id: string, fallback = "", anchorJson?: string) {
+  if (!articleId || (!id && !fallback) || activeArticle()?.id !== articleId) return;
+  let saved = id ? highlights().find(h => h.id === id && h.sourceId === articleId) : undefined;
+  if (id && !saved && !anchorJson) {
+    try {
+      const result = await sipApi.listHighlights(undefined, undefined, articleId);
+      saved = result.highlights.find(h => h.id === id);
+    } catch { /* 保留助理消息中的原句作为定位依据。 */ }
+  }
+  if (activeArticle()?.id !== articleId) return;
+  const quoteOrig = saved?.quoteOrig || fallback;
+  if (!quoteOrig) return;
+  pendingArticleScrollRestore.set(null);
+  articleVersion.set("original");
+  pendingPassage.set({ articleId, id, quoteOrig, anchorJson: saved?.anchorJson || anchorJson });
+}
+
 export const pendingChatFocus = signal<string | null>(null);
 
 export function requestChatFocus(targetKey: string) {
@@ -2298,6 +2470,15 @@ export function openDiscoverPage(tab?: string, qiaomuDivider?: string, initialQu
     pendingDiscoverQuery.set(initialQuery.trim());
   }
   void selectChannel({ mode: "discover", tab, label: "探索发现" });
+}
+
+export function openDiscoverWithScope(scope: DiscoverSearchScope, initialQuery?: string) {
+  previewSession.set(null);
+  pendingDiscoverScope.set(scope);
+  if (initialQuery !== undefined) {
+    pendingDiscoverQuery.set(initialQuery.trim());
+  }
+  void selectChannel({ mode: "discover", label: "探索发现" });
 }
 
 export function openDiscoverPreviewFromCommand(target: DiscoverPreviewTarget) {
@@ -2390,6 +2571,11 @@ export async function returnToPreviousArticle(): Promise<boolean> {
   if (stack.length === 0) return false;
   const entry = stack[stack.length - 1];
   readerReturnStack.set(stack.slice(0, -1));
+  if (entry.channel.mode === "assistant") {
+    previewSession.set(null);
+    void selectChannel(entry.channel);
+    return true;
+  }
   if (typeof entry.scrollY === "number" && entry.scrollY > 0) {
     pendingArticleScrollRestore.set({ articleId: entry.articleId, y: entry.scrollY });
   } else {
@@ -2475,7 +2661,7 @@ export async function searchLibraryFromCommand(rawQuery: string) {
 export async function openArticleFromCommand(
   articleId: string,
   sourceKind?: string,
-  opts?: { keepReturnStack?: boolean }
+  opts?: { keepReturnStack?: boolean; waitForDetailOnly?: boolean }
 ) {
   if (!opts?.keepReturnStack) {
     clearReaderReturnStack();
@@ -2509,10 +2695,18 @@ export async function openArticleFromCommand(
 
 export function returnFromPreview() {
   const sess = previewSession();
-  if (sess?.target) {
-    pendingDiscoverPreview.set(sess.target);
+  if (sess?.returnChannel?.mode === "assistant") {
+    if (sess.target) {
+      pendingAssistantPreview.set(sess.target);
+    }
+    const targetCh = sess.returnChannel;
+    previewSession.set(null);
+    void selectChannel(targetCh);
+    return;
   }
-  void selectChannel({ mode: "discover", label: "探索发现" });
+  // 单篇精读仍用作者信息展示订阅入口。仅从预览列表进入时才重开列表。
+  pendingDiscoverPreview.set(sess?.searchReturn ? null : sess?.target ?? null);
+  void selectChannel({ mode: "discover", label: "探索发现" }, { discoverReturn: sess?.searchReturn });
 }
 
 /** Opens a previewed media episode directly in MediaWorkspace without requiring a subscription first. */
@@ -2522,6 +2716,14 @@ export async function openPreviewEpisode(
   allEpisodes?: MediaEpisode[],
   target?: DiscoverPreviewTarget
 ) {
+  const curCh = activeChannel();
+  const prevSess = previewSession();
+  const assistantReturn =
+    curCh.mode === "assistant"
+      ? curCh
+      : prevSess?.returnChannel?.mode === "assistant"
+        ? prevSess.returnChannel
+        : undefined;
   const list = allEpisodes && allEpisodes.length > 0 ? allEpisodes : [ep];
   const label = showTitle || ep.showTitle || "试听单集";
   previewSession.set({
@@ -2529,6 +2731,12 @@ export async function openPreviewEpisode(
     title: label,
     url: target?.kind === "media" ? target.input : ep.link || "",
     target,
+    ...(assistantReturn
+      ? {
+          returnChannel: assistantReturn,
+          returnLabel: target ? "返回预览列表" : "返回学习助理",
+        }
+      : {}),
   });
   moreEpisodes.set(false);
   pagingEpisodes.set(false);
@@ -2545,8 +2753,17 @@ export async function openPreviewArticle(
   allArticles: RssArticle[],
   feedTitle: string,
   feedUrl: string,
-  target?: DiscoverPreviewTarget
+  target?: DiscoverPreviewTarget,
+  searchReturn?: DiscoverReturnState,
 ) {
+  const curCh = activeChannel();
+  const prevSess = previewSession();
+  const assistantReturn =
+    curCh.mode === "assistant"
+      ? curCh
+      : prevSess?.returnChannel?.mode === "assistant"
+        ? prevSess.returnChannel
+        : undefined;
   const list = allArticles.length > 0 ? allArticles : [art];
   previewSession.set({
     kind: target?.kind === "social" ? "social" : "rss",
@@ -2554,6 +2771,13 @@ export async function openPreviewArticle(
     url: feedUrl,
     target,
     articles: list,
+    ...(searchReturn ? { searchReturn, returnLabel: t("command.back") } : {}),
+    ...(assistantReturn
+      ? {
+          returnChannel: assistantReturn,
+          returnLabel: target ? "返回预览列表" : "返回学习助理",
+        }
+      : {}),
   });
   streamError.set(null);
   streamLoading.set(false);
@@ -2613,6 +2837,7 @@ export async function reloadAfterCloudSync(app?: {
       qiaomuSources.set(data.qiaomuSources);
       personalFeeds.set(data.personalFeeds);
       feedFolders.set(data.folders ?? []);
+      folderParents.set(data.folderParents ?? {});
       subscriptionOrder.set(data.subscriptionOrder ?? {});
       mediaShowGroups.set(data.showGroups ?? {});
       mediaShows.set(data.shows);
@@ -2738,7 +2963,6 @@ export function prepareToday() {
 export async function bootstrapApp() {
   streamLoading.set(true);
   streamError.set(null);
-  startTaskPolling();
   if (!dailyBriefingPrewarmed) {
     dailyBriefingPrewarmed = true;
     // Silently prewarm today's bilingual AI briefing 4s after launch (single-flight deduplicated in Rust),
@@ -2762,6 +2986,7 @@ export async function bootstrapApp() {
     qiaomuSources.set(data.qiaomuSources);
     personalFeeds.set(data.personalFeeds);
     feedFolders.set(data.folders ?? []);
+    folderParents.set(data.folderParents ?? {});
     subscriptionOrder.set(data.subscriptionOrder ?? {});
     mediaShowGroups.set(data.showGroups ?? {});
     mediaShows.set(data.shows);
@@ -2841,9 +3066,19 @@ export async function bootstrapApp() {
       );
     }
 
+    const startupChannel = activeChannel();
+    if (startupChannel.mode === "all" && streamReqSeq === 0) {
+      const unreadOnly = await readAllSubscriptionsUnreadOnly();
+      if (activeChannel() === startupChannel && streamReqSeq === 0) {
+        streamFilter.set(unreadOnly ? "unread" : "all");
+      }
+    }
+
     // 首次打开空列表时，loadCurrentStream 自行同步。其余启动任务不等网络。
     const initialStream = loadCurrentStream(false);
     const initialSeq = streamReqSeq;
+    // 首屏已取得栏目与加载序号。此后浏览器打开的指定文章可以取消首屏请求。
+    startTaskPolling();
 
     // Wave 1 (+250ms): active fonts, knowledge counts, and background feed sync
     setTimeout(() => {
@@ -2898,6 +3133,7 @@ export async function bootstrapApp() {
     }, 4500);
     await initialStream;
   } catch (e) {
+    startTaskPolling();
     streamError.set(`初始化失败：${String(e)}`);
     streamLoading.set(false);
   }
@@ -2977,7 +3213,10 @@ export async function openClipsHub(
   await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
 }
 
-export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "stats") {
+export async function openKnowledgeHub(
+  preferred?: "highlights" | "vocab" | "stats",
+  opts?: { keepReturnStack?: boolean }
+) {
   const s = sipSettings();
   const isEnabled = (tab: "highlights" | "vocab" | "stats") => {
     if (tab === "highlights") return s.showHighlights !== false;
@@ -2992,17 +3231,17 @@ export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "sta
       : order.find(isEnabled);
   if (!candidate) return;
   if (candidate === "highlights") {
-    await selectChannel({ mode: "highlights", label: "金句与海报" });
+    await selectChannel({ mode: "highlights", label: "金句与海报" }, opts);
   } else if (candidate === "vocab") {
-    await selectChannel({ mode: "vocab", label: "生词与闪卡" });
+    await selectChannel({ mode: "vocab", label: "生词与闪卡" }, opts);
   } else {
-    await selectChannel({ mode: "stats", label: "学习统计" });
+    await selectChannel({ mode: "stats", label: "学习统计" }, opts);
   }
 }
 
 export async function selectChannel(
   next: ChannelSelection,
-  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint; detail?: EpisodeDetail; savedMedia?: boolean }
+  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint; detail?: EpisodeDetail; savedMedia?: boolean; waitForDetailOnly?: boolean; discoverReturn?: DiscoverReturnState }
 ) {
   const restore = opts?.restore;
   // 同一列表内直达或回退时复用仍然有效的页，避免滚动复位和再次查库。
@@ -3034,7 +3273,7 @@ export async function selectChannel(
   linkPlatformFilter.set("all");
   streamSearch?.cancel();
   if (next.mode !== "discover" || !pendingDiscoverPreview()) {
-    pendingDiscoverReturn.set(null);
+    pendingDiscoverReturn.set(opts?.discoverReturn ?? null);
   }
   if (
     next.mode !== "settings" &&
@@ -3075,14 +3314,21 @@ export async function selectChannel(
   }
   streamFilter.set("all");
   // 纯音视频分组没有形态切换条。直接进入节目列表，避免落在空文章页。
-  const group = next.mode === "personal" && next.groupName ? groupIndex().get(next.groupName) : null;
+  const group = next.mode === "personal" && next.groupName ? getAggregatedGroupMembers(next.groupName) : null;
   const onlyShows = group && group.shows.length > 0 && group.feeds.length + group.qiaomu.length +
     group.obsidian.length + (sipSettings().showSocial === false ? 0 : group.socials.length) === 0;
   streamModality.set(onlyShows || savedMedia ? "media" : "all");
   socialPlatformFilter.set("all");
   hnSort.set("default");
   searchQuery.set("");
-  if (restore) restoreFilters(restore);
+  if (restore) {
+    restoreFilters(restore);
+  } else if (next.mode === "all") {
+    const request = streamReqSeq;
+    const unreadOnly = await readAllSubscriptionsUnreadOnly();
+    if (request !== streamReqSeq || activeChannel() !== next) return;
+    streamFilter.set(unreadOnly ? "unread" : "all");
+  }
   streamError.set(null);
   if (next.mode === "recommend" && restore?.briefing && restore.articleId) {
     streamLoading.set(false);
@@ -3105,6 +3351,7 @@ export async function selectChannel(
     next.mode === "recommend" ||
     next.mode === "walk" ||
     next.mode === "stats" ||
+    next.mode === "assistant" ||
     next.mode === "books" ||
     next.mode === "book-reader"
   ) {
@@ -3135,6 +3382,11 @@ export async function selectChannel(
   }
   const loading = loadCurrentStream(false, restore?.articleId || restore?.episodeId || undefined);
   const request = streamReqSeq;
+  // 直达推荐没有列表位置要恢复。空列表的首次同步不能推迟原句跳转。
+  if (opts?.waitForDetailOnly && detail && restore?.position === undefined) {
+    await detail;
+    return;
+  }
   await Promise.all([detail, loading]);
   if (restore && (restore.position ?? -1) >= 0) await restoreListDepth(restore, request);
 }
@@ -4207,6 +4459,8 @@ export async function hydrateArticleFulltext(
   const force = Boolean(opts?.force);
   const silent = Boolean(opts?.silent);
   const id = article.id;
+  const link = article.link;
+  const isCurrent = () => selectedArticleId() === id && activeArticle()?.id === id && activeArticle()?.link === link;
   if (inFlightFulltextIds.has(id)) return false;
 
   attemptedFulltextIds.add(id);
@@ -4220,20 +4474,23 @@ export async function hydrateArticleFulltext(
   });
 
   try {
-    const res = await sipApi.fetchArticleFulltext(article.link, id);
-    const fetchedHtml = res?.contentHtml?.trim() || "";
-    const latestCurrent =
-      activeArticle()?.id === id ? activeArticle()!.contentHtml : article.contentHtml;
-    if (shouldAcceptFulltextReplacement(latestCurrent, fetchedHtml, force)) {
-      patchArticleContentHtml(id, fetchedHtml);
-      if (!silent) {
-        notify("已提取原文全文");
+    const res = await sipApi.fetchArticleFulltext(link, id);
+    const current = activeArticle();
+    const latest = current?.id === id ? current : getPrefetchedArticle(id)?.article ??
+      articles().find((a) => a.id === id) ?? article;
+    if (latest.link !== link) return false;
+    const merged = mergeArticleFulltext(latest, link, res, force);
+    if (merged !== latest) {
+      patchArticleFulltext(id, link, res, force);
+      if (!silent && isCurrent()) {
+        notify(merged.contentHtml !== latest.contentHtml ? "已提取原文全文" :
+          merged.videoUrl !== latest.videoUrl ? "已找到原文视频" : "已找到原文配图");
       }
       return true;
     }
     const msg = "未能从原网页提取到更完整的正文，可直接打开原文查看。";
     fulltextErrorById.update((prev) => ({ ...prev, [id]: msg }));
-    if (!silent) {
+    if (!silent && isCurrent()) {
       notify(msg, "info");
     }
     return false;
@@ -4241,7 +4498,7 @@ export async function hydrateArticleFulltext(
     const raw = String(e).replace(/^Error:\s*/i, "").trim();
     const msg = raw ? `全文提取受限：${raw}` : "原文全文提取受限，可直接打开原文查看。";
     fulltextErrorById.update((prev) => ({ ...prev, [id]: msg }));
-    if (!silent) {
+    if (!silent && isCurrent()) {
       notify(msg, "error");
     }
     return false;
@@ -4437,9 +4694,16 @@ let confirmedArticleRequest = -1;
 let confirmedEpisodeRequest = -1;
 
 // 缓存和列表占位能提前显示标题。只认当前请求真正载入的正文或单集。
-export async function openRecommendationDetail(id: string, kind: "article" | "media" | "briefing") {
-  const opening = kind === "briefing" ? openArticle(id) :
-    kind === "media" ? openEpisodeFromCommand(id) : openArticleFromCommand(id);
+export async function openRecommendationDetail(
+  id: string,
+  kind: "article" | "media" | "briefing",
+  opts?: { keepReturnStack?: boolean; sourceKind?: string }
+) {
+  // 浏览器剪藏和本地笔记共用 obsdoc 编号。旧推荐没有单独保存来源类型。
+  const sourceKind = opts?.sourceKind ?? (id.startsWith("obsdoc:") ? "obsidian" : undefined);
+  const opening = kind === "briefing" ? openArticle(id, opts) :
+    kind === "media" ? openEpisodeFromCommand(id, opts) :
+      openArticleFromCommand(id, sourceKind, { ...opts, waitForDetailOnly: true });
   const channel = activeChannel();
   const request = kind === "media" ? episodeReqSeq : articleReqSeq;
   await opening;
@@ -4451,6 +4715,7 @@ export async function openRecommendationDetail(id: string, kind: "article" | "me
 
 
 export async function openArticle(id: string, opts?: { keepReturnStack?: boolean }) {
+  pendingPassage.set(null);
   if (activeChannel().mode === "clips") {
     clipsActiveDetailKind.set("article");
   }
@@ -4528,7 +4793,8 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
     // 补全正文时保留等待期间手动修改的阅读、收藏标记。
     const current = activeArticle();
     const article = current?.id === id ? {
-      ...fetched,
+      ...(current.link === fetched.link && isWebArticleEligibleForFulltext(fetched) ?
+        fillMissingArticleMedia(fetched, current) : fetched),
       isRead: current.isRead,
       isBookmarked: current.isBookmarked !== initiallyBookmarked ? current.isBookmarked : fetched.isBookmarked,
     } : fetched;
@@ -4576,6 +4842,7 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
               titleZh: article.titleZh,
               summary: article.summary,
               image: article.image,
+              videoUrl: article.videoUrl,
               contentHtml: article.contentHtml,
               readingMinutes: article.readingMinutes,
               socialMetaJson: article.socialMetaJson,
@@ -4590,7 +4857,7 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
       list: visibleArticles(),
       settings: sipSettings(),
       attemptedFulltextIds,
-      onFulltextPatched: (targetId, html) => patchArticleContentHtml(targetId, html),
+      onFulltextPatched: patchArticleFulltext,
     });
   } catch (e) {
     if (wasUnread) {
@@ -4622,18 +4889,26 @@ export function applyHydratedArticle(article: RssArticle) {
 
 export function patchArticleContentHtml(id: string, contentHtml: string) {
   if (!id || !contentHtml) return;
-  patchPrefetchedArticleHtml(id, contentHtml);
+  updateArticleCopies(id, (article) => ({ ...article, contentHtml }));
+}
+
+function patchArticleFulltext(id: string, link: string, result: ArticleFulltextResult, force = false) {
+  updateArticleCopies(id, (article) => mergeArticleFulltext(article, link, result, force));
+}
+
+function updateArticleCopies(id: string, update: (article: RssArticle) => RssArticle) {
+  updatePrefetchedArticle(id, update);
   articles.update((list) =>
-    list.map((a) => (a.id === id ? { ...a, contentHtml } : a))
+    list.map((a) => (a.id === id ? update(a) : a))
   );
   activeArticle.update((cur) =>
-    cur && cur.id === id ? { ...cur, contentHtml } : cur
+    cur && cur.id === id ? update(cur) : cur
   );
   previewSession.update((s) =>
     s?.articles
       ? {
           ...s,
-          articles: s.articles.map((a) => (a.id === id ? { ...a, contentHtml } : a)),
+          articles: s.articles.map((a) => (a.id === id ? update(a) : a)),
         }
       : s
   );
@@ -4817,12 +5092,12 @@ export async function markCurrentAllRead(scope: "channel" | "listed" = "channel"
       return;
     }
     if (ch.mode === "personal" && ch.groupName) {
-      const m = groupIndex().get(ch.groupName);
+      const m = getAggregatedGroupMembers(ch.groupName);
       const ids = [
-        ...(m?.qiaomu.map((s) => s.id) ?? []),
-        ...(m?.feeds.map((f) => f.id) ?? []),
-        ...(m?.obsidian.map((o) => o.id) ?? []),
-        ...(m?.socials.map((s) => s.id) ?? []),
+        ...m.qiaomu.map((s) => s.id),
+        ...m.feeds.map((f) => f.id),
+        ...m.obsidian.map((o) => o.id),
+        ...m.socials.map((s) => s.id),
       ];
       if (ids.length === 0) return;
       await batchMarkSourcesRead(ids);
@@ -4907,7 +5182,48 @@ export async function markCurrentAllRead(scope: "channel" | "listed" = "channel"
   }
 }
 
-export async function askActiveArticle(question: string) {
+const activeArticleStreamKeys = new Map<string, string>();
+const activeEpisodeStreamKeys = new Map<string, string>();
+const cancelledChatStreamKeys = new Set<string>();
+
+export function stopActiveArticleChat(articleId: string): { stopped: boolean; hadPartial: boolean } {
+  const key = activeArticleStreamKeys.get(articleId);
+  if (!key) return { stopped: false, hadPartial: false };
+  cancelledChatStreamKeys.add(key);
+  activeArticleStreamKeys.delete(articleId);
+  const partial =
+    articleChatStream()?.articleId === articleId ? (articleChatStream()?.text ?? "") : "";
+  articleChatStream.set(null);
+  if (articleChatBusyId() === articleId) articleChatBusyId.set(null);
+  void sipApi.cancelAiJob({ requestId: key }).catch(() => {});
+  clearChatInFlight(`article:${articleId}`);
+
+  const savedPartial = buildInterruptedReplyMarkdown(partial);
+  if (savedPartial) {
+    const modelLabel = activeChatModel() || "AI";
+    const createdAt = Date.now();
+    const turn: ChatTurn = {
+      role: "assistant",
+      content: savedPartial,
+      model: modelLabel,
+    };
+    const nextChat = [...(articleChatMemory.get(articleId) ?? articleChat()), turn];
+    articleChatMemory.set(articleId, nextChat);
+    if (activeArticle()?.id === articleId) {
+      articleChat.set(nextChat);
+    }
+    void sipApi
+      .appendChatTurns({
+        targetKey: `article:${articleId}`,
+        turns: [{ role: "assistant", content: savedPartial, model: modelLabel, createdAt }],
+      })
+      .catch(() => {});
+  }
+  notify(savedPartial ? "已停止生成，保留当前内容" : "已停止生成");
+  return { stopped: true, hadPartial: Boolean(savedPartial) };
+}
+
+export async function askActiveArticle(question: string, deriveImage = false) {
   const art = activeArticle();
   const q = question.trim();
   if (!art || !q) return;
@@ -4917,8 +5233,11 @@ export async function askActiveArticle(question: string) {
   articleChatMemory.set(art.id, optimistic);
   articleChatBusyId.set(art.id);
   const streamKey = `art-chat:${art.id}:${Date.now()}`;
+  activeArticleStreamKeys.set(art.id, streamKey);
+  markChatInFlight(`article:${art.id}`, q);
   articleChatStream.set({ articleId: art.id, text: "" });
   const stopPoll = startAiStreamPoll(streamKey, (text) => {
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     articleChatStream.set({ articleId: art.id, text });
   });
   try {
@@ -4936,8 +5255,10 @@ export async function askActiveArticle(question: string) {
       activeChatProviderId() || undefined,
       activeChatModel() || undefined,
       streamKey,
-      articleSnap
+      articleSnap,
+      deriveImage
     );
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     const rawChat: ChatTurn[] =
       Array.isArray(res.chat) && res.chat.length > 0
         ? res.chat
@@ -4952,8 +5273,10 @@ export async function askActiveArticle(question: string) {
     articleChatMemory.set(art.id, nextChat);
     if (activeArticle()?.id === art.id) {
       articleChat.set(nextChat);
+      return res;
     }
   } catch (e) {
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     notify(String(e), "error");
     const errChat: ChatTurn[] = [
       ...optimistic,
@@ -4965,8 +5288,50 @@ export async function askActiveArticle(question: string) {
     }
   } finally {
     stopPoll();
+    clearChatInFlight(`article:${art.id}`);
+    if (activeArticleStreamKeys.get(art.id) === streamKey) {
+      activeArticleStreamKeys.delete(art.id);
+      articleChatStream.set(null);
+      if (articleChatBusyId() === art.id) articleChatBusyId.set(null);
+    }
+    cancelledChatStreamKeys.delete(streamKey);
+  }
+}
+
+export async function rewindActiveArticleChat(keepCount: number): Promise<boolean> {
+  const art = activeArticle();
+  if (!art) return false;
+  const safeKeep = Math.max(0, Math.floor(keepCount));
+  const runningKey = activeArticleStreamKeys.get(art.id);
+  if (runningKey) {
+    cancelledChatStreamKeys.add(runningKey);
+    activeArticleStreamKeys.delete(art.id);
     articleChatStream.set(null);
     if (articleChatBusyId() === art.id) articleChatBusyId.set(null);
+    clearChatInFlight(`article:${art.id}`);
+    void sipApi.cancelAiJob({ requestId: runningKey }).catch(() => {});
+  }
+  const prev = articleChat();
+  const sliced = prev.slice(0, safeKeep);
+  articleChat.set(sliced);
+  articleChatMemory.set(art.id, sliced);
+  try {
+    const res = await sipApi.truncateChatTurns({
+      targetKey: `article:${art.id}`,
+      keepCount: safeKeep,
+    });
+    if (Array.isArray(res.chat)) {
+      articleChatMemory.set(art.id, res.chat);
+      if (activeArticle()?.id === art.id) {
+        articleChat.set(res.chat);
+      }
+    }
+    return true;
+  } catch (e) {
+    articleChat.set(prev);
+    articleChatMemory.set(art.id, prev);
+    notify(`回溯失败：${String(e)}`, "error");
+    return false;
   }
 }
 
@@ -5055,9 +5420,7 @@ export function triggerClipArrival(sourceId: string, sourceName: string, title: 
   if (clipArrivalTimer) clearTimeout(clipArrivalTimer);
   if (clipArrivalPulseInterval) clearInterval(clipArrivalPulseInterval);
 
-  if (!sidebarVisible()) {
-    sidebarVisible.set(true);
-  }
+  // 剪藏提示不改变阅读布局。
   clipArrival.set({ sourceId, sourceName, title, articleId, pulse: true });
 
   let ticks = 0;
@@ -5277,24 +5640,89 @@ export async function updateHighlightNoteById(id: string, note: string): Promise
   }
 }
 
-export async function deleteHighlightById(id: string) {
+export async function updateHighlightColorById(id: string, color: string): Promise<boolean> {
   try {
-    await sipApi.deleteHighlight(id);
-    highlights.update((list) => list.filter((h) => h.id !== id));
-    if (id.startsWith("docnote:")) {
-      const articleId = id.slice("docnote:".length);
-      const cur = activeArticle();
-      if (cur && cur.id === articleId) {
-        activeArticle.set({ ...cur, docNote: null });
-      }
-      articles.update((list) =>
-        list.map((a) => (a.id === articleId ? { ...a, docNote: null } : a))
-      );
-    }
-    notify("已删除笔记");
+    const res = await sipApi.updateHighlightColor(id, color);
+    const nextColor = res?.color || color;
+    highlights.update((list) =>
+      list.map((h) => (h.id === id ? { ...h, color: nextColor } : h))
+    );
+    notify(t("highlight.colorUpdated"));
+    return true;
   } catch (e) {
-    notify(`删除失败：${String(e)}`, "error");
+    notify(t("highlight.colorUpdateFailed", { error: String(e) }), "error");
+    return false;
   }
+}
+
+const inFlightHighlightDeletes = new Map<string, Promise<boolean>>();
+
+export async function deleteHighlightById(id: string, message?: string): Promise<boolean> {
+  const existing = inFlightHighlightDeletes.get(id);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      await sipApi.deleteHighlight(id);
+      let removed: HighlightItem | undefined;
+      highlights.update((list) => {
+        const next: HighlightItem[] = [];
+        for (const h of list) {
+          if (h.id === id) {
+            removed = h;
+          } else {
+            next.push(h);
+          }
+        }
+        return removed ? next : list;
+      });
+      if (id.startsWith("docnote:")) {
+        const articleId = id.slice("docnote:".length);
+        const cur = activeArticle();
+        if (cur && cur.id === articleId) {
+          activeArticle.set({ ...cur, docNote: null });
+        }
+        articles.update((list) =>
+          list.map((a) => (a.id === articleId ? { ...a, docNote: null } : a))
+        );
+      } else if (removed) {
+        if ((removed.sourceKind === "article" || removed.sourceKind === "obsidian") && removed.sourceId) {
+          articles.update((list) =>
+            list.map((a) =>
+              a.id === removed!.sourceId
+                ? { ...a, highlightCount: Math.max(0, (a.highlightCount ?? 0) - 1) }
+                : a
+            )
+          );
+          const cur = activeArticle();
+          if (cur && cur.id === removed.sourceId) {
+            activeArticle.set({
+              ...cur,
+              highlightCount: Math.max(0, (cur.highlightCount ?? 0) - 1),
+            });
+          }
+        } else if (removed.sourceKind === "book" && removed.sourceId) {
+          books.update((list) =>
+            list.map((b) =>
+              b.id === removed!.sourceId
+                ? { ...b, highlightCount: Math.max(0, (b.highlightCount ?? 0) - 1) }
+                : b
+            )
+          );
+        }
+      }
+      notify(message ?? t("highlight.deletedNote"));
+      return true;
+    } catch (e) {
+      notify(t("highlight.deleteFailed", { error: String(e) }), "error");
+      return false;
+    } finally {
+      inFlightHighlightDeletes.delete(id);
+    }
+  })();
+
+  inFlightHighlightDeletes.set(id, task);
+  return task;
 }
 
 export function openPosterForQuote(draft: PosterDraft) {
@@ -5914,16 +6342,46 @@ export async function refreshSingleSource(
   }
 }
 
-export async function createFeedFolder(name: string) {
+export async function createFeedFolder(name: string, parent?: string) {
   const clean = name.trim();
+  const cleanParent = parent?.trim() || undefined;
   if (!clean) return false;
   try {
-    const res = await sipApi.createFolder(clean);
+    const res = await sipApi.createFolder(clean, cleanParent);
     feedFolders.set(res.folders);
-    notify(`已创建「${clean}」`);
+    if (res.folderParents) folderParents.set(res.folderParents);
+    if (cleanParent) {
+      const expanded = sipSettings().sidebarExpandedFolders ?? [];
+      if (!expanded.includes(cleanParent)) {
+        void updateSipTypography({ sidebarExpandedFolders: [...expanded, cleanParent] });
+      }
+    }
+    notify(cleanParent ? `已在「${cleanParent}」下创建「${clean}」` : `已创建「${clean}」`);
     return true;
   } catch (e) {
     notify(`创建分组失败：${String(e)}`, "error");
+    return false;
+  }
+}
+
+export async function setFeedFolderParent(name: string, parent: string | null) {
+  const clean = name.trim();
+  const cleanParent = parent?.trim() || null;
+  if (!clean) return false;
+  try {
+    const res = await sipApi.setFolderParent(clean, cleanParent);
+    feedFolders.set(res.folders);
+    folderParents.set(res.folderParents);
+    if (cleanParent) {
+      const expanded = sipSettings().sidebarExpandedFolders ?? [];
+      if (!expanded.includes(cleanParent)) {
+        void updateSipTypography({ sidebarExpandedFolders: [...expanded, cleanParent] });
+      }
+    }
+    notify(cleanParent ? `已将「${clean}」设为「${cleanParent}」的子分组` : `已将「${clean}」移出父分组`);
+    return true;
+  } catch (e) {
+    notify(`调整分组层级失败：${String(e)}`, "error");
     return false;
   }
 }
@@ -5934,6 +6392,7 @@ export async function renameFeedFolder(oldName: string, newName: string) {
   try {
     const res = await sipApi.renameFolder(oldName, next);
     feedFolders.set(res.folders);
+    if (res.folderParents) folderParents.set(res.folderParents);
     personalFeeds.set(res.personalFeeds);
     mediaShowGroups.set(res.showGroups);
     if (res.qiaomuSources) qiaomuSources.set(res.qiaomuSources);
@@ -5960,6 +6419,7 @@ export async function deleteFeedFolder(name: string, deleteFeeds = false) {
   try {
     const res = await sipApi.deleteFolder(name, deleteFeeds);
     feedFolders.set(res.folders);
+    if (res.folderParents) folderParents.set(res.folderParents);
     personalFeeds.set(res.personalFeeds);
     mediaShowGroups.set(res.showGroups);
     if (res.qiaomuSources) qiaomuSources.set(res.qiaomuSources);
@@ -6000,6 +6460,7 @@ export async function reorderFeedFolders(ordered: string[]) {
   try {
     const res = await sipApi.reorderFolders(ordered);
     feedFolders.set(res.folders);
+    if (res.folderParents) folderParents.set(res.folderParents);
     return true;
   } catch (e) {
     feedFolders.set(prev);
@@ -6842,8 +7303,11 @@ export async function askActiveEpisode(
     useNotesFallback ? "AI 正在基于本集简介思考…" : "AI 正在结合完整逐字稿思考…"
   );
   const streamKey = `ep-chat:${episodeId}:${Date.now()}`;
+  activeEpisodeStreamKeys.set(episodeId, streamKey);
+  markChatInFlight(`media:${episodeId}`, q);
   episodeChatStream.set({ episodeId, text: "" });
   const stopPoll = startAiStreamPoll(streamKey, (text) => {
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     episodeChatStream.set({ episodeId, text });
   });
   try {
@@ -6856,11 +7320,13 @@ export async function askActiveEpisode(
       streamKey,
       useNotesFallback
     );
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     const cur = activeEpisodeDetail();
     if (cur && cur.episode.id === episodeId) {
       activeEpisodeDetail.set({ ...cur, chat: res.chat });
     }
   } catch (e) {
+    if (cancelledChatStreamKeys.has(streamKey)) return;
     if (classifyAiError(e)?.kind === "relogin") {
       notify(`AI 问答失败：${String(e)}`, "error");
     } else if (isMissingAiKeyError(e)) {
@@ -6876,9 +7342,90 @@ export async function askActiveEpisode(
     }
   } finally {
     stopPoll();
+    clearChatInFlight(`media:${episodeId}`);
+    if (activeEpisodeStreamKeys.get(episodeId) === streamKey) {
+      activeEpisodeStreamKeys.delete(episodeId);
+      episodeChatStream.set(null);
+      mediaBusyLabel.set(null);
+    }
+    cancelledChatStreamKeys.delete(streamKey);
+  }
+}
+
+export async function rewindActiveEpisodeChat(keepCount: number): Promise<boolean> {
+  const detail = activeEpisodeDetail();
+  if (!detail) return false;
+  const episodeId = detail.episode.id;
+  const safeKeep = Math.max(0, Math.floor(keepCount));
+  const runningKey = activeEpisodeStreamKeys.get(episodeId);
+  if (runningKey) {
+    cancelledChatStreamKeys.add(runningKey);
+    activeEpisodeStreamKeys.delete(episodeId);
     episodeChatStream.set(null);
     mediaBusyLabel.set(null);
+    clearChatInFlight(`media:${episodeId}`);
+    void sipApi.cancelAiJob({ requestId: runningKey }).catch(() => {});
   }
+  const prev = detail.chat;
+  const sliced = prev.slice(0, safeKeep);
+  activeEpisodeDetail.set({ ...detail, chat: sliced });
+  try {
+    const res = await sipApi.truncateChatTurns({
+      targetKey: `media:${episodeId}`,
+      keepCount: safeKeep,
+    });
+    const cur = activeEpisodeDetail();
+    if (cur && cur.episode.id === episodeId && Array.isArray(res.chat)) {
+      activeEpisodeDetail.set({ ...cur, chat: res.chat });
+    }
+    return true;
+  } catch (e) {
+    const cur = activeEpisodeDetail();
+    if (cur && cur.episode.id === episodeId) {
+      activeEpisodeDetail.set({ ...cur, chat: prev });
+    }
+    notify(`回溯失败：${String(e)}`, "error");
+    return false;
+  }
+}
+
+export function stopActiveEpisodeChat(episodeId: string): { stopped: boolean; hadPartial: boolean } {
+  const key = activeEpisodeStreamKeys.get(episodeId);
+  if (!key) {
+    if (episodeChatPrep()?.episodeId === episodeId) {
+      void cancelEpisodeChatPrep(episodeId);
+      return { stopped: true, hadPartial: false };
+    }
+    return { stopped: false, hadPartial: false };
+  }
+  cancelledChatStreamKeys.add(key);
+  activeEpisodeStreamKeys.delete(episodeId);
+  const partial =
+    episodeChatStream()?.episodeId === episodeId ? (episodeChatStream()?.text ?? "") : "";
+  episodeChatStream.set(null);
+  mediaBusyLabel.set(null);
+  void sipApi.cancelAiJob({ requestId: key }).catch(() => {});
+  clearChatInFlight(`media:${episodeId}`);
+
+  const savedPartial = buildInterruptedReplyMarkdown(partial);
+  if (savedPartial) {
+    const modelLabel = activeChatModel() || "AI";
+    const cur = activeEpisodeDetail();
+    if (cur && cur.episode.id === episodeId) {
+      activeEpisodeDetail.set({
+        ...cur,
+        chat: [...cur.chat, { role: "assistant", content: savedPartial, model: modelLabel }],
+      });
+    }
+    void sipApi
+      .appendChatTurns({
+        targetKey: `media:${episodeId}`,
+        turns: [{ role: "assistant", content: savedPartial, model: modelLabel, createdAt: Date.now() }],
+      })
+      .catch(() => {});
+  }
+  notify(savedPartial ? "已停止生成，保留当前内容" : "已停止生成");
+  return { stopped: true, hadPartial: Boolean(savedPartial) };
 }
 
 export const activeThemeId = currentThemeId;
@@ -7130,21 +7677,28 @@ export async function toggleMuteSocialFeed(feedId: string) {
   notify(exists ? "已恢复该动态源未读计数" : "已将该动态源设为静默（不计未读）");
 }
 
-export async function openSingleUrlInReader(url: string, retried = false) {
+export async function openSingleUrlInReader(
+  url: string,
+  retried = false,
+  searchOrigin?: () => DiscoverReturnState | null,
+) {
   const clean = url.trim();
   if (!clean) return;
   notify("正在提取正文以供精读…");
   try {
     const res = await sipApi.clipSocialUrl(clean);
+    const searchReturn = searchOrigin?.();
+    if (searchReturn === null) return;
     const feedTitle = res.authorName || res.article.sourceName || res.article.title;
     const feedUrl = res.authorFeedUrl || clean;
     const feedUrlLow = feedUrl.toLowerCase();
     const isRssLike =
-      res.platform === "wechat" ||
-      res.platform === "web" ||
-      res.article.origin !== "social" ||
-      feedUrlLow.startsWith("wechat-mp://") ||
-      feedUrlLow.includes("mp.weixin.qq.com");
+      !isLikelySocialUrl(feedUrl) &&
+      (res.platform === "wechat" ||
+        res.platform === "web" ||
+        res.article.origin !== "social" ||
+        feedUrlLow.startsWith("wechat-mp://") ||
+        feedUrlLow.includes("mp.weixin.qq.com"));
     await openPreviewArticle(
       res.article,
       [res.article],
@@ -7160,15 +7714,18 @@ export async function openSingleUrlInReader(url: string, retried = false) {
             kind: "social",
             input: feedUrl,
             title: feedTitle,
+            platform: res.platform ?? undefined,
           },
+      searchReturn,
     );
   } catch (e) {
+    if (searchOrigin?.() === null) return;
     if (
       await tryPromptSocialLogin(e, {
         url: clean,
         label: clean,
         retried,
-        onRetry: () => openSingleUrlInReader(clean, true),
+        onRetry: () => openSingleUrlInReader(clean, true, searchOrigin),
       })
     ) {
       return;

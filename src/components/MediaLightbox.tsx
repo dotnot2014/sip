@@ -1,9 +1,10 @@
 /**
  * [INPUT]: globalShortcuts 显示本机组合键。depends on Image/keymap/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", copyImageToClipboard/downloadMediaAsset/showImageContextMenu/showVideoContextMenu from "../utils/mediaContextMenu", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
- * [OUTPUT]: exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
+ * [OUTPUT]: 多来源图库按当前页打开原帖。Pinterest 大图失败时回退到预览图。exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
  * [POS]: Shared full-screen Dialog lightbox mounted globally in SipShell and for video playback in SocialVideoPlayer
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { t } from "../utils/i18n";
 import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
 import { effect, Image, keymap, openUrl, signal, Text, Video, View, WebView } from "nsh";
 import { Dialog } from "nsh/base";
@@ -15,7 +16,7 @@ import {
   showImageContextMenu,
   showVideoContextMenu,
 } from "../utils/mediaContextMenu";
-import { MAC_SAFARI_UA, resolveSocialMediaUrl, unwrapSocialProxyUrl } from "../utils/socialMeta";
+import { MAC_SAFARI_UA, pinterestThumbnail, resolveSocialMediaUrl, unwrapSocialProxyUrl } from "../utils/socialMeta";
 import { ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X } from "./Icons";
 import { SipTooltip } from "./SipTooltip";
 
@@ -29,6 +30,7 @@ export interface MediaLightboxProps {
   onIndexChange?: (nextIdx: number) => void;
   video?: () => SocialVideoMeta | null;
   originUrl?: () => string | null;
+  preferOrigin?: () => boolean;
   title?: () => string | undefined;
   onClose: () => void;
 }
@@ -48,7 +50,11 @@ export function MediaLightbox(props: MediaLightboxProps) {
     const raw = props.index?.() ?? 0;
     return Math.max(0, Math.min(total - 1, raw));
   };
-  const activeImageSrc = () => imageList()[activeIdx()] ?? "";
+  const failedImage = signal("");
+  const activeImageSrc = () => {
+    const src = imageList()[activeIdx()] ?? "";
+    return failedImage() === src ? (pinterestThumbnail(src) ?? src) : src;
+  };
   const activeCaption = () => (props.captions?.()[activeIdx()] ?? "").trim();
 
   let lastNavN = lightboxNavTick().n;
@@ -170,6 +176,8 @@ export function MediaLightbox(props: MediaLightboxProps) {
   const externalHref = () => {
     const v = activeVideo();
     if (v) return props.originUrl?.() || unwrapSocialProxyUrl(v.url);
+    const origin = props.originUrl?.();
+    if (props.preferOrigin?.() && origin) return origin;
     const unwrapped = unwrapSocialProxyUrl(activeImageSrc());
     if (
       /^https?:\/\//i.test(unwrapped) &&
@@ -322,7 +330,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
                 class="flex-row items-center gap-1.5 rounded-full bg-white/14 hover:bg-white/24 border border-white/20 active:opacity-75 px-3 py-1.5"
               >
                 <Ico icon={ExternalLink} size={12.5} class="text-white" />
-                <Text class="text-[12px] font-medium text-white">在浏览器打开</Text>
+                <Text class="text-[12px] font-medium text-white">{props.preferOrigin?.() ? t("pinterest.original") : "在浏览器打开"}</Text>
               </View>
             </If>
             <View
@@ -355,6 +363,10 @@ export function MediaLightbox(props: MediaLightboxProps) {
                   <Image
                     testID="media-lightbox-image"
                     src={activeImageSrc()}
+                    onError={() => {
+                      const src = activeImageSrc();
+                      if (pinterestThumbnail(src)) failedImage.set(src);
+                    }}
                     class="w-full h-full object-contain rounded-xl"
                     style={{
                       pointerEvents: "none",

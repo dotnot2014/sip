@@ -1,5 +1,7 @@
-//! Word book, FSRS scheduling, ECDICT lookup, CSV & Anki export — 100% schema-compatible
-//! with `src/lib/words.ts` (`learn/words` JSON blob).
+//! [INPUT]: 词典、学习记录、网页和音视频原句。
+//! [OUTPUT]: 合并同一词的多处语境，安排复习并导出 Anki 和 CSV。
+//! [POS]: 跨来源生词本。沿用 learn/words 存储，保留历史例句。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{anki, ctx::CoreCtx, db, ops};
 use anyhow::{anyhow, Result};
 use chrono::Local;
@@ -35,6 +37,36 @@ pub struct SavedCard {
     pub last_review: Option<i64>,
 }
 
+/// `WordContext` records every unique encounter across articles, ebooks, podcasts, web, and YouTube.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WordContext {
+    pub sentence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence_zh: Option<String>,
+    #[serde(default)]
+    pub source_kind: String, // "web" | "youtube" | "article" | "book" | "media" | "manual"
+    #[serde(default)]
+    pub episode_id: String,
+    #[serde(default)]
+    pub episode_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub start: f64,
+    #[serde(default)]
+    pub end: f64,
+    #[serde(default)]
+    pub added: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+}
+
+const MAX_WORD_CONTEXTS: usize = 12;
+const MAX_WORD_FORMS: usize = 12;
+
 /// `Word` uses camelCase matching `src/lib/words.ts`!
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +97,15 @@ pub struct Word {
     pub end: f64,
     pub added: i64,
     pub card: SavedCard,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<WordContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<String>,
+    /// 0 = auto derived from FSRS, 1..=5 = explicit user familiarity level
+    #[serde(default)]
+    pub familiarity: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -219,7 +260,144 @@ pub fn schedule_next(card: &SavedCard, now_ms: i64, grade: u8) -> SavedCard {
 }
 
 pub fn is_mastered(w: &Word) -> bool {
-    w.card.state == 2 && w.card.scheduled_days >= MASTERED_DAYS
+    w.familiarity >= 5 || (w.card.state == 2 && w.card.scheduled_days >= MASTERED_DAYS)
+}
+
+pub fn mastery_level(w: &Word) -> u8 {
+    if w.familiarity > 0 {
+        return w.familiarity.clamp(1, 5);
+    }
+    if is_mastered(w) {
+        5
+    } else if w.card.state == 2 && w.card.scheduled_days >= 7 {
+        4
+    } else if w.card.state == 2 {
+        3
+    } else if w.card.reps > 0 {
+        2
+    } else {
+        1
+    }
+}
+
+pub fn infer_source_kind(episode_id: &str, show_title: Option<&str>, source_url: Option<&str>) -> String {
+    if let Some(url) = source_url {
+        let u = url.to_ascii_lowercase();
+        if u.contains("youtube.com") || u.contains("youtu.be") {
+            return "youtube".into();
+        }
+        if u.starts_with("sip://book/") {
+            return "book".into();
+        }
+        if u.starts_with("http://") || u.starts_with("https://") {
+            return "web".into();
+        }
+    }
+    if let Some(show) = show_title {
+        if show.starts_with("sip://book/") {
+            return "book".into();
+        }
+    }
+    if episode_id.starts_with("article:") {
+        "article".into()
+    } else if !episode_id.is_empty() {
+        "media".into()
+    } else {
+        "manual".into()
+    }
+}
+
+fn seed_primary_context(w: &mut Word) {
+    if w.contexts.is_empty() && !w.sentence.trim().is_empty() {
+        let source_kind = infer_source_kind(&w.episode_id, w.show_title.as_deref(), w.source_url.as_deref());
+        w.contexts.push(WordContext {
+            sentence: w.sentence.clone(),
+            sentence_zh: w.sentence_zh.clone(),
+            source_kind,
+            episode_id: w.episode_id.clone(),
+            episode_title: w.episode_title.clone(),
+            show_title: w.show_title.clone(),
+            source_url: w.source_url.clone(),
+            start: w.start,
+            end: w.end,
+            added: w.added,
+            thumbnail: None,
+        });
+    }
+}
+
+pub fn append_context(w: &mut Word, mut ctx: WordContext) {
+    seed_primary_context(w);
+    let norm = ctx.sentence.trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return;
+    }
+    ctx.sentence = ctx.sentence.trim().to_string();
+    if ctx.source_kind.trim().is_empty() {
+        ctx.source_kind = infer_source_kind(&ctx.episode_id, ctx.show_title.as_deref(), ctx.source_url.as_deref());
+    }
+    if let Some(pos) = w
+        .contexts
+        .iter()
+        .position(|c| c.sentence.trim().to_ascii_lowercase() == norm)
+    {
+        let mut existing = w.contexts.remove(pos);
+        if existing.sentence_zh.as_deref().unwrap_or("").trim().is_empty()
+            && ctx.sentence_zh.as_deref().unwrap_or("").trim() != ""
+        {
+            existing.sentence_zh = ctx.sentence_zh.clone();
+        }
+        if existing.source_url.as_deref().unwrap_or("").trim().is_empty()
+            && ctx.source_url.as_deref().unwrap_or("").trim() != ""
+        {
+            existing.source_url = ctx.source_url.clone();
+        }
+        if existing.episode_title.trim().is_empty() && !ctx.episode_title.trim().is_empty() {
+            existing.episode_title = ctx.episode_title.clone();
+        }
+        if existing.source_kind.trim().is_empty() && !ctx.source_kind.trim().is_empty() {
+            existing.source_kind = ctx.source_kind.clone();
+        }
+        if existing.thumbnail.as_deref().unwrap_or("").trim().is_empty()
+            && ctx.thumbnail.as_deref().unwrap_or("").trim() != ""
+        {
+            existing.thumbnail = ctx.thumbnail.clone();
+        }
+        if ctx.added > existing.added {
+            existing.added = ctx.added;
+        }
+        w.contexts.insert(0, existing);
+    } else {
+        w.contexts.insert(0, ctx.clone());
+        w.contexts.truncate(MAX_WORD_CONTEXTS);
+    }
+
+    if w.sentence.trim().is_empty() {
+        w.sentence = ctx.sentence;
+        w.sentence_zh = ctx.sentence_zh;
+        w.episode_id = ctx.episode_id;
+        w.episode_title = ctx.episode_title;
+        w.show_title = ctx.show_title;
+        w.source_url = ctx.source_url;
+        w.start = ctx.start;
+        w.end = ctx.end;
+    } else if w.source_url.as_deref().unwrap_or("").trim().is_empty() && ctx.source_url.is_some() {
+        w.source_url = ctx.source_url;
+    }
+}
+
+pub fn record_form(w: &mut Word, surface: &str) {
+    let clean = surface.trim();
+    if clean.is_empty() || clean.eq_ignore_ascii_case(&w.word) {
+        return;
+    }
+    if w.forms.iter().any(|f| f.eq_ignore_ascii_case(clean)) {
+        return;
+    }
+    w.forms.push(clean.to_string());
+    if w.forms.len() > MAX_WORD_FORMS {
+        w.forms.truncate(MAX_WORD_FORMS);
+    }
 }
 
 pub fn is_due(w: &Word, now_ms: i64) -> bool {
@@ -505,6 +683,10 @@ mod tests {
             end: 13.0,
             added: now,
             card: c_easy,
+            contexts: Vec::new(),
+            source_url: None,
+            forms: Vec::new(),
+            familiarity: 0,
         };
         let mut book = Book::default();
         book.words.insert(w.id.clone(), w);
@@ -513,5 +695,105 @@ mod tests {
         assert!(json["words"]["serendipity"]["episodeId"].is_string());
         assert!(json["words"]["serendipity"]["card"]["scheduled_days"].is_u64());
         assert!(to_csv(&book.words.values().cloned().collect::<Vec<_>>()).contains("serendipity"));
+    }
+
+    #[test]
+    fn legacy_word_deserializes_and_multi_context_merges_cleanly() {
+        let legacy = r#"{
+            "id": "w:run",
+            "word": "run",
+            "ipa": "rʌn",
+            "meaning": "跑",
+            "tag": "中考",
+            "sentence": "I run every morning.",
+            "episodeId": "article:1",
+            "episodeTitle": "Morning Habits",
+            "start": 0,
+            "end": 0,
+            "added": 1700000000000,
+            "card": {
+                "due": 1700000000000,
+                "stability": 0,
+                "difficulty": 0,
+                "scheduled_days": 0,
+                "learning_steps": 0,
+                "reps": 0,
+                "lapses": 0,
+                "state": 0
+            }
+        }"#;
+        let mut w: Word = serde_json::from_str(legacy).expect("legacy Word json should parse");
+        assert_eq!(mastery_level(&w), 1);
+        assert!(!is_mastered(&w));
+
+        append_context(
+            &mut w,
+            WordContext {
+                sentence: "She was running a huge startup.".into(),
+                sentence_zh: Some("她经营着一家大型创业公司。".into()),
+                source_kind: "web".into(),
+                episode_id: String::new(),
+                episode_title: "Startup Blog".into(),
+                show_title: Some("example.com".into()),
+                source_url: Some("https://example.com/startup".into()),
+                start: 0.0,
+                end: 0.0,
+                added: 1700000010000,
+                thumbnail: None,
+            },
+        );
+        assert_eq!(w.contexts.len(), 2);
+        assert_eq!(w.contexts[0].source_kind, "web");
+        assert_eq!(w.contexts[1].sentence, "I run every morning.");
+
+        // Duplicate sentence updates missing zh and moves to front without duplicating
+        append_context(
+            &mut w,
+            WordContext {
+                sentence: "  i run every morning. ".into(),
+                sentence_zh: Some("我每天早上跑步。".into()),
+                source_kind: "article".into(),
+                episode_id: "article:1".into(),
+                episode_title: "Morning Habits".into(),
+                show_title: None,
+                source_url: None,
+                start: 0.0,
+                end: 0.0,
+                added: 1700000020000,
+                thumbnail: None,
+            },
+        );
+        assert_eq!(w.contexts.len(), 2);
+        assert_eq!(w.contexts[0].sentence_zh.as_deref(), Some("我每天早上跑步。"));
+
+        // Cap at MAX_WORD_CONTEXTS
+        for i in 0..20 {
+            append_context(
+                &mut w,
+                WordContext {
+                    sentence: format!("Example sentence number {i}."),
+                    sentence_zh: None,
+                    source_kind: "web".into(),
+                    episode_id: String::new(),
+                    episode_title: "Web".into(),
+                    show_title: None,
+                    source_url: None,
+                    start: 0.0,
+                    end: 0.0,
+                    added: 1700000100000 + i,
+                    thumbnail: None,
+                },
+            );
+        }
+        assert_eq!(w.contexts.len(), MAX_WORD_CONTEXTS);
+
+        record_form(&mut w, "running");
+        record_form(&mut w, "Running");
+        record_form(&mut w, "run");
+        assert_eq!(w.forms, vec!["running".to_string()]);
+
+        w.familiarity = 5;
+        assert!(is_mastered(&w));
+        assert_eq!(mastery_level(&w), 5);
     }
 }

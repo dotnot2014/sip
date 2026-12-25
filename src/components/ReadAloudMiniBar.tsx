@@ -25,13 +25,15 @@ import { SipTooltip } from "./SipTooltip";
 
 const BAR_W = 380;
 const owner = () => sipTts.ownerId() ?? "";
-const isAnswer = () => owner().startsWith("ai-answer:");
+// 回答朗读的归属：本地操作栏、学习助理与三类伴读。
+const ANSWER_OWNER_RE = /^(ai-answer|assistant|art-chat|book-chat|media-chat):/;
+const isAnswer = () => ANSWER_OWNER_RE.test(owner());
 
 const visible = computed(() => {
   const o = owner();
   if (!o || inlineTtsHosts()[o]) return false;
   if (o === ARTICLE_TTS_OWNER) return articleSpeechActive();
-  if (!o.startsWith("ai-answer:")) return false;
+  if (!ANSWER_OWNER_RE.test(o)) return false;
   const st = sipTts.state();
   return st === "loading" || st === "playing" || st === "paused" || st === "error";
 });

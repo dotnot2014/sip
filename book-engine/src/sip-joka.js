@@ -111,8 +111,215 @@ async function render(p) {
     }),
     bookmarkRibbon:false,panguSpacing:false,
   };
+function wrapCanvasText(ctx, text, maxWidth) {
+  const lines = [];
+  for (const para of String(text || "").split(/\r?\n/)) {
+    let cur = "";
+    for (const ch of para) {
+      const next = cur + ch;
+      if (ctx.measureText(next).width > maxWidth && cur) {
+        lines.push(cur);
+        cur = ch === " " ? "" : ch;
+      } else {
+        cur = next;
+      }
+    }
+    lines.push(cur);
+  }
+  return lines;
+}
+
+function drawFadedBlock(ctx, text, x, y, maxWidth, fontSpec, lineHeight, color, direction) {
+  ctx.save();
+  ctx.font = fontSpec;
+  const lines = wrapCanvasText(ctx, text, maxWidth).slice(0, 4);
+  const blockH = Math.max(lineHeight, lines.length * lineHeight);
+  const off = document.createElement("canvas");
+  off.width = Math.max(1, Math.ceil(maxWidth + 8));
+  off.height = Math.max(1, Math.ceil(blockH + 16));
+  const octx = off.getContext("2d");
+  octx.font = fontSpec;
+  octx.fillStyle = color;
+  octx.textBaseline = "top";
+  lines.forEach((ln, idx) => octx.fillText(ln, 0, idx * lineHeight));
+  octx.globalCompositeOperation = "destination-in";
+  const grad = octx.createLinearGradient(0, 0, 0, blockH);
+  if (direction === "in") {
+    grad.addColorStop(0, "rgba(0,0,0,0.06)");
+    grad.addColorStop(0.5, "rgba(0,0,0,0.46)");
+    grad.addColorStop(1, "rgba(0,0,0,0.92)");
+  } else {
+    grad.addColorStop(0, "rgba(0,0,0,0.92)");
+    grad.addColorStop(0.5, "rgba(0,0,0,0.46)");
+    grad.addColorStop(1, "rgba(0,0,0,0.06)");
+  }
+  octx.fillStyle = grad;
+  octx.fillRect(0, 0, off.width, off.height);
+  ctx.globalAlpha = 0.42;
+  ctx.drawImage(off, x, y);
+  ctx.restore();
+  return blockH;
+}
+
+function renderContextualQuoteCard(p, theme, fontFamily, ratio) {
+  const width = 1080;
+  const ratioMap = { "3:4": 1440, "4:5": 1350, "1:1": 1080 };
+  const height = ratioMap[ratio?.id] || 1440;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+
+  const outerBg = theme?.palette?.outer || theme?.background || "#F3EFE8";
+  const cardBg = theme?.palette?.card || theme?.surface || (theme?.isDark ? "#18191E" : "#FBF9F5");
+  const ink = theme?.palette?.text || (theme?.isDark ? "#EAE2D3" : "#22201C");
+  const accent = theme?.palette?.accent || "#C85A27";
+
+  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+  bgGrad.addColorStop(0, outerBg);
+  bgGrad.addColorStop(1, theme?.isDark ? "#0F1014" : "#E8E1D6");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  const margin = 76;
+  const cardX = margin;
+  const cardY = margin;
+  const cardW = width - margin * 2;
+  const cardH = height - margin * 2;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.12)";
+  ctx.shadowBlur = 42;
+  ctx.shadowOffsetY = 18;
+  ctx.fillStyle = cardBg;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = theme?.isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cardX + 1, cardY + 1, cardW - 2, cardH - 2, 24);
+  ctx.stroke();
+
+  const padX = 86;
+  const innerX = cardX + padX;
+  const innerW = cardW - padX * 2;
+  let y = cardY + 96;
+
+  // Opening quote mark & subtle date
+  ctx.save();
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.52;
+  ctx.font = `400 108px Georgia, serif`;
+  ctx.textBaseline = "top";
+  ctx.fillText("“", innerX - 6, y - 34);
+  ctx.restore();
+
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")}`;
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.34;
+  ctx.font = `400 26px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "top";
+  ctx.fillText(dateStr, innerX + innerW, y + 6);
+  ctx.restore();
+
+  y += 96;
+  const before = String(p.contextBefore || "").trim();
+  const after = String(p.contextAfter || "").trim();
+  const orig = String(p.quoteOrig || "").trim();
+  const zh = String(p.quoteZh || "").trim();
+  const mainText = [orig, zh && zh !== orig ? zh : ""].filter(Boolean).join("\n\n");
+
+  const mainFontSize = mainText.length < 48 ? 50 : mainText.length < 110 ? 42 : 36;
+  const mainLH = Math.round(mainFontSize * 1.68);
+  const ctxFontSpec = `400 30px "${fontFamily}", serif`;
+  const mainFontSpec = `400 ${mainFontSize}px "${fontFamily}", serif`;
+
+  // Measure vertically to center comfortably in card
+  ctx.font = mainFontSpec;
+  const mainLines = wrapCanvasText(ctx, mainText, innerW);
+  const maxMainLines = Math.max(4, Math.floor((cardH - 420) / mainLH));
+  const clippedMain = mainLines.slice(0, maxMainLines);
+
+  if (before) {
+    const h = drawFadedBlock(ctx, before, innerX, y, innerW, ctxFontSpec, 48, ink, "in");
+    y += h + 34;
+  }
+
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.font = mainFontSpec;
+  ctx.textBaseline = "top";
+  clippedMain.forEach((ln, idx) => ctx.fillText(ln, innerX, y + idx * mainLH));
+  ctx.restore();
+  y += clippedMain.length * mainLH;
+
+  if (after) {
+    y += 34;
+    drawFadedBlock(ctx, after, innerX, y, innerW, ctxFontSpec, 48, ink, "out");
+  }
+
+  // Footer colophon hairline
+  const footerY = cardY + cardH - 160;
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.12;
+  ctx.fillRect(innerX, footerY, innerW, 1.5);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.78;
+  ctx.fillRect(innerX, footerY - 0.5, 48, 3);
+  ctx.restore();
+
+  const bookLabel = p.episodeTitle || "";
+  const subLabel = [p.showTitle, p.timeLabel].filter(Boolean).join(" · ");
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.9;
+  ctx.font = `600 32px "${fontFamily}", serif`;
+  ctx.textBaseline = "top";
+  ctx.fillText(bookLabel.slice(0, 26), innerX, footerY + 34);
+  if (subLabel) {
+    ctx.globalAlpha = 0.48;
+    ctx.font = `400 24px "${fontFamily}", sans-serif`;
+    ctx.fillText(subLabel.slice(0, 38), innerX, footerY + 80);
+  }
+  ctx.restore();
+
+  // Seal stamp (no harsh white box)
+  const sealW = 92;
+  const sealH = 44;
+  const sealX = innerX + innerW - sealW;
+  const sealY = footerY + 42;
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(sealX, sealY, sealW, sealH, 6);
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.9;
+  ctx.font = `500 24px "${fontFamily}", serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("细品", sealX + sealW / 2, sealY + sealH / 2 + 1);
+  ctx.restore();
+
+  return canvas;
+}
+
   const author={...DEFAULT_AUTHOR,enabled:p.showLogo,name:"Sip",showDate:false};
   const url=/^https?:\/\//.test(p.shareUrl)?p.shareUrl:"";
+  if(p.showContext && (String(p.contextBefore||"").trim() || String(p.contextAfter||"").trim())) {
+    const canvas=renderContextualQuoteCard(p,theme,"Sip"+font,ratio);
+    canvas.dataset.fallbackFont=fallbackFont?"1":"";
+    return canvas;
+  }
   const res=renderPosterCanvas({
     text, attribution:[p.episodeTitle,p.timeLabel].filter(Boolean).join("   ·   "), kicker:p.showTitle,
   }, theme, {family:"Sip"+font,weight:graphic.has(theme.id)?700:400,sans:font==="sans"||font==="smiley"}, ratio, typography,

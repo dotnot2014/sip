@@ -108,7 +108,7 @@ export function SettingsBooksSection() {
                         customDir.set(v);
                       }}
                       placeholder="选择文件夹或输入完整路径"
-                      class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px]"
+                      class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
                     />
                   </View>
                   <SipButton

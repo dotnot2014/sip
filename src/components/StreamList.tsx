@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机文件操作文案。downloadEpisodeMedia 统一视频导出入口。savedCounts 提供各类收藏总数。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
- * [OUTPUT]: 剪藏入口按列表净宽收起导入文字。空列表用等宽竖排操作。列表顶部采用方案 2 顶栏合一设计，计数与筛选图标收进顶栏，仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，多标签/筛选芯片/搜索框无边框轻浮）。收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频并复用 `ArticleStreamRow`/`EpisodeStreamRow`，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and unified top header + filter popover
+ * [OUTPUT]: 通过 appStore 记录全部订阅的筛选选择和重置。剪藏入口按列表净宽收起导入文字。空列表用等宽竖排操作。列表顶部采用方案 2 顶栏合一设计，计数与筛选图标收进顶栏，仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，多标签/筛选芯片/搜索框无边框轻浮）。收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频并复用 `ArticleStreamRow`/`EpisodeStreamRow`，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and unified top header + filter popover
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import {enqueue,upNext} from "../store/study";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { downloadEpisodeMedia } from "../utils/mediaContextMenu";
+import { stripWechatOpenTail } from "../utils/wechatLinks";
 import { t } from "../utils/i18n";
 import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -25,7 +26,7 @@ import {
   episodes,
   escapeDismissTick,
   feedbackStreamArticle,
-  groupIndex,
+  getAggregatedGroupMembers,
   hnSort,
   importLocalMediaViaPicker,
   isEffectiveMediaView,
@@ -74,6 +75,7 @@ import {
   socialPlatformFilter,
   streamError,
   streamFilter,
+  setStreamFilterFromUser,
   streamLoading,
   streamModality,
   streamSortMode,
@@ -293,8 +295,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         specific.push({ id: "media", label: "视听" });
       }
     } else if (ch.mode === "personal" && ch.groupName) {
-      const m = groupIndex().get(ch.groupName);
-      if (!m) return [];
+      const m = getAggregatedGroupMembers(ch.groupName);
       if (m.qiaomu.length + m.feeds.length + m.obsidian.length > 0) {
         specific.push({ id: "article", label: "文章" });
       }
@@ -613,8 +614,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         testID={props.testID}
         onPress={() => {
           filterMenuOpen.set(false);
-          if (active()) return;
-          streamFilter.set(props.id);
+          if (!setStreamFilterFromUser(props.id)) return;
           if (isMedia()) void reloadFilteredStream();
           else void loadCurrentStream(false);
         }}
@@ -669,7 +669,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     }
                     return item().origin === "obsidian"
                       ? item().summary.replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, "$1").replace(/<\/?mark\b[^>]*>/gi, "")
-                      : item().summary;
+                      : stripWechatOpenTail(item().summary);
                   });
                   const thumbInfo = computed(() => extractArticleThumbnail(item(), sMeta()));
                   const mediaFlags = computed(() => extractArticleMediaFlags(item(), sMeta()));
@@ -2207,7 +2207,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     role="button"
                     style={{ cursor: "pointer" }}
                     onPress={() => {
-                      streamFilter.set("all");
+                      setStreamFilterFromUser("all");
                       if (isMediaImportCollection()) {
                         linkPlatformFilter.set("all");
                       }
@@ -2579,7 +2579,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                           size="sm"
                           variant="secondary"
                           onPress={() => {
-                            streamFilter.set("all");
+                            setStreamFilterFromUser("all");
                             socialPlatformFilter.set("all");
                             clearStreamSearchTimer();
                             searchQuery.set("");
@@ -2737,7 +2737,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         size="sm"
                         variant="secondary"
                         onPress={() => {
-                          streamFilter.set("all");
+                          setStreamFilterFromUser("all");
                           linkPlatformFilter.set("all");
                           searchQuery.set("");
                           searchOpen.set(false);
@@ -3006,7 +3006,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         size="sm"
                         variant="secondary"
                         onPress={() => {
-                          streamFilter.set("all");
+                          setStreamFilterFromUser("all");
                           clearStreamSearchTimer();
                           searchQuery.set("");
                           searchOpen.set(false);

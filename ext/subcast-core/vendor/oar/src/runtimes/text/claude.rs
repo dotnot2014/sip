@@ -1,3 +1,7 @@
+//! [INPUT]: Sip 为本轮问题提供按原文排序的 JPEG 附件。
+//! [OUTPUT]: 将附件编码为 claude 图片内容块。
+//! [POS]: Sip 对内嵌 OAR 的本机问答适配。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
 use std::path::Path;
 
@@ -46,8 +50,22 @@ impl Client<Claude> {
         &mut self,
         text: &str,
         cancel: impl Future<Output = ()>,
+        on_delta: impl FnMut(&str),
+    ) -> Result<String> {
+        self.prompt_with_images(text, &[], cancel, on_delta).await
+    }
+
+    pub async fn prompt_with_images(
+        &mut self,
+        text: &str,
+        images: &[String],
+        cancel: impl Future<Output = ()>,
         mut on_delta: impl FnMut(&str),
     ) -> Result<String> {
+        let mut parts = vec![json!({"type":"text","text":text})];
+        for data in images {
+            parts.push(json!({"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":data}}));
+        }
         let peer = &self.peer;
         let mut turn = peer.listen();
         let mut fallback = None;
@@ -55,7 +73,7 @@ impl Client<Claude> {
             .run(
                 async {
                     peer.wire
-                        .send(&json!({"type":"user","message":{"role":"user","content":text}}))
+                        .send(&json!({"type":"user","message":{"role":"user","content":if images.is_empty() { json!(text) } else { Value::Array(parts) }}}))
                         .await?;
                     turn.collect(
                         |packet| {

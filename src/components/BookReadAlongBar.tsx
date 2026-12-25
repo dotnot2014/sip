@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, cleanup, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore::notify, Icons, SipButton, SIP_BACKDROP
- * [OUTPUT]: exports BookReadAlongBar supporting both native EPUB3 Media Overlays (SMIL word/sentence highlight) and local audiobook attachment with SRT/VTT/LRC cue preview & proportional page sync
+ * [OUTPUT]: 从本地选择音频文件并关联当前书籍。exports BookReadAlongBar supporting both native EPUB3 Media Overlays (SMIL word/sentence highlight) and local audiobook attachment with SRT/VTT/LRC cue preview & proportional page sync
  * [POS]: Modular Read-Along audio-text synchronization bar mounted inside BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -17,6 +17,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  FolderOpen,
   Headphones,
   Ico,
   Link2,
@@ -226,6 +227,20 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
     }
   }
 
+  async function handlePickAudioFile() {
+    if (attaching()) return;
+    audioError.set(null);
+    try {
+      const res = await sipApi.pickLocalMediaFiles(false);
+      const picked = res.paths?.[0]?.trim();
+      if (!picked) return;
+      attachInput.set(picked);
+      await handleAttachAudio();
+    } catch (e) {
+      audioError.set(String(e));
+    }
+  }
+
   async function handleDetachAudio() {
     const bid = props.bookId();
     if (!bid) return;
@@ -348,10 +363,18 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                       attachInput.set(v);
                     }}
                     onSubmit={() => void handleAttachAudio()}
-                    placeholder="粘贴本地音频路径（自动对齐同目录字幕）"
-                    class="h-8 rounded-lg border border-border bg-card px-2.5 text-[12px]"
+                    placeholder="选择或粘贴本地音频路径（自动对齐同目录字幕）"
+                    class="h-8 rounded-lg border border-border bg-card px-2.5 text-[12px] text-foreground"
                   />
                 </View>
+                <SipButton
+                  label="选择音频…"
+                  icon={FolderOpen}
+                  size="sm"
+                  variant="secondary"
+                  disabled={() => attaching()}
+                  onPress={() => void handlePickAudioFile()}
+                />
                 <SipButton
                   label="关联播放"
                   loading={() => attaching()}

@@ -991,55 +991,88 @@ pub async fn search_wechat_accounts(
     }
 
     // Track 2: Dajiala wx_account/search capped to `size = safe_limit` (default 5 -> max ¥1.00 instead of ¥4.00)
-    let Some((key, verifycode)) = get_dajiala_credentials(state) else {
-        if let Some(e) = mp_err {
-            return Err(e);
+    let mut dajiala_err: Option<anyhow::Error> = None;
+    let accounts_from_dajiala = if let Some((key, verifycode)) = get_dajiala_credentials(state) {
+        let res: Result<(Vec<WechatSearchAccount>, Option<f64>)> = async {
+            let resp = state
+                .http()
+                .post(DAJIALA_ACCOUNT_SEARCH_URL)
+                .header("User-Agent", DESKTOP_UA)
+                .json(&json!({
+                    "keyword": kw,
+                    "page": 1,
+                    "size": safe_limit,
+                    "mode": 1,
+                    "key": key,
+                    "verifycode": verifycode,
+                }))
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .map_err(|e| anyhow!("搜索公众号失败：{e}"))?;
+
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(anyhow!("极致了搜索接口返回 HTTP {}", status.as_u16()));
+            }
+            let val: Value = serde_json::from_str(&text)
+                .map_err(|_| anyhow!("极致了搜索接口返回非 JSON 响应"))?;
+            let code = val.get("code").and_then(Value::as_i64).unwrap_or(-1);
+            if code != 0 {
+                let msg = val.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
+                return Err(anyhow!("极致了搜索失败（code={code}）：{msg}"));
+            }
+            let remain = val.get("remain_money").and_then(Value::as_f64);
+            let mut accounts = parse_dajiala_search_accounts(&val);
+            if accounts.len() > safe_limit {
+                accounts.truncate(safe_limit);
+            }
+            Ok((accounts, remain))
         }
-        return Err(anyhow!(
-            "尚未登录微信公众平台或配置极致了 API Key，请前往「设置 › 社交平台 › 公众号」配置后再搜索"
-        ));
+        .await;
+        match res {
+            Ok(pair) => Some(pair),
+            Err(e) => {
+                dajiala_err = Some(e);
+                None
+            }
+        }
+    } else {
+        None
     };
 
-    let resp = state
-        .http()
-        .post(DAJIALA_ACCOUNT_SEARCH_URL)
-        .header("User-Agent", DESKTOP_UA)
-        .json(&json!({
-            "keyword": kw,
-            "page": 1,
-            "size": safe_limit,
-            "mode": 1,
-            "key": key,
-            "verifycode": verifycode,
-        }))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|e| anyhow!("搜索公众号失败：{e}"))?;
-
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(anyhow!("极致了搜索接口返回 HTTP {}", status.as_u16()));
-    }
-    let val: Value = serde_json::from_str(&text)
-        .map_err(|_| anyhow!("极致了搜索接口返回非 JSON 响应"))?;
-    let code = val.get("code").and_then(Value::as_i64).unwrap_or(-1);
-    if code != 0 {
-        let msg = val.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
-        return Err(anyhow!("极致了搜索失败（code={code}）：{msg}"));
-    }
-    let remain = val.get("remain_money").and_then(Value::as_f64);
-    let mut accounts = parse_dajiala_search_accounts(&val);
-    if accounts.len() > safe_limit {
-        accounts.truncate(safe_limit);
-    }
-    {
+    if let Some((accounts, remain)) = accounts_from_dajiala {
         let mut cache = WECHAT_SEARCH_CACHE.lock();
         cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(SEARCH_CACHE_TTL_SECS));
         cache.insert(cache_key, (Instant::now(), accounts.clone()));
+        return Ok((accounts, false, remain, "dajiala".to_string()));
     }
-    Ok((accounts, false, remain, "dajiala".to_string()))
+
+    // Track 3: EveryInfra fallback (wechat_oa/account_search)
+    if crate::everyinfra::is_configured(state) {
+        match crate::everyinfra::search_wechat_accounts(state, kw, safe_limit).await {
+            Ok(accounts) => {
+                let mut cache = WECHAT_SEARCH_CACHE.lock();
+                cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(SEARCH_CACHE_TTL_SECS));
+                cache.insert(cache_key, (Instant::now(), accounts.clone()));
+                return Ok((accounts, false, None, "everyinfra".to_string()));
+            }
+            Err(e) => {
+                if let Some(prev) = dajiala_err.or(mp_err) {
+                    return Err(anyhow!("{prev}；EveryInfra：{e}"));
+                }
+                return Err(e);
+            }
+        }
+    }
+
+    if let Some(e) = dajiala_err.or(mp_err) {
+        return Err(e);
+    }
+    Err(anyhow!(
+        "尚未登录微信公众平台或配置极致了 / EveryInfra API Key，请前往「设置 › 社交平台」配置后再搜索"
+    ))
 }
 
 pub fn parse_dajiala_search_articles(v: &Value) -> Vec<WechatSearchArticle> {
@@ -1123,51 +1156,79 @@ pub async fn search_wechat_articles(
             }
         }
     }
-    let Some((key, verifycode)) = get_dajiala_credentials(state) else {
-        return Err(anyhow!(
-            "尚未配置极致了 API Key，请前往「设置 › 社交平台 › 公众号」配置后再搜索全网微信文章"
-        ));
-    };
-    let resp = state
-        .http()
-        .post(DAJIALA_ARTICLE_SEARCH_URL)
-        .header("User-Agent", DESKTOP_UA)
-        .json(&json!({
-            "kw": kw,
-            "any_kw": "",
-            "ex_kw": "",
-            "sort_type": 1,
-            "mode": 1,
-            "period": 30,
-            "page": 1,
-            "type": 1,
-            "key": key,
-            "verifycode": verifycode,
-        }))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|e| anyhow!("搜索微信文章失败：{e}"))?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(anyhow!("极致了文章搜索返回 HTTP {}", status.as_u16()));
+    let mut dajiala_err: Option<anyhow::Error> = None;
+    if let Some((key, verifycode)) = get_dajiala_credentials(state) {
+        let res: Result<(Vec<WechatSearchArticle>, Option<f64>)> = async {
+            let resp = state
+                .http()
+                .post(DAJIALA_ARTICLE_SEARCH_URL)
+                .header("User-Agent", DESKTOP_UA)
+                .json(&json!({
+                    "kw": kw,
+                    "any_kw": "",
+                    "ex_kw": "",
+                    "sort_type": 1,
+                    "mode": 1,
+                    "period": 30,
+                    "page": 1,
+                    "type": 1,
+                    "key": key,
+                    "verifycode": verifycode,
+                }))
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .map_err(|e| anyhow!("搜索微信文章失败：{e}"))?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(anyhow!("极致了文章搜索返回 HTTP {}", status.as_u16()));
+            }
+            let val: Value = serde_json::from_str(&text)
+                .map_err(|_| anyhow!("极致了文章搜索返回非 JSON 响应"))?;
+            let code = val.get("code").and_then(Value::as_i64).unwrap_or(-1);
+            if code != 0 {
+                let msg = val.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
+                return Err(anyhow!("极致了文章搜索失败（code={code}）：{msg}"));
+            }
+            let remain = val.get("remain_money").and_then(Value::as_f64);
+            Ok((parse_dajiala_search_articles(&val), remain))
+        }
+        .await;
+        match res {
+            Ok((articles, remain)) => {
+                let mut cache = WECHAT_ARTICLE_SEARCH_CACHE.lock();
+                cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(SEARCH_CACHE_TTL_SECS));
+                cache.insert(cache_key, (Instant::now(), articles.clone()));
+                return Ok((articles, false, remain));
+            }
+            Err(e) => dajiala_err = Some(e),
+        }
     }
-    let val: Value = serde_json::from_str(&text)
-        .map_err(|_| anyhow!("极致了文章搜索返回非 JSON 响应"))?;
-    let code = val.get("code").and_then(Value::as_i64).unwrap_or(-1);
-    if code != 0 {
-        let msg = val.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
-        return Err(anyhow!("极致了文章搜索失败（code={code}）：{msg}"));
+
+    if crate::everyinfra::is_configured(state) {
+        match crate::everyinfra::search_wechat_articles(state, kw).await {
+            Ok(articles) => {
+                let mut cache = WECHAT_ARTICLE_SEARCH_CACHE.lock();
+                cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(SEARCH_CACHE_TTL_SECS));
+                cache.insert(cache_key, (Instant::now(), articles.clone()));
+                return Ok((articles, false, None));
+            }
+            Err(e) => {
+                if let Some(prev) = dajiala_err {
+                    return Err(anyhow!("{prev}；EveryInfra：{e}"));
+                }
+                return Err(e);
+            }
+        }
     }
-    let remain = val.get("remain_money").and_then(Value::as_f64);
-    let articles = parse_dajiala_search_articles(&val);
-    {
-        let mut cache = WECHAT_ARTICLE_SEARCH_CACHE.lock();
-        cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(SEARCH_CACHE_TTL_SECS));
-        cache.insert(cache_key, (Instant::now(), articles.clone()));
+
+    if let Some(e) = dajiala_err {
+        return Err(e);
     }
-    Ok((articles, false, remain))
+    Err(anyhow!(
+        "尚未配置极致了或 EveryInfra API Key，请前往「设置 › 社交平台」配置后再搜索全网微信文章"
+    ))
 }
 
 async fn try_subscribe_bestblogs_free(

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: book_import 通过 restore_book_file 修复遗失的原件。desktop_files 解析用户指定的书库位置。depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
- * [OUTPUT]: exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
+ * [OUTPUT]: 移除失效封面时标记同步。保存在线书来源、章节、站点凭据和正文净化规则。exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
  * [POS]: Local SQLite persistence layer for Sip Ebook Bookshelf, reading continuity, bookmarks, AI reading chats/drafts/prompts, and book settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -93,6 +93,8 @@ pub struct BookItem {
     pub remote_path: String,
     #[serde(default)]
     pub meta_updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_meta: Option<crate::book_source::SerialBookMeta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -319,6 +321,9 @@ pub fn supported_book_format(ext: &str) -> Option<&'static str> {
         "md" | "markdown" => Some("md"),
         "txt" => Some("txt"),
         "html" | "htm" => Some("html"),
+        "docx" => Some("docx"),
+        "odt" => Some("odt"),
+        "rtf" => Some("rtf"),
         _ => None,
     }
 }
@@ -412,6 +417,82 @@ impl BookDb {
                 PRIMARY KEY (entity_kind, entity_key)
             );
             CREATE INDEX IF NOT EXISTS idx_tombstones_book ON book_sync_tombstones(entity_kind, book_hash);
+
+            CREATE TABLE IF NOT EXISTS legado_sources (
+                source_url TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                source_group TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL,
+                subscription_url TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                custom_order INTEGER NOT NULL DEFAULT 0,
+                concurrent_rate TEXT NOT NULL DEFAULT '',
+                has_explore INTEGER NOT NULL DEFAULT 0,
+                has_js INTEGER NOT NULL DEFAULT 0,
+                needs_verify INTEGER NOT NULL DEFAULT 0,
+                health_tier TEXT NOT NULL DEFAULT 'stable',
+                health_score REAL NOT NULL DEFAULT 75.0,
+                avg_latency_ms INTEGER,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                last_ok_at INTEGER NOT NULL DEFAULT 0,
+                last_err_msg TEXT NOT NULL DEFAULT '',
+                variable_json TEXT NOT NULL DEFAULT '{}',
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_legado_sources_tier ON legado_sources(enabled, health_tier, health_score DESC);
+
+            CREATE TABLE IF NOT EXISTS legado_books (
+                book_id TEXT PRIMARY KEY,
+                active_source_url TEXT NOT NULL,
+                source_name TEXT NOT NULL DEFAULT '',
+                book_url TEXT NOT NULL,
+                toc_url TEXT NOT NULL DEFAULT '',
+                latest_chapter_title TEXT NOT NULL DEFAULT '',
+                total_chapters INTEGER NOT NULL DEFAULT 0,
+                cached_chapters INTEGER NOT NULL DEFAULT 0,
+                unread_new_chapters INTEGER NOT NULL DEFAULT 0,
+                current_chapter_idx INTEGER NOT NULL DEFAULT 0,
+                purify_enabled INTEGER NOT NULL DEFAULT 1,
+                variable_json TEXT NOT NULL DEFAULT '{}',
+                alt_sources_json TEXT NOT NULL DEFAULT '[]',
+                last_checked_at INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS legado_chapters (
+                book_id TEXT NOT NULL,
+                chapter_idx INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                norm_num INTEGER,
+                norm_title TEXT NOT NULL DEFAULT '',
+                chapter_url TEXT NOT NULL,
+                body_html TEXT NOT NULL DEFAULT '',
+                body_text TEXT NOT NULL DEFAULT '',
+                word_count INTEGER NOT NULL DEFAULT 0,
+                cached_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (book_id, chapter_idx)
+            );
+            CREATE INDEX IF NOT EXISTS idx_legado_chapters_book ON legado_chapters(book_id, chapter_idx);
+
+            CREATE TABLE IF NOT EXISTS legado_cookies (
+                source_origin TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                path TEXT NOT NULL DEFAULT '/',
+                name TEXT NOT NULL,
+                value TEXT NOT NULL,
+                expires_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (source_origin, domain, path, name)
+            );
+
+            CREATE TABLE IF NOT EXISTS legado_purify_rules (
+                id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL DEFAULT 'global',
+                name TEXT NOT NULL,
+                pattern TEXT NOT NULL,
+                replacement TEXT NOT NULL DEFAULT '',
+                is_regex INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL DEFAULT 0
+            );
             ",
         )?;
 
@@ -439,6 +520,10 @@ impl BookDb {
         for sql in migrations {
             let _ = self.conn.execute(sql, []);
         }
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     pub fn books_dir(&self) -> PathBuf {
@@ -629,6 +714,7 @@ impl BookDb {
             sync_status: r.get::<_, String>(29).unwrap_or_default(),
             remote_path: r.get::<_, String>(30).unwrap_or_default(),
             meta_updated_at: r.get::<_, i64>(31).unwrap_or(0),
+            serial_meta: None,
         })
     }
 
@@ -878,6 +964,16 @@ impl BookDb {
         Ok(())
     }
 
+    pub fn clear_book_cover(&self, id: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.conn.execute(
+            "UPDATE books SET cover_path = NULL, meta_updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        self.mark_sync_dirty();
+        Ok(())
+    }
+
     pub fn update_book_rich_meta(
         &self,
         id: &str,
@@ -994,6 +1090,10 @@ impl BookDb {
             .execute("DELETE FROM book_chats WHERE book_id = ?1", params![id])?;
         self.conn
             .execute("DELETE FROM book_drafts WHERE book_id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM legado_books WHERE book_id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM legado_chapters WHERE book_id = ?1", params![id])?;
 
         if delete_file && !book.linked_only && !book.file_path.is_empty() {
             let p = Path::new(&book.file_path);

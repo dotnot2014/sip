@@ -1,15 +1,16 @@
 /**
- * [INPUT]: signal and Storage from "nsh", sipApi from "../api/client"
- * [OUTPUT]: exports labsUnlocked, labsFlags, unlockLabs, isLabEnabled, setLabEnabled, LAB_ITEMS (incl. bypassBlueskyFilter synced to native SQLite KV)
+ * [INPUT]: NSH 提供持久化和信号。crypto 校验书源口令摘要。sipApi 同步过滤开关。
+ * [OUTPUT]: exports labsUnlocked, labsFlags, unlockLabs, lockLabs, isLabEnabled, isQiaomuEbookEnabled, isNetBookSourcesEnabled, enableNetBookSourcesWithPasscode, setLabEnabled, LAB_ITEMS (incl. bypassBlueskyFilter synced to native SQLite KV, qiaomuEbook, and passcode-protected netBookSources gates)
  * [POS]: Experimental features gate unlocked via 5-tap gesture in SettingsAboutPanel (mirrors SubCast labs.ts)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { createHash } from "crypto";
 import { signal, Storage } from "nsh";
 import { sipApi } from "../api/client";
 
 const STORAGE_KEY = "sip.labs.v1";
 
-export type LabFlagId = "costPreview" | "shadowCloudScore" | "bypassBlueskyFilter";
+export type LabFlagId = "costPreview" | "shadowCloudScore" | "bypassBlueskyFilter" | "qiaomuEbook" | "netBookSources";
 
 export interface LabItemMeta {
   id: LabFlagId;
@@ -32,6 +33,16 @@ export const LAB_ITEMS: readonly LabItemMeta[] = [
     id: "bypassBlueskyFilter",
     title: "关闭 Bluesky 过滤（测试模式）",
     desc: "绕过 Bluesky 搜索与预览的 NSFW 及中文严格匹配过滤，并在搜索结果标注原本命中的过滤规则。",
+  },
+  {
+    id: "qiaomuEbook",
+    title: "乔木书库",
+    desc: "在「发现好书」中启用乔木书库检索入口（需独立激活码）。",
+  },
+  {
+    id: "netBookSources",
+    title: "自定义网络书源",
+    desc: "在「电子书架」与「发现好书」中启用自定义网络书源（兼容 Legado / So-Novel 规则）导入与检索。",
   },
 ] as const;
 
@@ -67,10 +78,33 @@ export function unlockLabs() {
   persist({ unlocked: true, flags: labsFlags() });
 }
 
+export function lockLabs() {
+  labsUnlocked.set(false);
+  persist({ unlocked: false, flags: labsFlags() });
+}
+
 export function isLabEnabled(id: LabFlagId): boolean {
   const val = labsFlags()[id];
   if (val !== undefined) return Boolean(val);
   return id === "shadowCloudScore";
+}
+
+export function isQiaomuEbookEnabled(): boolean {
+  return labsUnlocked() && isLabEnabled("qiaomuEbook");
+}
+
+// 只控制实验入口。持久化状态不含用户输入。
+const NET_BOOK_SOURCES_DIGEST = "5313e5bf17148de844ff74be3663d47c6e361ca469b30a36337701233c89a15e";
+
+export function isNetBookSourcesEnabled(): boolean {
+  return labsUnlocked() && isLabEnabled("netBookSources");
+}
+
+export function enableNetBookSourcesWithPasscode(passcode: string): boolean {
+  if (!labsUnlocked() || !passcode.trim()) return false;
+  if (createHash("sha256").update(passcode.trim()).digest("hex") !== NET_BOOK_SOURCES_DIGEST) return false;
+  setLabEnabled("netBookSources", true);
+  return true;
 }
 
 export function setLabEnabled(id: LabFlagId, enabled: boolean) {

@@ -51,7 +51,7 @@ export function GlobalShortcutHud() {
         closeOnEscape={false}
         closeOnBlur={false}
       >
-        <View class="flex-1 p-1 justify-center">
+        <View class="flex-1 p-1 justify-center text-foreground">
           <View
             onMouseEnter={() => {
               if (msg().action) pauseGlobalHudTimer(msg().id);

@@ -3,7 +3,7 @@
 
 Independent standalone binary crate (`[[bin]] name = "sip-cli"`) providing the lightning-fast native **Omnichannel Knowledge Hub** `sip` CLI, co-evolving with Sip MCP (`ext/sip-native/src/capabilities.rs` + `mcp_handlers.rs`).
 
-- `src/main.rs`: --version 返回应用版本。Handles `--asr-worker` (Cohere Nano on macOS arm64 + Whisper fallback), instant `completions` & `skill` (zero DB boot), enables `sip_native::state::set_headless_cli_mode(true)` (never binds port `41937` or loopback servers), installs Ctrl+C cancellation, drains warm agents and maps semantic exit codes (`0/1/2/3/4/5/130`).
+- `src/main.rs`: --version 返回应用版本。Handles `--asr-worker` (Cohere Nano on macOS arm64 / Windows x64 + Whisper fallback), instant `completions` & `skill` (zero DB boot), enables `sip_native::state::set_headless_cli_mode(true)` (never binds port `41937` or loopback servers), installs Ctrl+C cancellation, drains warm agents and maps semantic exit codes (`0/1/2/3/4/5/130`).
 - `tests/agent_exit.rs` runs the CLI against isolated synthetic Claude and Gemini processes. It checks temporary resource cleanup and distinguishes process exits from network failures.
 - `src/exit.rs` & `src/output.rs`: `Human` / `--json` / `--jsonl` / `--quiet` formatters, streaming `CliProgressSink` (`ProgressEvent::LlmDelta` -> stdout), strict stdout/stderr separation.
 - `src/resolver.rs`: Universal fast target resolver (`-` stdin, local files, `ep:`/`art:`/`book:`, HN/media/Reddit/social/web URLs, `Show:selector`, bare IDs, fuzzy hybrid search).

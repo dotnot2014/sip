@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SipShell、sipApi 与合成的动态、预览和跨模态学习统计数据。
+ * [INPUT]: Pinterest 使用合成画板、模拟登录窗和单项重试。SipShell、sipApi 与合成的动态、预览和跨模态学习统计数据。
  * [OUTPUT]: 为 SocialStats.test.tsx 提供离线、零抖动的隔离窗口环境。
  * [POS]: 回归测试专用宿主入口，不读写用户本机订阅与统计。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -446,10 +446,16 @@ sipApi.getJikeFollowing = async () => ({
   hasMoreUsers: false,
   hasMoreTopics: false,
 });
+let failedBoardOnce = false;
 sipApi.subscribeSocial = async (input, title, group) => {
+  if (input.endsWith("/forest.rss") && !failedBoardOnce) {
+    failedBoardOnce = true;
+    throw new Error("HTTP 429");
+  }
   const created = {
     id: `social:mock:${personalFeedsState.length + 1}`,
-    title: title || (input.includes("/topic/") ? "AI 探索者" : "歸藏"),
+    platform: input.startsWith("https://www.pinterest.com/") ? "pinterest" : undefined,
+    title: title || mockBoards.find(b => b.url === input)?.title || (input.includes("/topic/") ? "AI 探索者" : "歸藏"),
     url: input,
     siteUrl: input,
     groupName: group || "",
@@ -558,21 +564,54 @@ sipApi.logoutSocialCookie = async (platform) => {
   }
   return { ok: true, clearedCookies: 2, config: { ...socialCfgState } };
 };
-sipApi.clearSocialWebview = async () => ({ ok: true, clearedCookies: 0 });
-sipApi.openNativeSocialLogin = async () => ({ ok: true });
-sipApi.closeNativeSocialLogin = async () => ({ ok: true });
-sipApi.previewSocial = async (input, title) => ({
-  feedUrl: input,
-  title: title || "向阳乔木",
-  platform: "x",
-  handle: "@vista8",
-  avatar: null,
-  siteUrl: "https://x.com/vista8",
-  fetchMode: "syndication_popular",
-  notice:
-    "当前为免登录公开热门快照（X 匿名接口仅返回历史热门，不含最近新推文）。配置 TwitterAPI.io Key（零封号风险）或只读小号 X Cookie 即可拉取实时最新时间线。",
-  articles: [socialPost],
+const mockBoards = [
+  { title: "山间木屋", url: "https://www.pinterest.com/sipdemo/cabin.rss" },
+  { title: "山间森林", url: "https://www.pinterest.com/sipdemo/forest.rss" },
+  { title: "现代设计", url: "https://www.pinterest.com/sipdemo/design.rss" },
+];
+let pinterestSignedIn = false;
+let listRequests = 0;
+sipApi.pinterestBoards = async () => {
+  if (!pinterestSignedIn || ++listRequests === 2) throw new Error("unavailable");
+  return { account: "sipdemo", boards: mockBoards, hidden: true, partial: false };
+};
+sipApi.pinterestSession = async () => ({
+  supported: true, hasSession: pinterestSignedIn, windowOpen: false, loadFailed: false,
 });
+sipApi.clearSocialWebview = async platform => {
+  if (platform === "pinterest") pinterestSignedIn = false;
+  return { ok: true, clearedCookies: 0 };
+};
+sipApi.openNativeSocialLogin = async url => {
+  if (url === "https://www.pinterest.com/login/") pinterestSignedIn = true;
+  return { ok: true, nativeSession: 22 };
+};
+sipApi.closeNativeSocialLogin = async () => ({ ok: true });
+sipApi.previewSocial = async (input, title) => {
+  if (input.includes("pinterest.com/")) {
+    if (input.includes("food52")) throw new Error("HTTP 429");
+    const name = input.includes("500px") ? "500px" : "Studio";
+    return {
+      feedUrl: input, title: name, platform: "pinterest", handle: name,
+      articles: input.includes("etsy") ? [] : [1, 2, 2].map(i => ({
+        ...socialPost, title: name + " " + i, link: "https://www.pinterest.com/pin/" + i + "/",
+        socialMetaJson: JSON.stringify({ platform: "pinterest", images: ["https://i.pinimg.com/736x/" + i + ".jpg"] }),
+      })),
+    };
+  }
+  return {
+    feedUrl: input,
+    title: title || "向阳乔木",
+    platform: "x",
+    handle: "@vista8",
+    avatar: null,
+    siteUrl: "https://x.com/vista8",
+    fetchMode: "syndication_popular",
+    notice:
+      "当前为免登录公开热门快照（X 匿名接口仅返回历史热门，不含最近新推文）。配置 TwitterAPI.io Key（零封号风险）或只读小号 X Cookie 即可拉取实时最新时间线。",
+    articles: [socialPost],
+  };
+};
 sipApi.getStatsOverview = async (r = "month") => ({ ...statsData, range: r });
 sipApi.listHighlights = async () => ({ highlights: [] });
 sipApi.recordLearningHeartbeat = async () => ({ ok: true });

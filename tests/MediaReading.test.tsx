@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Player 合成节目、标签保存请求与 NSH 窗口几何。
- * [OUTPUT]: 验证三项独立开关、回读与当前页回退。检查五标签窄栏、换位和专注往返。
+ * [OUTPUT]: 核对换位后的听写草稿。验证三项独立开关、回读与当前页回退。检查五标签窄栏、换位和专注往返。
  * [POS]: 覆盖伴读栏与播放器的协作，不依赖外部视频或 AI。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -131,7 +131,7 @@ test("后台和前台共享三项开关，全关保留字幕和问答，再次�
 });
 
 test("精读重排保持进度，切换布局保留问答草稿", async () => {
-  using app = await player({"media.long":"1"});
+  using app = await player({"media.long":"1", "voice.words":"保留"});
   await app.waitFor(tab("deep"));
   await app.press(tab("deep"));
   const scroller = "id:media-scroll-deep", text = "id:media-text-deep";
@@ -147,7 +147,11 @@ test("精读重排保持进度，切换布局保留问答草稿", async () => {
     expect(Math.abs(location()-start)).toBeLessThan(0.025);
   }
   await app.press(tab("chat"));
-  await app.type("text:就这期节目提问，或让 AI 画图解…","草稿保留");
+  await app.type("text:就这期节目提问，或让 AI 画图解…","草稿");
+  await app.press("id:ai-voice-mic");
+  await app.waitFor("id:ai-voice-recording");
+  await app.press("id:ai-voice-mic");
+  await app.waitUntil(() => app.value("id:ai-composer-input") === "草稿保留");
   for(const button of [swap,focus,focus]) {
     await app.press(button);
     expect(app.shows("text:草稿保留")).toBe(true);

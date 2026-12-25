@@ -294,6 +294,7 @@ test("频道与分组右键菜单保持极简层级，二级子菜单包含分�
 
   expect(chLabels).toContain("移至分组 > AI 与技术");
   expect(chLabels).toContain("移至分组 > 新建分组并移入…");
+  expect(chLabels).toContain("更多 > 批量整理订阅…");
   expect(chLabels).toContain("更多 > 重命名…");
   expect(chLabels).toContain("更多 > 在浏览器打开主页");
   expect(chLabels).toContain("更多 > 复制源链接");
@@ -304,7 +305,7 @@ test("频道与分组右键菜单保持极简层级，二级子菜单包含分�
   await app.press("id:sidebar-folder-toggle-0");
   await app.waitFor("text:少数派");
 
-  // 3. 右键分组：顶层收敛为 5 项
+  // 3. 右键分组：包含 2 级分组创建与批量整理直达入口
   await app.rightClick("id:sidebar-folder-0");
   await app.wait(120);
   const folderMenu = app.menu();
@@ -313,10 +314,14 @@ test("频道与分组右键菜单保持极简层级，二级子菜单包含分�
   expect(folderTopLevel).toEqual([
     "全部标为已读",
     "折叠分组",
+    "新建子分组…",
+    "移入父分组",
+    "批量整理此分组…",
     "重命名…",
     "从侧栏隐藏",
     "删除分组（保留订阅）",
   ]);
+  expect((folderMenu ?? []).map((e) => e.label)).toContain("移入父分组 > 独立博客");
   expect(folderTopLevel).not.toContain("上移分组");
   expect(folderTopLevel).not.toContain("下移分组");
   expect(folderTopLevel).not.toContain("管理分组…");
@@ -335,4 +340,50 @@ test("按形态分组把订阅分成文章、播客、视频与动态", () => {
   expect(sidebarModalityOf(show("bilibili"))).toBe("video");
   expect(sidebarModalityOf(show("TED"))).toBe("video");
   expect(sidebarModalityOf({ kind: "social" })).toBe("social");
+});
+
+test("resolveSidebarDrop 支持 2 级分组拖拽嵌套并严格拦截 3 级嵌套", () => {
+  const targets: MeasuredDropTarget[] = [
+    { id: "f-ai", targetKind: "folder", folderName: "AI", bucket: folderBucketKey("AI"), top: 100, bottom: 130 },
+    { id: "f-design", targetKind: "folder", folderName: "设计", bucket: folderBucketKey("设计"), top: 140, bottom: 170 },
+    { id: "f-pod", targetKind: "folder", folderName: "播客", parentFolder: "AI", bucket: folderBucketKey("播客"), top: 180, bottom: 210 },
+  ];
+
+  // Drop top-level folder on middle zone [0.32..0.68] of another top-level folder -> nest-folder
+  expect(
+    resolveSidebarDrop({ dragKind: "folder", folderName: "设计", label: "设计" }, 115, targets)
+  ).toEqual({ action: "nest-folder", parentFolder: "AI" });
+
+  // Drop on top zone -> reorder before
+  expect(
+    resolveSidebarDrop({ dragKind: "folder", folderName: "设计", label: "设计" }, 104, targets)
+  ).toEqual({ action: "reorder-folder", targetFolder: "AI", position: "before" });
+
+  // Drop on bottom zone -> reorder after
+  expect(
+    resolveSidebarDrop({ dragKind: "folder", folderName: "设计", label: "设计" }, 126, targets)
+  ).toEqual({ action: "reorder-folder", targetFolder: "AI", position: "after" });
+
+  // Reject nesting a folder that already has children
+  expect(
+    resolveSidebarDrop(
+      { dragKind: "folder", folderName: "AI", hasChildren: true, label: "AI" },
+      155,
+      targets
+    )
+  ).toEqual({ action: "reorder-folder", targetFolder: "设计", position: "after" });
+
+  // Reject nesting a top-level folder inside an existing child folder
+  expect(
+    resolveSidebarDrop({ dragKind: "folder", folderName: "设计", label: "设计" }, 195, targets)
+  ).toEqual({ action: "reorder-folder", targetFolder: "播客", position: "after" });
+
+  // Parent folder ignores child targets completely so it can only reorder among top-level folders
+  expect(
+    resolveSidebarDrop(
+      { dragKind: "folder", folderName: "AI", hasChildren: true, label: "AI" },
+      195,
+      targets
+    )
+  ).toEqual({ action: "reorder-folder", targetFolder: "设计", position: "after" });
 });

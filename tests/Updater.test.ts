@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test" and updater helpers from ../src/utils/updater
- * [OUTPUT]: 校验 Windows 数字版本、正式版与固定安装包地址。verifies native-first update priority, error surfacing (no false "up to date"), version keys, smoothed speed/ETA transfer meter, byte/speed/ETA progress formatting, last-checked relative time, categorized error diagnosis, and AbortError detection
+ * [OUTPUT]: 覆盖自动下载开关、跳过版本、进度合并和差分回退。校验 Windows 数字版本、正式版与固定安装包地址。verifies native-first update priority, error surfacing (no false "up to date"), version keys, smoothed speed/ETA transfer meter, byte/speed/ETA progress formatting, last-checked relative time, categorized error diagnosis, and AbortError detection
  * [POS]: Automated regression suite guarding Sip's dual-track OTA & native shell auto-updater
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,8 @@ import {
   BETA_UPDATE_CHANNEL,
   classifyUpdateError,
   createTransferMeter,
+  createUpdateProgress,
+  shouldAutoDownload,
   defaultBetaChannel,
   formatEtaSeconds,
   formatLastChecked,
@@ -227,4 +229,29 @@ test("Windows 手动更新只提供更高的正式版 ZIP，禁止降级或自�
     catch { rejected++; }
   }
   expect(rejected).toBe(3);
+});
+
+test("自动下载遵守开关、跳过版本和安装权限，手动检查沿用同一规则", () => {
+  const app = { kind: "app" as const, version: "0.5.3", url: "", shell: false, canInstall: true };
+  const pkg = { kind: "pkg" as const, version: "0.5.3", build: 34 };
+  expect(shouldAutoDownload(app, true, null)).toBe(true);
+  expect(shouldAutoDownload(app, false, null)).toBe(false);
+  expect(shouldAutoDownload(app, true, updateVersionKey(app))).toBe(false);
+  expect(shouldAutoDownload({ ...app, canInstall: false }, true, null)).toBe(false);
+  expect(shouldAutoDownload(pkg, true, "pkg:0.5.3#33")).toBe(true);
+  expect(shouldAutoDownload(pkg, true, updateVersionKey(pkg))).toBe(false);
+});
+
+test("进度合并保留首包、末包、差分回退和未知长度传输", () => {
+  const sample = createUpdateProgress();
+  let frames = 0;
+  for (let n = 1; n <= 1000; n++) {
+    if (sample(n, 1000, n)) frames++;
+  }
+  expect(frames).toBe(6);
+  expect(sample(1000, 1000, 1001)).toBe(null);
+  expect(sample(1, 2000, 1002)?.speedBps).toBe(0);
+  expect(sample(2, null, 1003)?.received).toBe(2);
+  expect(sample(3, null, 1004)).toBe(null);
+  expect(sample(4, null, 1203)?.received).toBe(4);
 });

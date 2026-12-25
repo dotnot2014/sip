@@ -1,6 +1,6 @@
 /**
  * [INPUT]: study 定义单集时间和章节。 (pure domain types matching ext/sip-native JSON serialization)
- * [OUTPUT]: audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
+ * [OUTPUT]: 主动短聊引用可附原句和字幕起点。学习回顾和主动提醒开关独立。单篇导读、两段对读与练习追问分开传递。出处卡可携带已核对的前文和后文。练习材料含出处、题面、作答和已有译文。推荐保留原因编号和原始主题。主动建议和限时推荐带可定位的原句。区分网页剪藏与本地笔记。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
  * [POS]: Shared type contract between src/api/client.ts, src/store/appStore.ts, and all UI components
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -435,6 +435,8 @@ export interface SocialConfigStatus {
   wechatDajialaConfigured?: boolean;
   wechatDajialaMask?: string;
   wechatDajialaVerifycodeConfigured?: boolean;
+  everyinfraConfigured?: boolean;
+  everyinfraMask?: string;
   wechatBridgeBaseUrl?: string;
   wechatCircuitOpen?: boolean;
   wechatCircuitRemainingSecs?: number;
@@ -795,6 +797,10 @@ export interface PosterDraft {
   episodeTitle: string;
   timeLabel: string;
   shareUrl: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  note?: string;
+  showContext?: boolean;
 }
 
 export interface PosterResult {
@@ -809,9 +815,26 @@ export interface VocabCardState {
   due: number;
   stability: number;
   difficulty: number;
+  scheduled_days?: number;
+  learning_steps?: number;
   reps: number;
   lapses: number;
   state: number;
+  last_review?: number | null;
+}
+
+export interface WordContext {
+  sentence: string;
+  sentenceZh?: string | null;
+  sourceKind?: "web" | "youtube" | "article" | "book" | "media" | "manual" | string;
+  episodeId?: string;
+  episodeTitle?: string;
+  showTitle?: string | null;
+  sourceUrl?: string | null;
+  start?: number;
+  end?: number;
+  added?: number;
+  thumbnail?: string | null;
 }
 
 export interface VocabWord {
@@ -830,6 +853,10 @@ export interface VocabWord {
   end: number;
   added: number;
   card: VocabCardState;
+  contexts?: WordContext[];
+  sourceUrl?: string | null;
+  forms?: string[];
+  familiarity?: number;
 }
 
 export interface VocabBookResponse {
@@ -1065,6 +1092,7 @@ export interface SipSettings {
   showImages: boolean;
   showDiscover?: boolean;
   showForYou?: boolean;
+  showAssistant?: boolean;
   showWalk?: boolean;
   showFeatured?: boolean;
   showBookshelf?: boolean;
@@ -1340,6 +1368,121 @@ export interface BookServerInfo {
   token: string;
 }
 
+export interface SerialBookMeta {
+  activeSourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  tocUrl: string;
+  latestChapterTitle: string;
+  totalChapters: number;
+  cachedChapters: number;
+  unreadNewChapters: number;
+  currentChapterIdx: number;
+  avgLatencyMs?: number | null;
+  purifyEnabled: boolean;
+  lastCheckedAt: number;
+  altSourceCount: number;
+}
+
+export interface LegadoSourceItem {
+  sourceUrl: string;
+  name: string;
+  group: string;
+  subscriptionUrl: string;
+  enabled: boolean;
+  concurrentRate: string;
+  hasExplore: boolean;
+  hasJs: boolean;
+  needsVerify: boolean;
+  healthTier: "fast" | "stable" | "verify" | "muted";
+  healthScore: number;
+  avgLatencyMs?: number | null;
+  consecutiveFailures: number;
+  lastOkAt: number;
+  lastErrMsg: string;
+}
+
+export interface LegadoSourceSummary {
+  total: number;
+  fast: number;
+  stable: number;
+  verify: number;
+  muted: number;
+}
+
+export interface LegadoSourceImportPreview {
+  preview: true;
+  total: number;
+  newCount: number;
+  updateCount: number;
+  skipped: number;
+  exploreCount: number;
+  jsCount: number;
+  verifyCount: number;
+  groups: string[];
+  rawJson: string;
+  label?: string;
+  url?: string;
+}
+
+export interface LegadoSearchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  name: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  latencyMs: number;
+}
+
+export interface LegadoSearchGroup {
+  key: string;
+  title: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  bestLatencyMs: number;
+  inLibraryBookId?: string | null;
+  sources: LegadoSearchCandidate[];
+}
+
+export interface LegadoExploreSource {
+  sourceUrl: string;
+  name: string;
+  needsVerify: boolean;
+  healthTier?: "fast" | "stable" | "verify" | "muted" | string;
+  avgLatencyMs?: number | null;
+  categories: { title: string; url: string; isSection?: boolean }[];
+}
+
+export interface LegadoSwitchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  latencyMs: number;
+  lastChapter: string;
+  isActive: boolean;
+  targetChapterTitle: string;
+}
+
+export interface LegadoPurifyRule {
+  id: string;
+  scope: string;
+  name: string;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  enabled: boolean;
+  createdAt: number;
+}
+
 export interface BookItem {
   id: string;
   filePath: string;
@@ -1374,6 +1517,7 @@ export interface BookItem {
   syncStatus?: "" | "local" | "synced" | "cloud_only";
   remotePath?: string;
   metaUpdatedAt?: number;
+  serialMeta?: SerialBookMeta;
 }
 
 export type WebDavPresetId = "nutstore" | "nextcloud" | "synology" | "alist" | "custom";
@@ -1576,6 +1720,8 @@ export interface BookAppearance {
   watchFolders?: string[];
   watchAutoScrape?: boolean;
   showReadingTimer?: boolean;
+  ttsSpotlight?: boolean;
+  highlightStyle?: "marker" | "underline" | "wavy";
 }
 
 export interface BookAudioCue {
@@ -1717,6 +1863,7 @@ export interface KindleConfig {
 export interface MacOsVoiceItem {
   id: string;
   name: string;
+  friendlyName?: string;
   lang: string;
   quality: "premium" | "enhanced" | "standard";
   sample: string;
@@ -1738,6 +1885,8 @@ export interface RecommendedItem {
   hasTranslation: boolean;
   isBookmarked: boolean;
   score: number;
+  reasonCode?: string | null;
+  reasonSubject?: string | null;
   reasonTag: string;
   reasonDetail: string;
   serendipity: boolean;
@@ -2117,6 +2266,7 @@ export type ChannelSelection =
   | { mode: "discover"; tab?: string; label: string }
   | { mode: "walk"; label: string }
   | { mode: "recommend"; label: string }
+  | { mode: "assistant"; label: string }
   | { mode: "stats"; label: string }
   | { mode: "qiaomu"; fromWalk?: boolean; divider?: string; sourceId?: string; label: string }
   | { mode: "personal"; groupName?: string; feedId?: string; label: string }
@@ -2124,9 +2274,227 @@ export type ChannelSelection =
   | { mode: "obsidian"; sourceId?: string; label: string }
   | { mode: "x_bookmarks"; folder?: string; label: string }
   | { mode: "bookmarks"; label: string }
-  | { mode: "books"; filter?: "all" | "reading" | "unread" | "finished" | "highlighted"; label: string }
+  | { mode: "books"; filter?: "all" | "reading" | "serial" | "unread" | "finished" | "highlighted"; label: string }
   | { mode: "book-reader"; bookId: string; targetCfi?: string; targetPage?: number; label: string }
   | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local" | "imported"; label: string }
   | { mode: "highlights"; label: string }
-  | { mode: "vocab"; label: string }
+  | { mode: "vocab"; wordId?: string; label: string }
   | { mode: "settings"; section?: SettingsSectionId; subTab?: string; label: string };
+
+// ── Personal Learning Assistant (Personas, Layered Memory & Heartbeat) ───────
+export type AssistantReplyLength = "concise" | "balanced" | "detailed";
+
+export type AssistantStyleTraitId =
+  | "conclusion_first"
+  | "counter_view"
+  | "no_fluff"
+  | "link_notes"
+  | "keep_terms"
+  | "actionable";
+
+export interface AssistantPreset {
+  id: string;
+  defaultName: string;
+  avatar: string;
+  tag: string;
+  greeting: string;
+  defaultPrompt?: string;
+}
+
+export interface AssistantPersonaOverride {
+  name?: string;
+  avatar?: string;
+  customPrompt?: string;
+  replyLength?: AssistantReplyLength | "";
+  styleTraits?: AssistantStyleTraitId[];
+}
+
+export interface AssistantConfig {
+  onboarded: boolean;
+  activePersonaId: string;
+  personas: Record<string, AssistantPersonaOverride>;
+  heartbeatEnabled: boolean;
+  learningHistoryEnabled?: boolean;
+  quietHoursStart: number;
+  quietHoursEnd: number;
+  dailyProactiveCap: number;
+  unreadProactiveStreak: number;
+  lastHeartbeatAt: number;
+  lastDailyPickDate: string;
+  lastDailyLogDate: string;
+  lastWeeklySummaryWeek: string;
+  proactiveCountDate: string;
+  proactiveCountToday: number;
+}
+
+export interface AssistantActivePersona {
+  id: string;
+  name: string;
+  avatar: string;
+  tag: string;
+  greeting: string;
+}
+
+export interface AssistantPracticeMaterial {
+  kind: "highlight" | "vocab";
+  id: string;
+  title: string;
+  sourceId: string;
+  sourceName: string;
+  quote: string;
+  note?: string;
+  translation?: string;
+  cue?: string;
+  attempt?: string;
+}
+
+export interface AssistantPassage {
+  id: string;
+  title: string;
+  sourceId: string;
+  sourceName: string;
+  quote: string;
+}
+
+export type AssistantStudy =
+  | ({ kind: "passage" } & AssistantPassage)
+  | { kind: "pair"; first: AssistantPassage; second: AssistantPassage }
+  | { kind: "practice"; material?: AssistantPracticeMaterial };
+
+export interface AssistantPickCard {
+  sourceContext?: { before: string; after: string } | null;
+  startQuote?: string | null;
+  estimatedMinutes?: number | null;
+  sampleOnly?: boolean;
+  id: string;
+  kind: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  titleZh?: string | null;
+  summary: string;
+  cover?: string | null;
+  publishedTs: number;
+  durationSec?: number | null;
+  progress: number;
+  reasonCode?: string | null;
+  reasonSubject?: string | null;
+  reasonTag: string;
+  reasonDetail: string;
+  isExternal: boolean;
+  actionKind?: string | null;
+  actionUrl?: string | null;
+  url?: string | null;
+}
+
+export interface AssistantToolCall {
+  tool: string;
+  label: string;
+  ok: boolean;
+  summary: string;
+}
+
+export interface AssistantAskEffects {
+  settingsPatch?: Partial<SipSettings> | null;
+  refreshSubscriptions?: boolean;
+  refreshBooks?: boolean;
+  refreshHighlights?: boolean;
+}
+
+export interface AssistantResourceRef {
+  key: string;
+  kind: "media" | "book" | string;
+  id?: string | null;
+  url?: string | null;
+  sipLink: string;
+  platform: string;
+  aspect: "square" | "video" | "book" | string;
+  title: string;
+  titleZh?: string | null;
+  subtitle: string;
+  cover?: string | null;
+  durationSec?: number | null;
+  progress: number;
+  isExternal: boolean;
+  inLibrary: boolean;
+  playableAudio: boolean;
+  needsEnrich: boolean;
+  sourceExcerpt?: string | null;
+  sourceStartSec?: number | null;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  model?: string | null;
+  personaId?: string | null;
+  personaName?: string | null;
+  personaAvatar?: string | null;
+  kind?: "chat" | "heartbeat_pick" | "heartbeat_summary" | "heartbeat_nudge" | string | null;
+  picks?: AssistantPickCard[];
+  refs?: AssistantResourceRef[];
+  toolCalls?: AssistantToolCall[];
+  memoryDiff?: string | null;
+  unread?: boolean;
+}
+
+export interface AssistantNextStep {
+  key: string;
+  mode: "review" | "read" | string;
+  signalKind:
+    | "due_vocab"
+    | "highlight_review"
+    | "unfinished_media"
+    | "unfinished_book"
+    | "recent_clipping"
+    | "unread_note"
+    | "saved_unread"
+    | "recent_highlight_match"
+    | string;
+  targetKind: "vocab" | "highlight" | "media" | "book" | "article" | string;
+  targetId: string;
+  revisitKind?: "article" | "media" | "book" | "web" | "highlight" | "vocab" | string | null;
+  revisitTimestampSec?: number | null;
+  sourceExcerpt?: string | null;
+  startQuote?: string | null;
+  revisitId?: string | null;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  titleZh?: string | null;
+  reasonCode: string;
+  reasonCount: number;
+  reasonDaysAgo: number;
+  reasonDetail?: string | null;
+  recallPrompt?: string | null;
+  recallAnswer?: string | null;
+  recallAnswerZh?: string | null;
+  recallNote?: string | null;
+  url?: string | null;
+  progress: number;
+  timestamp: number;
+}
+
+export interface AssistantStatePayload {
+  config: AssistantConfig;
+  activePersona: AssistantActivePersona;
+  presets: AssistantPreset[];
+  messages: AssistantMessage[];
+  unreadCount: number;
+  nextStep?: AssistantNextStep | null;
+}
+
+export interface AssistantDailyLog {
+  date: string;
+  content: string;
+}
+
+export interface AssistantMemoryFiles {
+  assistantMarkdown: string;
+  userProfileMarkdown: string;
+  memoryMarkdown: string;
+  heartbeatMarkdown: string;
+  dailyLogs: AssistantDailyLog[];
+}

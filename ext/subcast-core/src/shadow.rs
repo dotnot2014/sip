@@ -1,99 +1,34 @@
-// 跟读打分: the microphone, heard by the local speech model or a configured cloud ASR (such as DeepSeek).
-// The listener repeats a sentence after the speaker; the interface asks what was heard and lights up the words
-// they got. With a local model, audio never leaves the computer; when no local model is installed (or a cloud ASR
-// engine is selected), configured cloud speech recognition is used so shadowing scoring works out of the box.
-//
-// The stream lives on its own thread (cpal streams aren't Send on every platform). It keeps the last 30 s at the
-// device's own rate; `hear` resamples to 16 kHz for the model.
+//! [INPUT]: microphone 独占麦克风。asr 和 cloud 转写 16 kHz 单声道语音。
+//! [OUTPUT]: 提供跟读录音与打分、分段拼接。语音输入单独解析用户选择的服务。
+//! [POS]: 跟读可按可用性回退。输入框只向已选服务发送口述音频。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::ctx::CoreCtx;
-use anyhow::{anyhow, Context, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::microphone::Capture;
+use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
-const KEEP_SECS: usize = 30;
+static MIC: Mutex<Option<Capture>> = Mutex::new(None);
 
-struct Mic {
-    stop: mpsc::Sender<()>,
-    buf: Arc<Mutex<Vec<f32>>>,
-    rate: u32,
-}
-
-static MIC: Mutex<Option<Mic>> = Mutex::new(None);
-
-/// Opens the default microphone (again, if open) and starts sending its level as "shadow-level" events (0–1,
-/// about 12 a second), which the interface uses to see speech start and stop.
 pub fn start(on_level: impl Fn(f32) + Send + 'static) -> Result<()> {
-    stop();
-    let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
-    let level = Arc::new(AtomicU32::new(0));
-    let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<u32>>();
-    let (b, lv) = (buf.clone(), level.clone());
-    std::thread::spawn(move || {
-        let opened = (|| -> Result<(cpal::Stream, u32)> {
-            let dev = cpal::default_host().default_input_device().ok_or_else(|| anyhow!("没有找到麦克风"))?;
-            let cfg = dev.default_input_config().context("麦克风打不开")?;
-            let rate = cfg.sample_rate().0;
-            let ch = cfg.channels().max(1) as usize;
-            let keep = rate as usize * KEEP_SECS;
-            let push = move |mono: &mut dyn Iterator<Item = f32>| {
-                let mut peak = 0f32;
-                let mut g = b.lock();
-                for s in mono { peak = peak.max(s.abs()); g.push(s); }
-                if g.len() > keep { let cut = g.len() - keep; g.drain(..cut); }
-                // Highest peak since the level was last read.
-                let was = f32::from_bits(lv.load(Ordering::Relaxed));
-                if peak > was { lv.store(peak.to_bits(), Ordering::Relaxed); }
-            };
-            let err = |e| eprintln!("mic: {e}");
-            let stream = match cfg.sample_format() {
-                cpal::SampleFormat::F32 => dev.build_input_stream(&cfg.into(), move |d: &[f32], _: &_| push(&mut d.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32)), err, None),
-                cpal::SampleFormat::I16 => dev.build_input_stream(&cfg.into(), move |d: &[i16], _: &_| push(&mut d.chunks(ch).map(|f| f.iter().map(|&x| x as f32 / 32768.0).sum::<f32>() / ch as f32)), err, None),
-                cpal::SampleFormat::I32 => dev.build_input_stream(&cfg.into(), move |d: &[i32], _: &_| push(&mut d.chunks(ch).map(|f| f.iter().map(|&x| x as f32 / 2_147_483_648.0).sum::<f32>() / ch as f32)), err, None),
-                cpal::SampleFormat::U16 => dev.build_input_stream(&cfg.into(), move |d: &[u16], _: &_| push(&mut d.chunks(ch).map(|f| f.iter().map(|&x| (x as f32 - 32768.0) / 32768.0).sum::<f32>() / ch as f32)), err, None),
-                other => return Err(anyhow!("不支持这个麦克风的格式：{}", format!("{other:?}"))),
-            }.context("麦克风打不开")?;
-            stream.play().context("麦克风打不开")?;
-            Ok((stream, rate))
-        })();
-        let stream = match opened {
-            Ok((s, rate)) => { let _ = ready_tx.send(Ok(rate)); s }
-            Err(e) => { let _ = ready_tx.send(Err(e)); return; }
-        };
-        loop {
-            match stop_rx.recv_timeout(std::time::Duration::from_millis(80)) {
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let peak = f32::from_bits(level.swap(0, Ordering::Relaxed));
-                    on_level(peak);
-                }
-                _ => break,
-            }
-        }
-        drop(stream);
-    });
-    let rate = ready_rx.recv().map_err(|_| anyhow!("麦克风打不开"))??;
-    *MIC.lock() = Some(Mic { stop: stop_tx, buf, rate });
+    let mut mic = MIC.lock();
+    drop(mic.take());
+    *mic = Some(Capture::shadow(on_level)?);
     Ok(())
 }
 
 pub fn stop() {
-    if let Some(m) = MIC.lock().take() { let _ = m.stop.send(()); }
+    MIC.lock().take();
 }
 
-/// Forgets what was recorded so far: called when the listener's turn starts (the speaker was playing until now).
 pub fn clear() {
-    if let Some(m) = MIC.lock().as_ref() { m.buf.lock().clear(); }
+    if let Some(mic) = MIC.lock().as_ref() { mic.clear(); }
 }
 
-/// What was recorded since `clear`, at 16 kHz.
 fn take() -> Option<Vec<f32>> {
-    let g = MIC.lock();
-    let m = g.as_ref()?;
-    let raw = m.buf.lock().clone();
-    Some(crate::asr::resample(&raw, m.rate, 16000))
+    MIC.lock().as_ref().map(Capture::snapshot)
 }
 
 #[derive(Clone)]
@@ -119,7 +54,7 @@ static CRISPASR_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
 /// The installed local model to hear with: the one picked in settings, else any other installed one.
 fn pick_local(data: &Path, wanted: &str) -> Option<crate::asr::Resolved> {
     let usable = |r: &crate::asr::Resolved| {
-        r.path.is_file() && (r.engine != "qwen3" || crate::asr::crispasr_supported())
+        r.path.is_file() && (r.engine == "whisper" || crate::asr::crispasr_supported())
     };
     std::iter::once(wanted.to_string())
         .chain(crate::asr::MODELS.iter().map(|m| m.id.to_string()))
@@ -133,6 +68,16 @@ fn resolve_backend_with(
     wanted_model: &str,
     has_key: impl Fn(&crate::cloud::CloudAsr) -> bool,
 ) -> Option<ShadowBackend> {
+    resolve_with_policy(data, s, wanted_model, true, has_key)
+}
+
+fn resolve_with_policy(
+    data: &Path,
+    s: &serde_json::Value,
+    wanted_model: &str,
+    allow_fallback: bool,
+    has_key: impl Fn(&crate::cloud::CloudAsr) -> bool,
+) -> Option<ShadowBackend> {
     let asr_engine = s["asrEngine"].as_str().unwrap_or("local");
     let effective_model = if wanted_model.trim().is_empty() {
         s["asrModel"].as_str().unwrap_or("qwen3-asr")
@@ -143,10 +88,17 @@ fn resolve_backend_with(
         let obj = &s["cloudAsr"][id];
         if !obj.is_object() { return None; }
         let cfg: crate::cloud::CloudAsr = serde_json::from_value(obj.clone()).ok()?;
-        if cfg.base_url.trim().is_empty() { return None; }
+        if cfg.id != id || cfg.base_url.trim().is_empty() { return None; }
         let ok = if cfg.needs_key.unwrap_or(true) { has_key(&cfg) } else { explicit };
         ok.then_some(cfg)
     };
+
+    if !allow_fallback {
+        return match asr_engine {
+            "local" | "" => pick_local(data, effective_model).map(ShadowBackend::Local),
+            id => cloud_ready(id, true).map(ShadowBackend::Cloud),
+        };
+    }
 
     if asr_engine != "local" {
         return cloud_ready(asr_engine, true)
@@ -164,7 +116,13 @@ pub fn resolve_backend(ctx: &CoreCtx, wanted_model: &str) -> Option<ShadowBacken
     resolve_backend_with(&ctx.data, &s, wanted_model, |cfg| crate::cloud::resolve_api_key(cfg).is_some())
 }
 
-fn status_from_backend(backend: Option<&ShadowBackend>) -> ShadowStatus {
+/// 输入框的云服务须由用户明确选定。缺少凭据时不轮询其他服务。
+pub fn voice_backend(ctx: &CoreCtx) -> Option<ShadowBackend> {
+    let s = crate::settings::load_effective(ctx).ok()?;
+    resolve_with_policy(&ctx.data, &s, "", false, |cfg| crate::cloud::resolve_api_key(cfg).is_some())
+}
+
+pub fn status_from_backend(backend: Option<&ShadowBackend>) -> ShadowStatus {
     match backend {
         Some(ShadowBackend::Local(r)) => ShadowStatus {
             kind: "local",
@@ -205,15 +163,38 @@ pub async fn hear(ctx: &CoreCtx, wanted_model: &str, language: &str) -> Result<S
     if pcm.len() < 8000 { return Ok(String::new()); }
     let backend = resolve_backend(ctx, wanted_model)
         .ok_or_else(|| anyhow!("先在「语音识别」里下载本机模型，或配置 DeepSeek 等云端 API Key，即可跟读打分"))?;
-    match backend {
-        ShadowBackend::Cloud(cfg) => crate::cloud::recognize_utterance(&cfg, &pcm, language).await,
+    recognize(ctx, backend, pcm, language, Arc::new(AtomicBool::new(false))).await
+}
+
+/// 使用录音开始时选定的引擎。临时目录随任务销毁，即使模型加载失败或用户取消。
+pub async fn recognize(
+    ctx: &CoreCtx,
+    backend: ShadowBackend,
+    pcm: Vec<f32>,
+    language: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
+    let context = crate::asr::AsrContext::default();
+    let segments = match backend {
+        ShadowBackend::Cloud(cfg) => {
+            let limit = cfg.chunk_secs.unwrap_or(20.).max(4.);
+            if pcm.len() as f64 <= limit * 16000. {
+                return crate::cloud::recognize_utterance(&cfg, &pcm, language).await;
+            }
+            crate::cloud::transcribe(&cfg, pcm, language, &context, cancel, |_| {}).await?
+        }
         ShadowBackend::Local(model) => {
-            let work = ctx.data.join("work").join(format!("shadow-{}", uuid::Uuid::new_v4().simple()));
-            tokio::fs::create_dir_all(&work).await?;
-            let wav = work.join("said.wav");
-            crate::asr::write_wav(&wav, &pcm)?;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let heard = if model.engine == "qwen3" {
+            struct Workspace(std::path::PathBuf);
+            impl Drop for Workspace {
+                fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            }
+            let work = Workspace(ctx.data.join("work").join(format!("shadow-{}", uuid::Uuid::new_v4().simple())));
+            std::fs::create_dir_all(&work.0)?;
+            if model.engine == "whisper" {
+                let wav = work.0.join("said.wav");
+                crate::asr::write_wav(&wav, &pcm)?;
+                crate::asr::run_worker(&wav, &model.path, language, "", cancel, |_| {}).await?.segments
+            } else {
                 let bin = match crate::asr::find_crispasr(&ctx.data) {
                     Some(p) => p,
                     None => {
@@ -224,14 +205,31 @@ pub async fn hear(ctx: &CoreCtx, wanted_model: &str, language: &str) -> Result<S
                         }
                     }
                 };
-                crate::asr::run_crispasr(&bin, &model.path, &wav, language, &crate::asr::AsrContext::default(), cancel, |_| {}).await
-            } else {
-                crate::asr::run_worker(&wav, &model.path, language, "", cancel, |_| {}).await.map(|r| r.segments)
-            };
-            let _ = tokio::fs::remove_dir_all(&work).await;
-            Ok(heard?.into_iter().map(|s| s.text).collect::<Vec<_>>().join(" "))
+                crate::asr::run_crispasr_stream_with_backend(
+                    &bin, &model.path, &pcm, &work.0, language, &context, model.engine, cancel, |_| {}, |_| {},
+                ).await?
+            }
         }
+    };
+    Ok(utterance_text(segments.into_iter().map(|s| s.text)))
+}
+
+/// 只处理识别分段间的空白。保留原话内的数字、外语和标点。
+pub fn utterance_text(parts: impl IntoIterator<Item = String>) -> String {
+    let compact = |c: char| matches!(c, '。' | '、' | '，' | '！' | '？' | '：' | '；' | '“' | '”'
+        | 'ぁ'..='ヿ' | '㐀'..='鿿');
+    let mut text = String::new();
+    for part in parts {
+        let next = part.trim();
+        if next.is_empty() { continue; }
+        if !text.is_empty() && !text.ends_with(compact) && !next.starts_with(compact)
+            && !next.starts_with([',', '.', '!', '?', ':', ';'])
+        {
+            text.push(' ');
+        }
+        text.push_str(next);
     }
+    text
 }
 
 /// System Settings › Privacy › Microphone, for a microphone that only gives silence (access turned off).
@@ -251,6 +249,34 @@ pub fn open_mic_settings() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_joins_question_fragments_without_artificial_spaces() {
+        let join = |s: &[&str]| utterance_text(s.iter().map(|v| v.to_string()));
+        assert_eq!(join(&["请帮我", " 总结。", "举例。"]), "请帮我总结。举例。");
+        assert_eq!(join(&["この", "文章を", "読んで。"]), "この文章を読んで。");
+        assert_eq!(join(&[" Ask ", " me", " ", "again", "?"]), "Ask me again?");
+    }
+
+    #[test]
+    fn voice_never_uses_an_unselected_cloud_service() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut settings = crate::settings::defaults_json();
+        let voice = |s: &serde_json::Value| {
+            resolve_with_policy(tmp.path(), s, "", false, |cfg| cfg.id == "deepseek")
+        };
+        assert!(voice(&settings).is_none());
+        settings["asrEngine"] = "openai".into();
+        assert!(voice(&settings).is_none());
+        settings["asrEngine"] = "deepseek".into();
+        assert_eq!(status_from_backend(voice(&settings).as_ref()).kind, "cloud");
+        settings["cloudAsr"]["deepseek"]["id"] = "other".into();
+        assert!(voice(&settings).is_none());
+        settings["asrEngine"] = "local".into();
+        std::fs::create_dir_all(crate::asr::models_dir(tmp.path())).unwrap();
+        std::fs::write(crate::asr::resolve(tmp.path(), "base").unwrap().path, b"fixture").unwrap();
+        assert_eq!(status_from_backend(voice(&settings).as_ref()).kind, "local");
+    }
 
     #[test]
     fn resolves_cloud_and_local_backends_correctly() {

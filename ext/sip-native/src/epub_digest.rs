@@ -1768,6 +1768,98 @@ pub fn export_articles_epub(state: &SipState, payload: &Value) -> Result<Value> 
     }))
 }
 
+/// Async-safe EPUB 3 exporter for browser extension bilingual web articles (zero nested `block_on`).
+pub async fn export_web_bilingual_epub(
+    state: &std::sync::Arc<SipState>,
+    payload: &Value,
+) -> Result<Value> {
+    let title = payload
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Sip 网页双语精读")
+        .to_string();
+    let author = payload
+        .get("author")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Sip Web")
+        .to_string();
+    let url = payload
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let html = payload
+        .get("html")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if html.is_empty() {
+        return Err(anyhow!("网页正文为空，无法导出 EPUB"));
+    }
+    let cover_theme = payload
+        .get("coverTheme")
+        .and_then(Value::as_str)
+        .unwrap_or("paper")
+        .to_string();
+    let add_to_bookshelf = payload
+        .get("addToBookshelf")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let output_dir = dirs::download_dir().unwrap_or_else(|| state.data_dir.join("exports"));
+    let st = std::sync::Arc::clone(state);
+
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        std::fs::create_dir_all(&output_dir)?;
+        let byline_html = if url.is_empty() {
+            format!("<p class=\"byline\">{}</p>", xml_escape(&author))
+        } else {
+            format!(
+                "<p class=\"byline\">{} · <a href=\"{}\">{}</a></p>",
+                xml_escape(&author),
+                xml_escape(&url),
+                xml_escape(&url)
+            )
+        };
+        let chapters = vec![(title.clone(), byline_html, html, url.clone(), Vec::new())];
+        let images = HashMap::new();
+        let bytes = assemble_epub_zip(&title, &author, &cover_theme, &chapters, &images)?;
+        let raw_name = format!("{}.epub", sanitize_filename(&title));
+        let dest = unique_dest_path(&output_dir, &raw_name);
+        std::fs::write(&dest, &bytes)?;
+        let file_name = dest
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&raw_name)
+            .to_string();
+        let mut book_id: Option<String> = None;
+        if add_to_bookshelf {
+            if let Ok(res) = crate::book_tools::import_book_from_path(&st, &dest.to_string_lossy(), false) {
+                book_id = res
+                    .pointer("/book/id")
+                    .or_else(|| res.get("id"))
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+            }
+        }
+        Ok(json!({
+            "ok": true,
+            "path": dest.to_string_lossy(),
+            "fileName": file_name,
+            "title": title,
+            "author": author,
+            "bytes": bytes.len(),
+            "bookId": book_id,
+        }))
+    })
+    .await?
+}
+
 pub fn send_articles_epub_to_kindle(state: &SipState, payload: &Value) -> Result<Value> {
     if let Some(existing_path) = payload
         .get("epubPath")

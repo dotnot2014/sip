@@ -1,7 +1,7 @@
 /**
- * [INPUT]: articleInk 按阅读底色校验原文字色。depends on TextView / TextViewBlock / TextViewDocument / TextViewImage / TextViewInline from "nsh/base", openImageLightbox from "../store/appStore", and resolveSocialMediaUrl from "./socialMeta"
- * [OUTPUT]: exports ArticleImageItem, PreparedDocumentImages, normalizeArticleImageUrl, isSkippableGalleryImage, looksLikeImageUrl, sanitizeImageCaption, prepareDocumentImages, openDocumentImageLightbox, and openMarkdownImageLightbox
- * [POS]: Pure AST utility normalizing inline document images across RSS, Obsidian, BilingualArticleBody, HnReaderPane, external fulltext, and AI companion Markdown — promoting mixed-paragraph content images to standalone responsive blocks, stripping fixed pixel dimensions that cause overflow/clipping, and bridging every image to the unified MediaLightbox with gallery paging
+ * [INPUT]: TextView 提供正文图片和链接。articleInk 校验字色。socialMeta 处理图片代理。wechatLinks 解包原文跳转。
+ * [OUTPUT]: 正文和灯箱共用原图。原图按栏宽显示，保留加载中的点击区域。保留普通链接、装饰图片和缩图到原图的映射。
+ * [POS]: RSS、剪藏、双语正文和助理 Markdown 共用的图片归一化与灯箱入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -14,10 +14,16 @@ import {
 import { articleInk, type ReadingColors } from "./articleInk";
 import { openImageLightbox } from "../store/appStore";
 import { resolveSocialMediaUrl } from "./socialMeta";
+import {
+  WECHAT_OPEN_IN_BROWSER_LABEL,
+  isWechatMobileOpenText,
+  unwrapWechatLinkProxyUrl,
+} from "./wechatLinks";
 
 export interface ArticleImageItem {
   src: string;
   caption?: string | null;
+  thumbnailSources?: string[];
 }
 
 export interface PreparedDocumentImages {
@@ -28,10 +34,8 @@ export interface PreparedDocumentImages {
 const SKIP_GALLERY_SRC_RE =
   /(?:spacer|pixel|tracking|1x1|favicon|twemoji|emoji\/|shields\.io|badgen\.net|\.svg(?:$|\?))/i;
 
-const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp)(?:$|\?|#)/i;
-
-const KNOWN_IMAGE_HOST_RE =
-  /(?:substackcdn\.com\/image|substack-post-media|pbs\.twimg\.com\/media|sinaimg\.cn|mmbiz\.qpic\.cn|zhimg\.com|miro\.medium\.com|i\.imgur\.com|wp-content\/uploads|raw\.githubusercontent\.com|user-images\.githubusercontent\.com|private-user-images\.githubusercontent\.com)/i;
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i;
+const AD_IMAGE_LINK_RE = /(?:^|[./_-])(?:ads?|beacons?|trackers?|doubleclick|googlesyndication|adservice)(?:[./_-]|$)/i;
 
 const GENERIC_CAPTION_RE =
   /^(?:image|img|photo|picture|pic|配图|X\s*配图|图片|cover|banner|avatar|\d+)$/i;
@@ -79,11 +83,20 @@ export function isSkippableGalleryImage(img: TextViewImage): boolean {
   return false;
 }
 
-/** Checks whether a link destination points directly to an image asset or CDN. */
-export function looksLikeImageUrl(url: string): boolean {
-  const clean = (url ?? "").trim();
-  if (!clean) return false;
-  return IMAGE_EXT_RE.test(clean) || KNOWN_IMAGE_HOST_RE.test(clean);
+// 只提升路径有明确图像扩展名的 HTTP(S) 链接。查询参数里的文件名不代表图像。
+function linkedImageSource(raw: string, baseUrl?: string | null): string {
+  const link = raw.trim().replace(/&amp;/gi, "&");
+  if (!link || link.startsWith("#") || link.startsWith("?")) return "";
+  try {
+    const base = baseUrl && /^https?:\/\//i.test(baseUrl) ? baseUrl : undefined;
+    const url = new URL(link.startsWith("//") && !base ? `https:${link}` : link, base);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
+        !IMAGE_EXT_RE.test(url.pathname) || AD_IMAGE_LINK_RE.test(url.hostname + url.pathname) ||
+        isSkippableGalleryImage({ src: url.href })) return "";
+    return normalizeArticleImageUrl(url.href);
+  } catch {
+    return "";
+  }
 }
 
 /** Filters generic placeholder alt/title strings into clean optional Lightbox captions. */
@@ -103,10 +116,7 @@ function isWhitespaceText(node: TextViewInline): boolean {
   return node.text.replace(/[\s\u00a0\u200b\u200c\u200d\ufeff]+/g, "") === "";
 }
 
-function extractSoleImageFromInlines(
-  content: TextViewInline[],
-  allowLink = false
-): (TextViewImage & { type: "image" }) | null {
+function extractSoleImageFromInlines(content: TextViewInline[]): (TextViewImage & { type: "image" }) | null {
   let found: (TextViewImage & { type: "image" }) | null = null;
   for (const child of content) {
     if (isWhitespaceText(child)) continue;
@@ -121,10 +131,9 @@ function extractSoleImageFromInlines(
         child.type === "emphasis" ||
         child.type === "underline" ||
         child.type === "small" ||
-        child.type === "highlight" ||
-        (allowLink && child.type === "link"))
+        child.type === "highlight")
     ) {
-      const inner = extractSoleImageFromInlines(child.content, allowLink);
+      const inner = extractSoleImageFromInlines(child.content);
       if (inner) {
         found = inner;
         continue;
@@ -135,22 +144,10 @@ function extractSoleImageFromInlines(
   return found;
 }
 
-function extractSoleImageFromLink(content: TextViewInline[]): (TextViewImage & { type: "image" }) | null {
-  return extractSoleImageFromInlines(content, false);
-}
-
-function hasSingleNonWhitespaceInline(inlines: TextViewInline[], targetIdx: number): boolean {
-  for (let i = 0; i < inlines.length; i++) {
-    if (i === targetIdx) continue;
-    if (!isWhitespaceText(inlines[i])) return false;
-  }
-  return true;
-}
-
 function stripBlockImageDimensions(
   img: TextViewImage & { type: "image" }
 ): TextViewImage & { type: "image" } {
-  if (img.width === undefined && img.height === undefined) return img;
+  if (img.height === undefined && (img.width === undefined || img.width === "100%")) return img;
   // Preserve compact explicit dimensions (e.g. small diagrams/QR codes <= 360pt)
   // that fit comfortably inside any reading column without overflow or layout shift.
   const smallWidth = typeof img.width === "number" && img.width > 0 && img.width <= 360;
@@ -199,8 +196,8 @@ function extractBlockContentImage(
   if (node.type === "image") {
     return isSkippableGalleryImage(node) ? null : node;
   }
-  if (node.type === "link" || isFormattingWrapper(node)) {
-    const sole = extractSoleImageFromInlines(node.content, true);
+  if (isFormattingWrapper(node)) {
+    const sole = extractSoleImageFromInlines(node.content);
     if (sole && !isSkippableGalleryImage(sole)) return sole;
   }
   return null;
@@ -272,9 +269,34 @@ function splitInlinesByBlockImages(inlines: TextViewInline[]): SplitInlineSegmen
   return segments;
 }
 
+function extractInlinePlainText(inlines: TextViewInline[]): string {
+  let out = "";
+  for (const node of inlines) {
+    if (node.type === "text") {
+      out += node.text;
+    } else if (node.type === "code") {
+      out += node.code;
+    } else if (
+      node.type === "link" ||
+      node.type === "strong" ||
+      node.type === "emphasis" ||
+      node.type === "strikethrough" ||
+      node.type === "underline" ||
+      node.type === "superscript" ||
+      node.type === "subscript" ||
+      node.type === "small" ||
+      node.type === "highlight" ||
+      node.type === "textStyle"
+    ) {
+      out += extractInlinePlainText(node.content);
+    }
+  }
+  return out;
+}
+
 /**
- * Rewrites image URLs across a TextViewDocument AST, unwraps standalone/image-linked `<img>`
- * wrappers so clicks open the unified Lightbox instead of jumping out to the browser,
+ * Rewrites image URLs across a TextViewDocument AST, replaces explicit image links with
+ * their full-size image, retains other links,
  * promotes mixed-paragraph content images to standalone responsive blocks without fixed
  * pixel overflow, and collects clean gallery items in reading order.
  */
@@ -284,30 +306,37 @@ export function prepareDocumentImages(
 ): PreparedDocumentImages {
   let resolveInk: ReturnType<typeof articleInk> | undefined;
   const baseUrl = opts?.baseUrl ?? null;
-  const images: ArticleImageItem[] = [];
-  const seenSrc = new Set<string>();
+  const images = new Map<string, ArticleImageItem>();
 
-  function collectImage(img: TextViewImage): TextViewImage {
+  function collectImage(img: TextViewImage, linkedSrc?: string): TextViewImage {
     const normalizedSrc = normalizeArticleImageUrl(img.src, baseUrl);
-    const nextImg: TextViewImage =
+    let nextImg =
       normalizedSrc && normalizedSrc !== img.src ? { ...img, src: normalizedSrc } : img;
-
-    if (!isSkippableGalleryImage(nextImg) && nextImg.src && !seenSrc.has(nextImg.src)) {
-      seenSrc.add(nextImg.src);
-      images.push({
+    const originalSrc = linkedSrc !== nextImg.src ? linkedSrc : undefined;
+    if (originalSrc) {
+      // 原图按栏宽显示。NSH 读取固有尺寸前仍需保留可点区域。
+      const { width: _w, height: _h, ...rest } = nextImg;
+      nextImg = { ...rest, src: originalSrc, width: "100%" };
+    }
+    if (!isSkippableGalleryImage(nextImg) && nextImg.src) {
+      const entry: ArticleImageItem = images.get(nextImg.src) ?? {
         src: nextImg.src,
         caption: sanitizeImageCaption(nextImg),
-      });
+      };
+      if (originalSrc && normalizedSrc) {
+        const thumbnailSources = entry.thumbnailSources ??= [];
+        if (!thumbnailSources.includes(normalizedSrc)) thumbnailSources.push(normalizedSrc);
+      }
+      images.set(nextImg.src, entry);
     }
     return nextImg;
   }
 
-  function mapInlines(inlines: TextViewInline[], allowUnwrapStandalone: boolean, inheritInk = false): TextViewInline[] {
+  function mapInlines(inlines: TextViewInline[], inheritInk = false): TextViewInline[] {
     let changed = false;
     const out: TextViewInline[] = [];
 
-    for (let i = 0; i < inlines.length; i++) {
-      const node = inlines[i];
+    for (const node of inlines) {
       if (node.type === "image") {
         const nextImg = collectImage(node);
         if (nextImg !== node) {
@@ -320,25 +349,30 @@ export function prepareDocumentImages(
       }
 
       if (node.type === "link") {
-        const soleImg = extractSoleImageFromLink(node.content);
+        const soleImg = extractSoleImageFromInlines(node.content);
         if (soleImg) {
-          const normalizedHref = normalizeArticleImageUrl(node.url, baseUrl);
           const candidateSrc = normalizeArticleImageUrl(soleImg.src, baseUrl);
           const candidateCheck: TextViewImage = { ...soleImg, src: candidateSrc };
-          const isStandalone =
-            allowUnwrapStandalone && hasSingleNonWhitespaceInline(inlines, i);
-          if (
-            !isSkippableGalleryImage(candidateCheck) &&
-            (looksLikeImageUrl(normalizedHref) || looksLikeImageUrl(node.url) || isStandalone)
-          ) {
-            const collected = collectImage(soleImg);
+          const originalSrc = !isSkippableGalleryImage(soleImg) && !isSkippableGalleryImage(candidateCheck)
+            && linkedImageSource(node.url, baseUrl);
+          if (originalSrc) {
+            const collected = collectImage(soleImg, originalSrc);
             changed = true;
             out.push({ type: "image", ...collected });
             continue;
           }
         }
 
-        const nextContent = mapInlines(node.content, false, true);
+        const nextContent = mapInlines(node.content, true);
+        const unwrappedUrl = unwrapWechatLinkProxyUrl(node.url, baseUrl);
+        if (unwrappedUrl) {
+          const rewrittenContent = isWechatMobileOpenText(extractInlinePlainText(nextContent))
+            ? [{ type: "text" as const, text: WECHAT_OPEN_IN_BROWSER_LABEL }]
+            : nextContent;
+          changed = true;
+          out.push({ ...node, url: unwrappedUrl, content: rewrittenContent });
+          continue;
+        }
         if (nextContent !== node.content) {
           changed = true;
           out.push({ ...node, content: nextContent });
@@ -360,7 +394,7 @@ export function prepareDocumentImages(
         node.type === "textStyle"
       ) {
         // 链接和实色标记由 NSH 自行配色。只校验发布者的字色，保留粗体与文本位置。
-        const nextContent = mapInlines(node.content, false, inheritInk || node.type === "highlight");
+        const nextContent = mapInlines(node.content, inheritInk || node.type === "highlight");
         if (node.type === "textStyle" && node.color && opts?.colors) {
           const color = inheritInk ? undefined : (resolveInk ??= articleInk(opts.colors))(node.color);
           if (color !== node.color) {
@@ -391,7 +425,7 @@ export function prepareDocumentImages(
     for (const block of blocks) {
       switch (block.type) {
         case "paragraph": {
-          const nextContent = mapInlines(block.content, true);
+          const nextContent = mapInlines(block.content);
           if (hasAnyBlockContentImage(nextContent)) {
             const segments = splitInlinesByBlockImages(nextContent);
             if (segments.length > 0) {
@@ -422,7 +456,7 @@ export function prepareDocumentImages(
           break;
         }
         case "heading": {
-          const nextContent = mapInlines(block.content, false);
+          const nextContent = mapInlines(block.content);
           if (nextContent !== block.content) {
             changed = true;
             nextBlocks.push({ ...block, content: nextContent });
@@ -460,7 +494,7 @@ export function prepareDocumentImages(
           break;
         }
         case "details": {
-          const nextSummary = mapInlines(block.summary, false);
+          const nextSummary = mapInlines(block.summary);
           const nextChildren = mapBlocks(block.children);
           if (nextSummary !== block.summary || nextChildren !== block.children) {
             changed = true;
@@ -473,8 +507,8 @@ export function prepareDocumentImages(
         case "table": {
           let tableChanged = false;
           const normalizeCellInlines = (cellContent: TextViewInline[]): TextViewInline[] => {
-            const mapped = mapInlines(cellContent, true);
-            const soleImg = extractSoleImageFromInlines(mapped, true);
+            const mapped = mapInlines(cellContent);
+            const soleImg = extractSoleImageFromInlines(mapped);
             if (soleImg && !isSkippableGalleryImage(soleImg)) {
               const clean = stripBlockImageDimensions(soleImg);
               if (mapped.length !== 1 || mapped[0] !== clean) {
@@ -511,7 +545,7 @@ export function prepareDocumentImages(
         }
         case "custom": {
           const nextChildren = block.children ? mapBlocks(block.children) : undefined;
-          const nextContent = block.content ? mapInlines(block.content, false) : undefined;
+          const nextContent = block.content ? mapInlines(block.content) : undefined;
           if (nextChildren !== block.children || nextContent !== block.content) {
             changed = true;
             nextBlocks.push({ ...block, children: nextChildren, content: nextContent });
@@ -545,7 +579,7 @@ export function prepareDocumentImages(
       ? { ...doc, blocks: nextBlocks, footnotes: nextFootnotes }
       : doc;
 
-  return { doc: nextDoc, images };
+  return { doc: nextDoc, images: [...images.values()] };
 }
 
 /** Opens the unified MediaLightbox at the clicked image within the prepared document gallery. */
@@ -556,9 +590,9 @@ export function openDocumentImageLightbox(
 ): void {
   const rawClicked = (clickedSrc ?? "").trim();
   const normalized = normalizeArticleImageUrl(rawClicked, originUrl);
-  const idx = images.findIndex(
-    (item) => item.src === rawClicked || (normalized !== "" && item.src === normalized)
-  );
+  const matches = (src: string) => src === rawClicked || (normalized !== "" && src === normalized);
+  const direct = images.findIndex((item) => matches(item.src));
+  const idx = direct >= 0 ? direct : images.findIndex((item) => item.thumbnailSources?.some(matches));
   if (idx >= 0) {
     openImageLightbox(
       images.map((item) => item.src),

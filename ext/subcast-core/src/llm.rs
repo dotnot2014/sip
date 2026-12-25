@@ -1,5 +1,5 @@
 //! [INPUT]: Provider 指定服务地址、模型和思考模式。net 提供 HTTP 客户端。
-//! [OUTPUT]: 读取模型凭据，发送对话请求，解析流式增量与最终回复。
+//! [OUTPUT]: chat_with_images 只给本轮问题附图。读取模型凭据，发送对话请求，解析流式增量与最终回复。
 //! [POS]: 通用模型传输层。按官方域名与模型名限制 Index 翻译输出。截断时拒绝交付。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //!
@@ -465,8 +465,48 @@ pub async fn chat(
 /// Streams one reply with reasoning/thinking control (`thinking_mode`: `"off" | "auto" | "high"`),
 /// raising output budgets for reasoning models, stepping down caps on HTTP 400/422, and retrying if hidden
 /// thinking still consumes all output tokens.
+#[derive(Clone, Copy)]
+enum ImageWire { Chat, Responses, Anthropic }
+
+// 只改写出站副本。历史消息与重试输入始终保存原文。
+fn attach_images(turns: &mut Value, images: &[String], wire: ImageWire) -> Result<()> {
+    if images.is_empty() { return Ok(()); }
+    let last = turns.as_array_mut().and_then(|rows| rows.last_mut())
+        .filter(|row| row["role"] == "user")
+        .ok_or_else(|| anyhow!("图片必须随本轮问题发送"))?;
+    let kind = if matches!(wire, ImageWire::Responses) { "input_text" } else { "text" };
+    let mut parts = vec![json!({"type":kind, "text":last["content"]})];
+    for data in images {
+        parts.push(match wire {
+            ImageWire::Chat => json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{data}")}}),
+            ImageWire::Responses => json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{data}")}),
+            ImageWire::Anthropic => json!({"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":data}}),
+        });
+    }
+    last["content"] = Value::Array(parts);
+    Ok(())
+}
+
+#[test]
+fn article_vision_only_attaches_to_the_current_turn() {
+    for (wire, kind) in [(ImageWire::Chat,"image_url"),(ImageWire::Responses,"input_image"),(ImageWire::Anthropic,"image")] {
+        let mut rows = json!([{"role":"user","content":"旧问题"},{"role":"user","content":"新问题"}]);
+        let original = rows.clone();
+        attach_images(&mut rows, &[], wire).unwrap();
+        assert_eq!(rows, original);
+        attach_images(&mut rows, &["YWJj".into(),"ZGVm".into()], wire).unwrap();
+        assert_eq!(rows[0], original[0]);
+        let parts = &rows[1]["content"];
+        assert_eq!(parts[0]["text"], "新问题");
+        assert_eq!(parts[1]["type"], kind);
+        assert!(parts[1].to_string().contains("YWJj"));
+        assert!(parts[2].to_string().contains("ZGVm"));
+    }
+}
+
 async fn chat_chatgpt_siwc(
     p: &Provider,
+    images: &[String],
     system: &str,
     messages: &[Message],
     thinking_mode: &str,
@@ -492,7 +532,8 @@ async fn chat_chatgpt_siwc(
     } else {
         raw_model
     };
-    let body = crate::oauth::build_chatgpt_responses_body(model, system, messages, effort);
+    let mut body = crate::oauth::build_chatgpt_responses_body(model, system, messages, effort);
+    attach_images(&mut body["input"], images, ImageWire::Responses)?;
     let base = p.base_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "https://api.openai.com/v1" } else { base };
     let url = format!("{base}/responses");
@@ -587,10 +628,24 @@ pub async fn chat_with_thinking(
     json_mode: bool,
     thinking_mode: &str,
     cancel: &AtomicBool,
+    on_delta: impl FnMut(&str),
+) -> Result<String> {
+    chat_with_images(p, &[], system, messages, max_tokens, json_mode, thinking_mode, cancel, on_delta).await
+}
+
+pub async fn chat_with_images(
+    p: &Provider,
+    images: &[String],
+    system: &str,
+    messages: &[Message],
+    max_tokens: u32,
+    json_mode: bool,
+    thinking_mode: &str,
+    cancel: &AtomicBool,
     mut on_delta: impl FnMut(&str),
 ) -> Result<String> {
     if p.protocol == "chatgpt-siwc" || p.id == "chatgpt" {
-        let mut last_err = match chat_chatgpt_siwc(p, system, messages, thinking_mode, cancel, &mut on_delta).await {
+        let mut last_err = match chat_chatgpt_siwc(p, images, system, messages, thinking_mode, cancel, &mut on_delta).await {
             Ok(out) => return Ok(out),
             Err(err) => err,
         };
@@ -608,7 +663,7 @@ pub async fn chat_with_thinking(
                 }
                 let mut fallback = p.clone();
                 fallback.model = cand.into();
-                match chat_chatgpt_siwc(&fallback, system, messages, thinking_mode, cancel, &mut on_delta).await {
+                match chat_chatgpt_siwc(&fallback, images, system, messages, thinking_mode, cancel, &mut on_delta).await {
                     Ok(out) => return Ok(out),
                     Err(err) => {
                         let keep_trying = is_unsupported(&err);
@@ -666,6 +721,7 @@ pub async fn chat_with_thinking(
                     "messages": msgs,
                     "stream": true
                 });
+                attach_images(&mut body["messages"], images, ImageWire::Anthropic)?;
                 if let Some(tb) = anthropic_thinking_budget {
                     body["thinking"] = json!({ "type": "enabled", "budget_tokens": tb });
                 }
@@ -683,6 +739,7 @@ pub async fn chat_with_thinking(
                 );
                 let effective_model = crate::settings::normalize_model_id(&p.id, &p.base_url, &p.model);
                 let mut body = json!({ "model": effective_model, "messages": msgs, "stream": true });
+                attach_images(&mut body["messages"], images, ImageWire::Chat)?;
                 if stream_usage {
                     body["stream_options"] = json!({ "include_usage": true });
                 }

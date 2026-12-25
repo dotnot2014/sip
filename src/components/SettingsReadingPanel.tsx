@@ -1,6 +1,6 @@
 /**
- * [INPUT]: ReadingTabSettings 分别提供文章与音视频开关。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报与知识卡片。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。SubtitleStyleEditor 提供字幕配色与实时预览舞台。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, bookStore, Icons, SettingsSegmentedTabs, SettingsSwitchRow, SipSegmentedControl, SipButton
- * [OUTPUT]: 注册 reading-progress、article-tabs、media-tabs、prefetch、bilingual、subtitles、selection、poster 锚点。exports SettingsReadingSection with 4 segmented sub-tabs (正文与布局 / 双语与翻译 / 音视频字幕 / 选文与导出)
+ * [INPUT]: BookLookupSettings 区分双击查词和选文翻译。ReadingTabSettings 分别提供文章与音视频开关。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报与知识卡片。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。SubtitleStyleEditor 提供字幕配色与实时预览舞台。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, bookStore, Icons, SettingsSegmentedTabs, SettingsSwitchRow, SipSegmentedControl, SipButton
+ * [OUTPUT]: 注册 reading-progress、article-tabs、media-tabs、prefetch、bilingual、book-lookup、subtitles、selection、poster 锚点。exports SettingsReadingSection with 4 segmented sub-tabs (正文与布局 / 双语与翻译 / 音视频字幕 / 选文与导出)
  * [POS]: 设置 › 阅读与输出（原「阅读、双语与输出」），全局剪藏快捷键已收归「快捷键」页统一管理。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,7 +8,6 @@ import { computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
-  invalidateTranslatedTitles,
   notify,
   settingsSubTab,
   sipSettings,
@@ -48,6 +47,7 @@ import {
   SlidersHorizontal,
   Subtitles,
 } from "./Icons";
+import { BookLookupSettings } from "./BookLookupSettings";
 import { ReadingProgressSettings } from "./ReadingProgressSettings";
 import { ArticleTabSettings, MediaTabSettings } from "./ReadingTabSettings";
 import { SelectionSettings } from "./SelectionTools";
@@ -70,24 +70,6 @@ const CARD_RATIO_OPTIONS = [
   { id: "1:1" as const, label: "1:1 方图", testID: "settings-card-ratio-1:1" },
   { id: "16:9" as const, label: "16:9 横版", testID: "settings-card-ratio-16:9" },
   { id: "9:16" as const, label: "9:16 长图", testID: "settings-card-ratio-9:16" },
-];
-
-const TRANSLATE_ENGINE_OPTIONS = [
-  ["auto", "智能切换"],
-  ["bilibili", "B 站翻译"],
-  ["microsoft", "微软翻译"],
-  ["google", "Google 翻译"],
-  ["google2", "Google2"],
-  ["yandex", "Yandex"],
-  ["deepl", "DeepL 免费"],
-  ["ai", "AI 语境翻译"],
-] as const;
-
-const TRANSLATE_TARGET_OPTIONS = [
-  { id: "zh-CN" as const, label: "简体中文" },
-  { id: "zh-TW" as const, label: "繁體中文" },
-  { id: "en" as const, label: "English" },
-  { id: "ja" as const, label: "日本語" },
 ];
 
 export function SettingsReadingSection() {
@@ -618,54 +600,7 @@ export function SettingsReadingSection() {
               </View>
             </View>
 
-            <View class="pt-3 border-t border-border gap-2">
-              <Text class="text-[12.5px] font-medium text-foreground">划词与免费翻译引擎</Text>
-              <View class="flex-row flex-wrap gap-1.5">
-                {TRANSLATE_ENGINE_OPTIONS.map(([id, lbl]) => {
-                  const active = () => bookAppearance().translateEngine === id;
-                  return (
-                    <View
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      onPress={() => {
-                        void updateBookAppearance({ translateEngine: id });
-                        if (id !== "ai") {
-                          void sipApi
-                            .saveSettings({ subcast: { freeTranslateEngine: id } })
-                            .then(() => invalidateTranslatedTitles())
-                            .catch(() => {});
-                        }
-                      }}
-                      class={
-                        active()
-                          ? "rounded-lg border border-sip-dot/28 bg-sip-dot/[0.08] px-2.5 py-1.5 active:opacity-75"
-                          : "rounded-lg border border-border bg-sidebar/60 hover:bg-accent px-2.5 py-1.5 active:opacity-75"
-                      }
-                    >
-                      <Text
-                        class={
-                          active()
-                            ? "text-[11.5px] font-medium text-foreground"
-                            : "text-[11.5px] text-muted-foreground"
-                        }
-                      >
-                        {lbl}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View class="flex-row flex-wrap items-center justify-between gap-2 pt-3 border-t border-border">
-              <Text class="text-[12.5px] font-medium text-foreground">划词目标语言</Text>
-              <SipSegmentedControl<string>
-                size="xs"
-                options={TRANSLATE_TARGET_OPTIONS}
-                value={() => bookAppearance().translateTo}
-                onChange={(translateTo) => void updateBookAppearance({ translateTo })}
-              />
-            </View>
+            <BookLookupSettings />
           </View>
         </View>
       </If>

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Windows 通过 windows_reader 读取动态页面。depends on src/macos_cookies.m C ABI on macOS, src/windows_cookies.rs (WebView2) on Windows, and serde/serde_json
- * [OUTPUT]: 独立登录窗的操作由会话编号绑定。无原生登录窗时返回空地址。回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, is_reddit_login_or_auth_url, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
+ * [OUTPUT]: Pinterest 只判断本地会话标记。退出只清理 Pinterest 域。独立登录窗的操作由会话编号绑定。无原生登录窗时返回空地址。回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, is_reddit_login_or_auth_url, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
  * [POS]: Native cross-platform WebView cookie bridge in ext/sip-native (WKWebView on macOS, WebView2 on Windows) powering one-click in-app X/Weibo/Jike/Zhihu/Xiaohongshu/Wechat/Reddit/YouTube/Bilibili/TED login without DevTools or Keychain prompts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -376,6 +376,7 @@ pub fn read_all_wk_cookies() -> Vec<WkCookieItem> {
 
 pub fn clear_platform_wk_cookies(platform: &str) -> i32 {
     match platform {
+        "pinterest" => ffi::clear_domains("pinterest.com"),
         "x" => ffi::clear_domains("x.com,twitter.com"),
         "weibo" => ffi::clear_domains("weibo.cn,weibo.com,sina.com.cn"),
         "jike" => ffi::clear_domains("okjike.com,ruguoapp.com"),
@@ -753,6 +754,13 @@ fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
+// -- Pinterest 只在原生窗口使用会话。状态不代表服务端授权。 --
+pub(crate) fn has_pinterest_session(cookies: &[WkCookieItem]) -> bool {
+    let domains = &["pinterest.com"];
+    pick_cookie(cookies, "_auth", domains) == Some("1")
+        && pick_cookie(cookies, "_pinterest_sess", domains).is_some()
+}
+
 /// Returns true iff Sip's shared WKWebView cookie store holds an active YouTube login session.
 pub fn has_youtube_login_cookies(cookies: &[WkCookieItem]) -> bool {
     let now = now_unix_secs();
@@ -990,6 +998,20 @@ mod tests {
             http_only,
             secure: true,
         }
+    }
+
+    #[test]
+    fn pinterest_session_requires_active_first_party_markers() {
+        let mut cookies = vec![mk("_pinterest_sess", "sample", ".pinterest.com", true)];
+        assert!(!has_pinterest_session(&cookies));
+        cookies.push(mk("_auth", "1", "notpinterest.com", false));
+        assert!(!has_pinterest_session(&cookies));
+        cookies.push(mk("_auth", "0", ".pinterest.com", false));
+        assert!(!has_pinterest_session(&cookies));
+        cookies[2].value = "1".into();
+        assert!(has_pinterest_session(&cookies));
+        cookies[0].expires = 1;
+        assert!(!has_pinterest_session(&cookies));
     }
 
     #[test]

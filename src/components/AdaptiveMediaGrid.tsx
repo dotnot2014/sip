@@ -1,6 +1,6 @@
 /**
  * [INPUT]: socialMeta 解析图片地址。mediaContextMenu 生成图片菜单。gallery 提供本地化文案。
- * [OUTPUT]: AdaptiveMediaGrid 按图片比例排列单图、长图和多图。加载失败的图片可单独重试。
+ * [OUTPUT]: Pinterest 大图失败后先试公开源缩略图。AdaptiveMediaGrid 按图片比例排列单图、长图和多图。加载失败的图片可单独重试。
  * [POS]: 文章、动态和引用共用。图片尺寸跨页面复用，失败状态仅在当前图片内保存。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,7 +8,7 @@ import { Image, signal, Text, View } from "nsh";
 import { t } from "../utils/i18n";
 import { Ico, RefreshCw } from "./Icons";
 import { showImageContextMenu } from "../utils/mediaContextMenu";
-import { resolveSocialMediaUrl } from "../utils/socialMeta";
+import { pinterestThumbnail, resolveSocialMediaUrl } from "../utils/socialMeta";
 
 const imageRatioCache = new Map<string, number>();
 const MAX_IMAGE_RATIO_CACHE = 2000;
@@ -64,7 +64,11 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
     single?: boolean; width?: number; long?: boolean;
   }) {
     const failed = signal<string | null>(null);
-    const source = () => resolveSocialMediaUrl(p.url, "image");
+    const fallback = signal("");
+    const source = () => {
+      const src = resolveSocialMediaUrl(p.url, "image");
+      return fallback() === src ? (pinterestThumbnail(src) ?? src) : src;
+    };
     const retry = () => failed() === source();
     const fit = () => {
       if (p.long) return "cover";
@@ -76,7 +80,7 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
         testID={props.testID}
         accessibilityLabel={retry() ? `${t("gallery.unavailable")} · ${t("gallery.retry")}` : t("gallery.open", { n: p.idx + 1 })}
         onPress={() => {
-          if (retry()) failed.set(null);
+          if (retry()) { fallback.set(""); failed.set(null); }
           else props.onOpen(p.idx);
         }}
         onContextMenu={(e) =>
@@ -97,7 +101,11 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
           <Image
             src={source()}
             onLoad={(e) => recordLoad(p.url, e)}
-            onError={() => failed.set(source())}
+            onError={() => {
+              const src = source();
+              if (pinterestThumbnail(src)) fallback.set(src);
+              else failed.set(src);
+            }}
             style={{ width: "100%", height: "100%", objectFit: fit(), objectPosition: p.long ? "top" : undefined }}
           />
         }>

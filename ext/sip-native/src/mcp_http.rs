@@ -1,12 +1,13 @@
 /**
  * [INPUT]: mcp_server 提供本机监听器、鉴权规则和 JSON-RPC 分派。Hyper 负责 HTTP/1 消息边界。
- * [OUTPUT]: 视频链接剪藏跳过网页正文抽取，交给音视频库。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
+ * [OUTPUT]: 视频链接剪藏跳过网页正文抽取，交给音视频库。将剪藏的范围判断交给 web_clipper。将已解析的浏览器请求交给 browser_api。本机语音、划线换译与打开练习要求写权限。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
  * [POS]: MCP、剪藏和书签共享本机 HTTP 服务。解析与读写鉴权按请求执行。连接结束时先关闭发送端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::{
     McpAuthScope, PREFERRED_MCP_PORT, PersistedMcpTokens, allowed_cors_origin, get_mcp_info,
-    handle_mcp_jsonrpc_with_scope, is_official_clipper_autopair, query_param, resolve_auth_scope,
+    handle_mcp_jsonrpc_with_scope, is_official_clipper_autopair, is_sip_extension_autopair,
+    query_param, resolve_auth_scope,
 };
 use crate::{diagnostics::SipErrorCode, state::SipState};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -32,6 +33,10 @@ use tokio::{
     net::TcpStream,
     time::timeout,
 };
+
+#[path = "browser_api/mod.rs"]
+mod browser_api;
+use browser_api::{EXT_CAPABILITIES, EXT_PROTOCOL};
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,7 +64,7 @@ fn cors(reply: &mut Reply, origin: &str) {
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
     }
     headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, header::HeaderValue::from_static(
-        "Content-Type, Authorization, X-Qiaomu-Clipper, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
+        "Content-Type, Authorization, X-Qiaomu-Clipper, X-Sip-Extension, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
     ));
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -195,6 +200,7 @@ impl Endpoint {
         let origin = field(&parts.headers, "origin");
         let authorization = field(&parts.headers, "authorization");
         let clipper_header = field(&parts.headers, "x-qiaomu-clipper");
+        let sip_ext_header = field(&parts.headers, "x-sip-extension");
         if method == "OPTIONS" {
             let mut reply = empty(StatusCode::NO_CONTENT);
             reply.headers_mut().insert(
@@ -205,6 +211,30 @@ impl Endpoint {
         }
         if path == "/health" {
             return json_reply(StatusCode::OK, json!({ "ok": true, "server": "sip-mcp" }));
+        }
+        if method == "POST" && path == "/api/ext/auto-pair" {
+            if !is_sip_extension_autopair(origin, sip_ext_header) {
+                return json_reply(
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "ok": false,
+                        "error": "Forbidden: auto-pair is restricted to browser extensions with X-Sip-Extension: 1"
+                    }),
+                );
+            }
+            let port = get_mcp_info().map(|i| i.port).unwrap_or(PREFERRED_MCP_PORT);
+            return json_reply(
+                StatusCode::OK,
+                json!({
+                    "ok": true,
+                    "app": "Sip",
+                    "version": crate::APP_VERSION,
+                    "url": format!("http://127.0.0.1:{port}"),
+                    "token": self.tokens.write_token,
+                    "protocolVersion": EXT_PROTOCOL,
+                    "capabilities": EXT_CAPABILITIES,
+                }),
+            );
         }
         if method == "POST" && path == "/api/clip/auto-pair" {
             if !is_official_clipper_autopair(origin, clipper_header) {
@@ -265,12 +295,33 @@ impl Endpoint {
                 }),
             );
         }
+        if path.starts_with("/api/ext/") {
+            return browser_api::dispatch(&self.state, method, path, target, body).await;
+        }
         clipper(&self.state, method, path, target, body).await
     }
 }
 
 pub(super) fn requires_write(path: &str) -> bool {
-    path.starts_with("/api/x-bookmarks/") || path.starts_with("/api/clip/")
+    path.starts_with("/api/ext/voice/")
+        || path.starts_with("/api/x-bookmarks/")
+        || path.starts_with("/api/clip/")
+        || matches!(
+            path,
+            "/api/ext/vocab/add"
+                | "/api/ext/vocab/familiarity"
+                | "/api/ext/vocab/rate"
+                | "/api/ext/vocab/known"
+                | "/api/ext/highlight/add"
+                | "/api/ext/clip/open"
+                | "/api/ext/highlight/update"
+                | "/api/ext/highlight/translation"
+                | "/api/ext/highlight/practice"
+                | "/api/ext/highlight/delete"
+                | "/api/ext/pdf/import-url"
+                | "/api/ext/media/transcribe-url"
+                | "/api/ext/export/epub"
+        )
 }
 
 async fn rpc(
@@ -344,48 +395,11 @@ async fn clipper(
     if method == "POST" && (path_only == "/api/clip/ingest" || path_only == "/api/clip/html") {
         let (status, reply) = match serde_json::from_slice::<Value>(body_bytes) {
             Ok(mut v) => {
-                // 仅有 HTML 时复用正文抽取器。
-                let has_md = v
-                    .get("markdown")
-                    .and_then(Value::as_str)
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
-                let raw_html = v
-                    .get("html")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_default();
-                let url_str = v
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_default();
-                if !has_md
-                    && !raw_html.trim().is_empty()
-                    && !url_str.trim().is_empty()
-                    && !crate::web_clipper::is_clip_media_url(&url_str)
-                {
-                    match crate::readability::extract_from_html(&raw_html, &url_str) {
-                        Ok(ext) => {
-                            if let Some(obj) = v.as_object_mut() {
-                                obj.entry("title".to_string())
-                                    .or_insert_with(|| json!(ext.title));
-                                obj.insert("markdown".to_string(), json!(ext.content_markdown));
-                                obj.entry("author".to_string())
-                                    .or_insert_with(|| json!(ext.byline));
-                                obj.entry("siteName".to_string())
-                                    .or_insert_with(|| json!(ext.site_name));
-                                obj.entry("excerpt".to_string())
-                                    .or_insert_with(|| json!(ext.excerpt));
-                            }
-                        }
-                        Err(e) => {
-                            return json_reply(
-                                StatusCode::BAD_REQUEST,
-                                json!({ "ok": false, "error": e.to_string() }),
-                            );
-                        }
-                    }
+                if let Err(e) = crate::web_clipper::prepare_clip_html(&mut v) {
+                    return json_reply(
+                        StatusCode::BAD_REQUEST,
+                        json!({ "ok": false, "error": e.to_string() }),
+                    );
                 }
                 match crate::web_clipper::ingest_clipped_document(state, &v).await {
                     Ok(res) => (StatusCode::OK, res),
@@ -551,118 +565,5 @@ pub(super) async fn probe(port: u16, token: &str) -> anyhow::Result<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::net::TcpListener;
-
-    #[test]
-    fn mcp_keeps_http_connections_but_not_the_previous_requests_permissions() -> anyhow::Result<()>
-    {
-        let state = SipState::global()?;
-        let activity = Arc::new(Activity::default());
-        let endpoint = Arc::new(Endpoint {
-            activity: Arc::clone(&activity),
-            state: state.clone(),
-            tokens: PersistedMcpTokens {
-                write_token: "write".into(),
-                read_token: "read".into(),
-            },
-            legacy_token: String::new(),
-        });
-        state.rt.block_on(async move {
-            let listener = TcpListener::bind("127.0.0.1:0").await?;
-            let port = listener.local_addr()?.port();
-            let accepted = Arc::new(AtomicUsize::new(0));
-            let counter = Arc::clone(&accepted);
-            let listener_task = tokio::spawn(async move {
-                while let Ok((socket, _)) = listener.accept().await {
-                    counter.fetch_add(1, Ordering::Relaxed);
-                    tokio::spawn(Arc::clone(&endpoint).serve(socket));
-                }
-            });
-            let result = timeout(Duration::from_secs(15), run_checks(port, &accepted)).await;
-            listener_task.abort();
-            result??;
-            assert_eq!(activity.posts.load(Relaxed), 7);
-            assert_eq!(activity.initialize.load(Relaxed), 1);
-            assert_eq!(activity.tools_list.load(Relaxed), 1);
-            assert_eq!(activity.unauthorized.load(Relaxed), 1);
-            assert_eq!(activity.incomplete.load(Relaxed), 1);
-            assert_eq!(activity.invalid_json.load(Relaxed), 1);
-            assert!(!activity.summary().contains("DEMO_PRIVATE"));
-            Ok(())
-        })
-    }
-
-    async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
-        assert!(probe(port, "read").await? > 0);
-        assert!(probe(port, "write").await? > 0);
-        let base = format!("http://127.0.0.1:{port}");
-        let client = reqwest::Client::builder().no_proxy().build()?;
-        let request = || {
-            client
-                .post(format!("{base}/mcp"))
-                .json(&json!({"id":3,"jsonrpc":"2.0","method":"ping"}))
-        };
-        let ok = request().bearer_auth("write").send().await?;
-        let connection = accepted.load(Ordering::Relaxed);
-        assert_eq!(ok.status(), StatusCode::OK);
-        assert_eq!(ok.json::<Value>().await?["id"], 3);
-        let unauthed = request().send().await?;
-        assert_eq!(unauthed.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(connection, accepted.load(Ordering::Relaxed));
-        assert!(unauthed.json::<Value>().await?["error"].is_string());
-        let clip = client
-            .get(format!("{base}/api/clip/handshake"))
-            .bearer_auth("read")
-            .send()
-            .await?;
-        assert_eq!(clip.status(), StatusCode::FORBIDDEN);
-        let options = client
-            .request(reqwest::Method::OPTIONS, format!("{base}/mcp"))
-            .send()
-            .await?;
-        assert_eq!(options.status(), StatusCode::NO_CONTENT);
-        assert!(
-            options.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
-                .to_str()?
-                .contains("MCP-Protocol-Version")
-        );
-        let get = client.get(format!("{base}/mcp?token=read")).send().await?;
-        assert_eq!(get.status(), StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(get.headers()[header::ALLOW], "POST, OPTIONS");
-        let too_large = client
-            .post(format!("{base}/mcp"))
-            .bearer_auth("write")
-            .body(reqwest::Body::wrap_stream(
-                Full::new(Bytes::from(vec![b' '; MAX_BODY + 1])).into_data_stream(),
-            ))
-            .send()
-            .await?;
-        assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        let invalid = client
-            .post(format!("{base}/mcp"))
-            .bearer_auth("read")
-            .body("DEMO_PRIVATE")
-            .send()
-            .await?
-            .json::<Value>()
-            .await?;
-        assert_eq!(invalid["error"]["code"], -32700);
-        for method in ["initialize", "tools/list"] {
-            let response = client
-                .post(format!("{base}/mcp"))
-                .bearer_auth("read")
-                .json(&json!({"id":4,"jsonrpc":"2.0","method":method}))
-                .send()
-                .await?;
-            assert_eq!(response.status(), StatusCode::OK);
-        }
-        assert_eq!(
-            request().bearer_auth("read").send().await?.status(),
-            StatusCode::OK
-        );
-        Ok(())
-    }
-}
+#[path = "mcp_http_tests.rs"]
+mod tests;

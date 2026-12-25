@@ -1,23 +1,34 @@
 /**
  * [INPUT]: appStore 提供分组顺序、跨模态订阅索引和修改操作。sipApi 把顺序写入书库。
- * [OUTPUT]: FeedGroups 编辑分组。SubscriptionMark 用首字占位，原生头像加载完成后覆盖。SubscriptionActionDialog 提供全类型统一重命名、新建分组（轻量单输入框）与新建分组并移入弹窗。导出 openSubscriptionManager 与预设状态供侧栏/命令面板直达订阅整理台。
+ * [OUTPUT]: FeedGroups 编辑两级分组（父级选择器、`父/子` 语法糖、同级排序、删除自动提升子分组）。SubscriptionMark 用首字占位，原生头像加载完成后覆盖。SubscriptionActionDialog 提供全类型统一重命名、新建分组/子分组与新建分组并移入弹窗。导出 openSubscriptionManager 与预设状态供侧栏/命令面板直达订阅整理台。
  * [POS]: 设置页和侧栏弹窗共用。排序不改变分组成员。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
   createFeedFolder,
   deleteFeedFolder,
   feedFolders,
+  folderParents,
   groupIndex,
   moveObsidianSourceToFolder,
   renameFeedFolder,
+  setFeedFolderParent,
   updateMediaShowMeta,
   updatePersonalFeedMeta,
   updateQiaomuSourceMeta,
 } from "../store/appStore";
+import {
+  flattenFoldersHierarchical,
+  getChildFolders,
+  getFolderParent,
+  getTopLevelFolders,
+  hasChildFolders,
+  parseSlashFolderInput,
+} from "../utils/folderTree";
 import { ChevronDown, ChevronUp, Folder, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SipDialog } from "./SipDialog";
@@ -124,7 +135,7 @@ export type SubscriptionActionTarget =
 export const subscriptionActionState = signal<
   | { mode: "rename"; target: SubscriptionActionTarget }
   | { mode: "new-folder"; target: SubscriptionActionTarget }
-  | { mode: "create-folder"; nonce?: number }
+  | { mode: "create-folder"; parentFolder?: string; nonce?: number }
   | null
 >(null);
 
@@ -160,9 +171,30 @@ export function SubscriptionActionDialog() {
     const raw = overrideName !== undefined ? overrideName : inputVal().trim();
     if ((state.mode === "new-folder" || state.mode === "create-folder") && !raw) return;
     if (state.mode === "rename" && overrideName === undefined && !raw) return;
-    if (state.mode === "create-folder" && feedFolders().includes(raw)) {
-      error.set("已有这个分组，请换个名称");
-      return;
+    if (state.mode === "create-folder" && state.parentFolder) {
+      if (raw === state.parentFolder) {
+        error.set("子分组名称不能与父分组相同");
+        return;
+      }
+      if (feedFolders().includes(raw)) {
+        error.set("已有这个分组，请换个名称");
+        return;
+      }
+    } else if (state.mode === "create-folder" || state.mode === "new-folder") {
+      const parsed = parseSlashFolderInput(raw, feedFolders());
+      if (parsed.parent) {
+        if (getFolderParent(parsed.parent, folderParents())) {
+          error.set("二级分组下不能再创建子分组");
+          return;
+        }
+        if (feedFolders().includes(parsed.name)) {
+          error.set("已有同名分组，请换个子分组名");
+          return;
+        }
+      } else if (state.mode === "create-folder" && feedFolders().includes(parsed.name)) {
+        error.set("已有这个分组，请换个名称");
+        return;
+      }
     }
     busy.set(true);
     error.set("");
@@ -177,13 +209,32 @@ export function SubscriptionActionDialog() {
           await updateMediaShowMeta(t.id, { title: raw });
         }
       } else if (state.mode === "create-folder") {
-        const ok = await createFeedFolder(raw);
-        if (!ok) {
-          error.set("创建失败，请重试");
-          return;
+        if (state.parentFolder) {
+          const ok = await createFeedFolder(raw, state.parentFolder);
+          if (!ok) {
+            error.set("创建失败，请重试");
+            return;
+          }
+        } else {
+          const parsed = parseSlashFolderInput(raw, feedFolders());
+          const ok = await createFeedFolder(parsed.name, parsed.parent);
+          if (!ok) {
+            error.set("创建失败，请重试");
+            return;
+          }
         }
       } else {
-        await applyMove(state.target, raw);
+        const parsed = parseSlashFolderInput(raw, feedFolders());
+        if (parsed.parent) {
+          const ok = await createFeedFolder(parsed.name, parsed.parent);
+          if (!ok) {
+            error.set("创建失败，请重试");
+            return;
+          }
+          await applyMove(state.target, parsed.name);
+        } else {
+          await applyMove(state.target, parsed.name);
+        }
       }
       subscriptionActionState.set(null);
       activeKey.set("");
@@ -225,13 +276,19 @@ export function SubscriptionActionDialog() {
             title={() => {
               const s = state();
               if (s?.mode === "rename") return "重命名订阅";
-              if (s?.mode === "create-folder") return "新建分组";
+              if (s?.mode === "create-folder") {
+                return s.parentFolder ? "新建子分组" : "新建分组";
+              }
               return "新建分组并移入";
             }}
             subtitle={() => {
               const s = state();
               if (s?.mode === "rename") return "仅保存在本地，远端同步不会覆盖";
-              if (s?.mode === "create-folder") return "创建新的侧栏订阅分组";
+              if (s?.mode === "create-folder") {
+                return s.parentFolder
+                  ? `在「${s.parentFolder}」下创建子分组`
+                  : "创建新的侧栏订阅分组，支持「父分组/子分组」";
+              }
               return `为「${s?.target.title ?? ""}」创建并归入新分组`;
             }}
             closeDisabled={busy}
@@ -282,7 +339,9 @@ export function SubscriptionActionDialog() {
               placeholder={
                 state().mode === "rename"
                   ? "输入新名称"
-                  : "输入新分组名称，例如 AI 前沿"
+                  : state().mode === "create-folder" && (state() as { parentFolder?: string }).parentFolder
+                    ? "输入子分组名称，例如 播客"
+                    : "输入新分组名称，支持「父分组/子分组」"
               }
               onChange={(e) => {
                 inputVal.set(e.value);
@@ -308,12 +367,14 @@ export function FeedGroups() {
   const value=signal("");
   const editing=signal("");
   const removing=signal("");
+  const parentForNew=signal("");
   const busy=signal(false);
   const error=signal("");
   function reset(name=""){
     value.set(name);
     editing.set(name);
     removing.set("");
+    parentForNew.set("");
     error.set("");
   }
   async function run(action:()=>Promise<boolean>){
@@ -327,25 +388,73 @@ export function FeedGroups() {
     finally {busy.set(false);}
   }
   function submit(){
-    const name=value().trim();
-    if(!name || busy())return;
-    if(name===editing())return reset();
-    if(feedFolders().includes(name))return error.set("已有这个分组，请换个名称");
-    void run(()=>editing()?renameFeedFolder(editing(),name):createFeedFolder(name));
+    const raw=value().trim();
+    if(!raw || busy())return;
+    if(editing()){
+      if(raw===editing())return reset();
+      if(feedFolders().includes(raw))return error.set("已有这个分组，请换个名称");
+      void run(()=>renameFeedFolder(editing(),raw));
+      return;
+    }
+    const explicitParent = parentForNew().trim();
+    if(explicitParent){
+      if(raw===explicitParent)return error.set("子分组名称不能与父分组相同");
+      if(feedFolders().includes(raw))return error.set("已有这个分组，请换个名称");
+      void run(()=>createFeedFolder(raw, explicitParent));
+      return;
+    }
+    const parsed = parseSlashFolderInput(raw, feedFolders());
+    if(parsed.parent){
+      if(getFolderParent(parsed.parent, folderParents()))return error.set("二级分组下不能再创建子分组");
+      if(feedFolders().includes(parsed.name))return error.set("已有同名分组，请换个子分组名");
+      void run(()=>createFeedFolder(parsed.name, parsed.parent));
+      return;
+    }
+    if(feedFolders().includes(parsed.name))return error.set("已有这个分组，请换个名称");
+    void run(()=>createFeedFolder(parsed.name));
   }
   async function move(name:string,up:boolean){
     if(busy())return;
     busy.set(true);
     error.set("");
-    try{feedFolders.set((await sipApi.moveFolder(name,up)).folders);}
+    try{
+      const res = await sipApi.moveFolder(name,up);
+      feedFolders.set(res.folders);
+      if(res.folderParents) folderParents.set(res.folderParents);
+    }
     catch{error.set("排序失败，请重试");}
     finally{busy.set(false);}
   }
+  function openParentPicker(){
+    const tops = getTopLevelFolders(feedFolders(), folderParents());
+    const items: MenuItem[] = [
+      { label: "一级分组", checked: !parentForNew(), onSelect: () => parentForNew.set("") },
+      ...(tops.length > 0 ? [{ type: "separator" as const }] : []),
+      ...tops.map((name) => ({
+        label: `放入「${name}」下`,
+        checked: parentForNew() === name,
+        onSelect: () => parentForNew.set(name),
+      })),
+    ];
+    void Menu.popup(items);
+  }
+  const flatList = () => flattenFoldersHierarchical(feedFolders(), folderParents());
+  const topList = () => getTopLevelFolders(feedFolders(), folderParents());
   return <View class="gap-2.5">
     <If when={!!removing()} else={
       <View class="flex-row items-center gap-2">
-        <Input class={inputClass} testID="group-name" placeholder="分组名称" value={value()}
+        <Input class={inputClass} testID="group-name"
+          placeholder={parentForNew()?`在「${parentForNew()}」下新建子分组`:"分组名称（支持 父/子）"}
+          value={value()}
           onChange={e=>{value.set(e.value);error.set("");}} onSubmit={submit}/>
+        <If when={!editing() && topList().length > 0}>
+          <SipButton
+            size="sm"
+            variant="secondary"
+            label={() => (parentForNew() ? `↳ ${parentForNew()}` : "一级分组")}
+            onPress={openParentPicker}
+          />
+        </If>
         <If when={!!editing()}><SipButton label="取消" variant="ghost" size="sm" onPress={()=>reset()}/></If>
         <SipButton testID="group-submit" label={()=>editing()?"保存":"新建分组"} size="sm" variant="primary"
           loading={busy} disabled={()=>!value().trim()} onPress={submit}/>
@@ -353,6 +462,9 @@ export function FeedGroups() {
     }>
       <View class="gap-2">
         <Text class={groupTitle+" line-clamp-1"}>删除「{removing()}」？</Text>
+        <If when={hasChildFolders(removing(), feedFolders(), folderParents())}>
+          <Text class={groupHint}>子分组将转为一级分组，订阅都会保留。</Text>
+        </If>
         <View class="flex-row items-center gap-2">
           <SipButton label="取消" size="sm" variant="ghost" onPress={()=>reset()}/>
           <If when={!!groupIndex().get(removing())?.feeds.length}>
@@ -365,12 +477,14 @@ export function FeedGroups() {
       </View>
     </If>
     <If when={!!error()}><Text class="text-[12px] text-[#BD392A]">{error()}</Text></If>
-    <If when={feedFolders().length>0} else={
-      <Text class={groupHint}>把文章、视频和播客放进同一组，例如「设计」或「英语」。</Text>
+    <If when={flatList().length>0} else={
+      <Text class={groupHint}>把文章、视频和播客放进同一组，例如「设计」或「AI/播客」。</Text>
     }>
-      <List testID="group-list" each={feedFolders()} estimatedItemSize={41}
-        style={{height:Math.min(5,feedFolders().length)*41}} keyExtractor={name=>name}>
-        {(name,index)=>{
+      <List testID="group-list" each={flatList()} estimatedItemSize={41}
+        style={{height:Math.min(6,flatList().length)*41}} keyExtractor={entry=>entry.name}>
+        {(entry,index)=>{
+          const name=()=>entry().name;
+          const isChild=()=>entry().depth===1;
           const members=()=>groupIndex().get(name());
           const count=()=>
             (members()?.feeds.length || 0) +
@@ -378,13 +492,29 @@ export function FeedGroups() {
             (members()?.qiaomu.length || 0) +
             (members()?.shows.length || 0) +
             (members()?.obsidian.length || 0);
-          return <View class="flex-row items-center gap-2 border-b border-border" style={{height:41}}>
-            <Ico icon={Folder} size={14} class="text-muted-foreground"/>
+          const siblings=()=>{
+            const p=entry().parent;
+            return p?getChildFolders(p,feedFolders(),folderParents()):topList();
+          };
+          const sibIndex=()=>siblings().indexOf(name());
+          return <View class="flex-row items-center gap-2 border-b border-border"
+            style={{height:41,paddingLeft:isChild()?20:0}}>
+            <If when={isChild()}>
+              <Text class="text-[11px] text-muted-foreground/60">└</Text>
+            </If>
+            <Ico icon={Folder} size={isChild()?13:14} class="text-muted-foreground"/>
             <Text class="flex-1 min-w-0 line-clamp-1 text-[13px] font-medium text-foreground">{name()}</Text>
             <Text class={groupHint+" tabular-nums"}>{count()} 项</Text>
+            <If when={!isChild()} else={
+              <SipButton label="移出" size="xs" variant="ghost" disabled={busy}
+                onPress={()=>run(()=>setFeedFolderParent(name(),null))}/>
+            }>
+              <SipButton label="+ 子分组" size="xs" variant="ghost" disabled={busy}
+                onPress={()=>{reset();parentForNew.set(name());}}/>
+            </If>
             <Each of={["up","down"]}>{dir=>{
               const up=()=>dir()==="up";
-              const off=()=>busy()||(up()?index()===0:index()===feedFolders().length-1);
+              const off=()=>busy()||(up()?sibIndex()<=0:sibIndex()>=siblings().length-1);
               return <View testID={`group-${dir()}-${index()}`} role="button" accessibilityLabel={up()?"上移":"下移"}
                 style={{width:24,height:26,opacity:off()?0.25:1,cursor:off()?"default":"pointer"}}
                 class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"

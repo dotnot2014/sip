@@ -10,6 +10,7 @@ import type { DailyBriefingPayload } from "../types";
 import { resolveActiveTtsProfile } from "../utils/ttsCatalog";
 import { sipTts, type TtsItem } from "../utils/ttsController";
 import { notify, notifyFileSaved } from "./appStore";
+import { stopGlobalEpisode } from "./globalAudio";
 
 export const BRIEFING_TTS_OWNER = "daily-briefing-audio";
 
@@ -158,6 +159,7 @@ export function buildNaturalBriefingScript(cur: DailyBriefingPayload): BriefingA
 }
 
 export function startBriefingAudio(cur: DailyBriefingPayload, startAtArticleId?: string) {
+  stopGlobalEpisode();
   const segments = buildNaturalBriefingScript(cur);
   activeBriefingPayload.set(cur);
   briefingAudioSegments.set(segments);

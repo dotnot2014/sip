@@ -11,7 +11,7 @@
 </p>
 <p align="center">
   <a href="https://sip.qiaomu.ai/"><strong>官网 · Website</strong></a>　·　
-  <!-- sip:version --><a href="https://github.com/joeseesun/sip/releases/tag/v0.5.0">v0.5.0</a><!-- /sip:version -->　·　
+  <!-- sip:version --><a href="https://github.com/joeseesun/sip/releases/tag/v0.5.4">v0.5.4</a><!-- /sip:version -->　·　
   <a href="#features">核心能力</a>　·　
   <a href="#tour">功能导览</a>　·　
   <a href="#english">English</a>　·　
@@ -20,8 +20,8 @@
 </p>
 <p align="center">
   <strong>下载 · Download</strong>　
-  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-arm64.dmg"><strong>macOS Apple Silicon ↓</strong></a>　·　
-  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-x86_64.dmg"><strong>macOS Intel ↓</strong></a>　·　
+  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-arm64.dmg"><strong>macOS Apple Silicon ↓</strong></a>　·　
+  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-x86_64.dmg"><strong>macOS Intel ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#windows"><strong>Windows x64 ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#linux"><strong>Linux x64 预览版 ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#homebrew"><strong>Homebrew</strong></a>
@@ -33,9 +33,24 @@
 
 <!-- sip:notes -->
 
-[更新记录 · Release notes · v0.5.0](https://github.com/joeseesun/sip/releases/tag/v0.5.0) · [安装包校验 · SHA-256](https://github.com/joeseesun/sip/releases/tag/v0.5.0)
+[更新记录 · Release notes · v0.5.4](https://github.com/joeseesun/sip/releases/tag/v0.5.4) · [安装包校验 · SHA-256](https://github.com/joeseesun/sip/releases/tag/v0.5.4)
 
 <!-- /sip:notes -->
+
+### 用学习助理回到原句练习，顺着兴趣继续读
+
+- **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，抽题时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
+- **抽一道题**。在「学习助理」输入「考考我」，从已有划线里抽题。题卡出现在最新的对话下方。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。填错百分比时能看到相差几个百分点，点「再试一次」不改变复习时间。
+- **再想一步**。填对 60% 后，助理会追问它的基数。写下自己的理解，点「帮我看看」，也可以留空直接「换个场景」。原句在本地正文里能唯一定位时，点回答旁的「看前后文」核对依据。
+- **带着问题读**。输入「今日建议」，助理从文章、剪藏和 Markdown 笔记中挑一句原文。刚导入本地笔记时，即使还没填写偏好，也能从完整的句子开始读。遇到百分比、因果、限制、比较、适用条件或并列作用，会给一个具体问题。点「从这段读起」直达高亮处。只有摘要时可以打开全文。
+- **有五分钟就读一段**。输入「我只有五分钟」，从书库选一条内容。时间不够读完时，优先挑有原句、可续读或符合兴趣的内容。点「从这段读起」直接看到上下文。试读六本内置书时，助理也会给出开篇问题。限时选读和划线抽题都不要求配置模型。
+- **接着聊**。看到浅色的下一句建议，按 Tab 填入，改好再发送。直接输入会放弃建议。在助理头像旁可切换同伴、修改名字、选择本地头像，或单独调整每位助理的回复篇幅与语气。
+- **顺着原句追问**。已连接模型时，点「顺着聊聊」。提问时原句会留在问题上方。助理用界面语言简短回答，再留一个值得核对的问题。点回答下方的「回到原文」查看上下文。输入框里没发出的草稿会保留。
+- **中断后接着问**。停止回答或网络中断后，已显示的文字留在当前会话里。点「重新回答」带上原句或作答再问一次。普通问题可以放回输入框编辑。如果框里已有草稿，可直接复制原问题。
+- **对照两段原文**。输入「找个不同观点」，从划线和读过的文章中挑两段讨论同一问题的原文。点任意一段回到出处，比较研究对象、条件和结果。材料不足时，助理会告诉你。
+- **记住查词方式**。在设置里搜「双击查词」，选离线查词、极速翻译或 AI 语境。下次双击电子书里的单词就用这个选项。浮卡里的切换也会同步到设置。
+- **慢慢读长回答**。电子书伴读里上翻可暂停跟随。点会话栏右边的向上箭头看问题，向下箭头回到最新回答。
+- **顺着兴趣读下一篇**。在今日建议或五分钟选读里，点文章的心形「多看这类」。如果书库里有另一篇未读文章也写到了这段话的主题，原卡下方会直接显示原句和出处。比如读到候鸟，点「接着读『沿海湿地』」就能跳到另一篇讲潮水和觅食的段落。已连接模型时，点「对读两段」看看第二篇补充了什么。两篇都能单独看前后文、回原文。点「少推这类」减少相似推荐。在「偏好与提醒」里也可以写下主题、设置安静时段。
 
 ### 用乔木剪藏保存网页和 X 书签
 
@@ -84,7 +99,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 选中任意一句双语字幕即可回听原声，遇到生词原地查词并连同原句与时间戳一起收藏。
 
 - **多平台与本地视听**：原生接入 Apple Podcasts、YouTube（官方无边框播放器 + 三级流容灾）、B 站（扫码登录、关注导入、官方/AI 字幕与原声转写）、TED（官方英中双语字幕直取与片单导入），以及直接拖入本地音视频文件托管转写。
-- **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon 按需启用 Cohere 离线转写（可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
+- **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon Mac 与 Windows x64 按需启用 Cohere 离线转写（Windows 提供 Vulkan / CPU 加速与自动回退，可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
 - **画面内字幕与跟读教练**：视频画面内叠加可点词双语字幕（3 套场景预设、中/英 6 色独立配色），点词查词自动冻结当前句并暂停播放；内置行内跟读教练条（Shadowing），结合本地或云端 ASR 实时声纹与逐词评分。
 - **听播客时跟读**　左右分栏时，有时间轴的音频会在播放器下方显示当前句。点当前句重听，点「下一句」跳转。空间不足时优先保留当前句。用倍速旁的字幕按钮可单独开关。
 - **伴读标签**　字幕和问答固定。点标签旁的箭头，自选精读、卡片和导读。按 `T` 切换时间戳，也可以进入专注模式或按句朗读。
@@ -98,6 +113,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 把分散在网页、社群、博客、播客和本地笔记库的信息，汇总到同一套可检索、可分组的订阅整理台。
 
 - **书店式探索发现**：内置 **201 个乔木精选栏目**、**375+ BestBlogs 免费公众号目录**、**2,010 个博客与通讯源**、**184 档播客和视频节目**、**TED 最新演讲**、**15,362 本 Hacker Books 书目**（离线目录 + 封面详情按需缓存）、**Project Gutenberg** 与 **主题一键订阅包**。
+- **Pinterest 图库** 打开「探索发现 → Pinterest 图库」，或在「设置 → 社交平台 → Pinterest」点「精选图库」。在搜索框左侧选择 Pinterest，可搜图片、作者或画板。输入 `@用户名` 直接搜作者。清空关键词返回图库。粘贴公开主页或画板链接即可预览和订阅。点击图片放大，左右键翻页。登录后，图库和账号设置会自动读取画板列表。点「导入我的画板」，筛选并勾选，再点「同步所选」。已订阅画板自动跳过。失败项保留勾选。仅公开画板通过订阅源更新。若列表不全，可刷新或粘贴公开链接。退出会清除本机会话和候选列表，保留已订阅的公开源。
 - **14+ 社交连接器与双视图**：支持 X（Cookie 直连 + 官方 API v2、X Article 长文、书签同步与外链归档）、微博、即刻、知乎、Bluesky、Reddit、GitHub、Substack、Mastodon、V2EX、Threads 等；提供三栏精读与纸感卡片流双视图切换，以及防盗链图片/Range 视频代理。
 - **Hacker News 双核精读**：默认自动抽取原文正文，平级切换「讨论速读」（要点/分歧/观点与本机 AI 总结）和「评论区」（进入双语/中文模式自动批量翻译评论）。
 - **三层网页正文抽取 & 全局剪藏**：站点特化提取（微信/GitHub/Substack/arXiv）+ 纯 Rust `dom_smoothie` + macOS 离屏 WKWebView 内嵌 Defuddle 兜底；文章外链右键一键抓取为图文 Markdown（配图本地化）；在任意应用复制链接或段落后按全局快捷键（默认 `⌥⌘O`，可自定义），Sip 在后台时，桌面右上角会显示剪藏进度和结果。Mac 接多块屏幕时，提示显示在按键时鼠标所在的屏幕上。
@@ -121,7 +137,9 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 ### AI 伴读、图文卡片与 1080p 讲解视频
 
-从「读懂」到「表达」，全部在同一张桌子上闭环完成。
+**用语音提问。** 在学习助理、练习题或文章、电子书、播客和视频的伴读框里，点麦克风开始，点 ✓ 完成。也可按住说话，松开结束。文字会填入光标处，选中文字时只替换选区。可以先修改，确认后再发。转写期间继续打字时，点 ✓ 才插入识别结果。
+
+桌面端每次可说两分钟。首次使用请允许麦克风访问。在语音设置里可下载本机模型，也可选用云服务。本机模式下录音留在设备上。选用云端时，会先显示服务名称，确认后该服务才会收到完成的录音。
 
 - **可溯源 AI 伴读与交互 Artifact**：回答内置 `[S1]` 原文编号点击回跳脉冲高亮、`<think>` 推理过程自动折叠、行首 `/` 斜杠快捷指令、20 条自定义 Prompt；内联生成可全屏缩放拖拽的 **离线思维导图、SVG、HTML 沙盒、AntV 信息图** 与对话生图。
 - **多比例图文知识卡片**：把长文、社交动态、电子书或播客一键提炼为 **3:4 / 4:5 / 1:1 / 16:9 / 9:16** 多页小红书风知识卡片，支持多款版式、自定义页脚品牌、全屏灯箱预览与批量 PNG 导出。
@@ -172,12 +190,12 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 brew install --cask joeseesun/tap/sip
 ```
 
-- **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
+- **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
 - **Windows（x86_64）**：前往 [Windows 下载页](https://sip.qiaomu.ai/download/#windows) 核对 SHA-256 并下载 `Sip-*-windows-x86_64.zip`，退出旧版后将整个压缩包解压到新目录，打开 `Sip.exe`。自 0.4.7 起可在「设置 → 关于与更新」手动检查新版。
 - **Linux x64 预览版**　[下载 tar.gz 并核对 SHA-256](https://sip.qiaomu.ai/download/#linux)。在 Ubuntu 24.04 x64 上验证了启动和剪藏接口。需要 GTK 4 和 WebKitGTK 6.0。解压后进入 `Sip` 目录执行 `./Sip`。Windows 和 Linux 用户请手动下载新版本。macOS 专属的讲解视频渲染等功能在其他系统上不可用。
 <!-- sip:appimage -->
 
-- **Linux x64 AppImage** · [下载 · Download](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-0.5.0-linux-x86_64.AppImage) · [SHA-256](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-0.5.0-linux-x86_64.AppImage.sha256)
+- **Linux x64 AppImage** · [下载 · Download](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-0.5.4-linux-x86_64.AppImage) · [SHA-256](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-0.5.4-linux-x86_64.AppImage.sha256)
 
 <!-- /sip:appimage -->
 - **零配置上手**：首次打开即可在「今日细品」体验离线 **「初见细品」** 30 秒高光示例，或在「电子书架」离线阅读随附的 **6 本公版书**（无需配置 AI Key）。需要离线语音转写时再按需下载模型。
@@ -202,6 +220,7 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 给助理听写 | 在输入框按 `⌘⇧M` 开始或完成。录音时按回车只结束听写，按 `Esc` 取消。 |
 | 专心读一篇长文 | 按 `F` 收起导航和文章列表，按 `Esc` 退出。播放页的 `F` 切换全屏。 |
 | 把精读或问答移到中间 | 点伴读栏顶部的双向箭头，与播放器交换位置。下次打开会保留顺序。 |
 | 专心读一集节目 | 点伴读栏顶部的专注按钮。底部可以播放、拖动进度、调速和展开视频。按 `Esc` 先收起画面，再退出专注。 |
@@ -312,7 +331,7 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 ## English
 
-**Sip brings RSS, podcasts, videos, social feeds, local Markdown folders, and ebooks onto one native desktop reading desk.** [Visit the website](https://sip.qiaomu.ai/) or download the notarized macOS DMG for [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-arm64.dmg) (macOS 14+) or [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.0/Sip-macos-x86_64.dmg), or grab the latest **Windows x86_64** build from [GitHub Releases](https://github.com/joeseesun/sip/releases/latest). Drag Sip to Applications on Mac. All six bundled starter books work offline with no AI key required.
+**Sip brings RSS, podcasts, videos, social feeds, local Markdown folders, and ebooks onto one native desktop reading desk.** [Visit the website](https://sip.qiaomu.ai/) or download the notarized macOS DMG for [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-arm64.dmg) (macOS 14+) or [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.4/Sip-macos-x86_64.dmg), or grab the latest **Windows x86_64** build from [GitHub Releases](https://github.com/joeseesun/sip/releases/latest). Drag Sip to Applications on Mac. All six bundled starter books work offline with no AI key required.
 
 **Install.** On macOS 14+, run `brew install --cask joeseesun/tap/sip`. For [Windows x64](https://sip.qiaomu.ai/en/download/#windows) and [Ubuntu 24.04 x64 preview](https://sip.qiaomu.ai/en/download/#linux), verify SHA-256 and extract the archive. Run `Sip.exe` or `./Sip`. Download updates manually on these platforms. Since v0.4.7, Windows users can check for a new ZIP in Settings. Quit Sip and extract the entire archive to a new folder before launching the updated executable.
 
@@ -320,10 +339,33 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Clip from Chrome.** Open Sip 0.4.1 or later and pair [Qiaomu Clipper](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 1.20.0 or later in extension settings. Enable X bookmark sync to save new bookmarks locally. If the store lists an earlier version, wait for the update.
 
+**Set your lookup preference.** In Settings, search for “Double-click a word in a book” to pick the offline dictionary, quick translation or AI context. The word card remembers changes in both EPUB and PDF.
+
+**Read long answers at your pace.** Scroll back in a book conversation to pause automatic scrolling. Use the up arrow to revisit the question and the down arrow to follow new text again.
+
+**Take your highlights with you.** With write-back enabled for the clip folder, Sip saves the passage, your note and your translation in Markdown. Open the file in a fresh library to review it with the same hint. Older clips gain saved translations on their next write-back.
+
+**Dictate a question.** In assistant chats, practice cards and reading panels, click the microphone or hold it while speaking. In the input, press `Cmd+Shift+M` (Windows/Linux `Ctrl+Shift+M`) to toggle dictation. Enter finishes recording, Esc cancels. Edit the text before sending. Desktop dictation runs for up to two minutes using a local model or a cloud service you confirm.
+
+**Start with a question.** A suggested article, web clip or Markdown note can open at the highlighted sentence. The assistant prompts you to check a percentage, explanation or comparison. Continue the conversation with the passage and question together.
+
+**Follow an idea into another article.** Choose **More like this** on an article in your daily suggestion or five-minute pick. When another unread article shares a topic with that sentence, Sip shows the next passage and its source below the original card. Select the passage to read it in context.
+
+**Try a short study session.** Choose **Quiz me** on a saved highlight in your notebook to practise that exact passage. The card appears after the latest message. In Learning Assistant, type “Quiz me” for a random highlight, “I have five minutes” for one reading suggestion, or “Find a counterpoint” to compare two passages. Tab fills a suggested follow-up for editing before you send it. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
+
+**Go one step deeper.** If you miss a percentage, Sip shows the gap in percentage points. **Try again** keeps your review date. After a match, explain the baseline or choose **New example**. Where the original passage has an unambiguous match, choose **Show context** to read the nearby lines used in the answer.
+
+**Follow a passage.** With a model connected, choose **Talk It Through** to ask the question on the card. The assistant uses that passage, replies in the interface language and suggests one thing to check. Select **See in context** under the reply to reopen the passage. Your draft stays in the composer.
+
+**Pick up an interrupted answer.** If you stop a reply or lose the connection, the text you saw stays in the current session. Choose **Try again** to ask about the same passage or practice answer. For an ordinary question, edit it before sending again, or copy it if the composer already holds a draft.
+
+**Guide the next pick.** Use **More like this** or **Less like this** on a reading card. The assistant uses the passage you saw to distinguish articles with similar titles.
+
 **[Jump to the visual tour](#tour)**
 
 - **Daily Briefing & Speculative Prefetch.** Wake up to a 3+10 magazine briefing with past issues, a podcast-style spoken audio briefing with a persistent mini-player, real-time pictorial playback, optional video briefing export, and 800ms background prefetch so pressing `J` opens the next article and its bilingual preview instantaneously.
 - **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and choose companion tabs for reading and Q&A.
+- **Pinterest** Open Discover → Pinterest gallery or the Featured gallery button in Pinterest settings. Choose Pinterest in the search menu to find Pins, profiles or boards. Enter `@username` to find a creator. Clear the query to return to the gallery. Paste a public profile or board link to preview and subscribe. Sign in from the gallery or social settings to browse personal recommendations and saved boards in a separate Pinterest window. After sign-in, Sip loads the board list. Choose Import my boards in the gallery or settings, select boards, then choose Sync selected. Existing subscriptions are skipped. Failed items stay selected for retry. Only public feeds sync. If boards are missing, refresh or paste a public link. Signing out clears the session and candidates, keeping existing subscriptions.
 - **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 2,010 blogs and newsletters, 184 podcasts and video channels, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⌘O`).
 - **Ebooks & Academic PDFs.** Read EPUB, PDF, MOBI, AZW3, CBZ, TXT, and Markdown offline. PDFs offer four views (Original / Side-by-Side / Reflow / Translated), object-level dark mode preserving RGB images, hover citation previews, lossless annotated PDF export, and an optional 67MB local layout model. EPUBs add chapter-level inline bilingual reading, anchored lookup popovers, Read-Along audio sync, WeRead highlights, Calibre import, and bidirectional Kindle / KOReader sync.
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).

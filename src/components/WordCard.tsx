@@ -278,7 +278,43 @@ export function WordCard(){
   const options=computed(()=>Array.from(new Set((source()?.choices||source()?.sentence)?.match(/[a-z]+(?:['’-][a-z]+)*/gi)??[])));
   const sentence=()=>{const text=source()?.sentence||"";return word() && text.includes("\n") ? sentenceFor(text,word()) : text;};
   const lemma=()=>result()?.word || word();
-  const saved=computed(()=>!!word() && !!vocabBook()?.words.some(w=>w.word.toLowerCase()===lemma().toLowerCase()));
+  const existingWord=computed(()=>{
+    const target=lemma().trim().toLowerCase();
+    const raw=word().trim().toLowerCase();
+    if(!target&&!raw)return null;
+    return (vocabBook()?.words??[]).find(w=>{
+      const wl=w.word.trim().toLowerCase();
+      if(wl===target||wl===raw)return true;
+      return (w.forms??[]).some(f=>{const fl=f.trim().toLowerCase();return fl===target||fl===raw;});
+    })??null;
+  });
+  const saved=computed(()=>Boolean(existingWord()));
+  const contextAlreadySaved=computed(()=>{
+    const ex=existingWord();
+    const cur=sentence().trim().toLowerCase();
+    if(!ex||!cur)return true;
+    if(ex.sentence.trim().toLowerCase()===cur)return true;
+    return (ex.contexts??[]).some(c=>c.sentence.trim().toLowerCase()===cur);
+  });
+  const encounterCount=computed(()=>{
+    const ex=existingWord();
+    if(!ex)return 0;
+    return Math.max(ex.contexts?.length??0,ex.sentence.trim()?1:0);
+  });
+  const famBusy=signal(false);
+  async function setFamiliarity(level:number){
+    const ex=existingWord();
+    if(!ex||famBusy())return;
+    famBusy.set(true);
+    try{
+      const res=await sipApi.setVocabFamiliarity(ex.id,level);
+      vocabBook.set(res.book);
+      bumpKnownWordsTick();
+      notify(`掌握度已设为 ${level} / 5`);
+    }catch{
+      notify("更新掌握度失败，请重试","error");
+    }finally{famBusy.set(false);}
+  }
   const sending=signal(false);
   async function sendToAnki(){
     const src=source();
@@ -327,16 +363,24 @@ export function WordCard(){
   }
   async function collect(){
     const src=source();
-    if(!src || !word() || saving() || saved() || loading())return;
+    if(!src || !word() || saving() || (saved() && contextAlreadySaved()) || loading())return;
     saving.set(true);
     try{
       const {local,choices,...context}=src;
       const entry=result();
+      const wasSaved=saved();
       const book=await sipApi.addVocabWord({
-        ...context, sentence:sentence(), word:lemma(), ipa:entry?.ipa, tag:entry?.tag, meaning:meaning().trim() || "待补充释义",
+        ...context,
+        sentence:sentence(),
+        word:lemma(),
+        surface:word(),
+        ipa:entry?.ipa,
+        tag:entry?.tag,
+        meaning:meaning().trim() || "待补充释义",
+        sourceUrl:src.showTitle?.startsWith("http")?src.showTitle:undefined,
       });
       vocabBook.set(book);
-      notify("已收藏到生词本");
+      notify(wasSaved?"已追加本次语境到生词本":"已收藏到生词本");
     }catch{
       notify("收藏失败，请重试","error");
     }finally{saving.set(false);}
@@ -387,8 +431,17 @@ export function WordCard(){
               disabled={()=>loading()||!meaning().trim()}/>
           </If>
           <If when={!!word()}>
-            <SipButton testID="word-save" size="sm" label="收藏生词" done={saved} doneLabel="已收藏" onPress={collect} variant="primary"
-              loading={saving} disabled={()=>loading()||saved()}/>
+            <SipButton
+              testID="word-save"
+              size="sm"
+              label={()=>saved() && !contextAlreadySaved() ? "追加本次语境" : "收藏生词"}
+              done={()=>saved() && contextAlreadySaved()}
+              doneLabel="已收藏"
+              onPress={collect}
+              variant="primary"
+              loading={saving}
+              disabled={()=>loading()||(saved() && contextAlreadySaved())}
+            />
           </If>
         </>
       }
@@ -412,8 +465,15 @@ export function WordCard(){
               </View>
             </If>
             <View class="flex-1 min-w-0 gap-1.5">
-              <If when={!!atlas()?.cefr || !!atlas()?.topicZh}>
+              <If when={!!atlas()?.cefr || !!atlas()?.topicZh || saved()}>
                 <View class="flex-row items-center flex-wrap gap-1.5">
+                  <If when={saved()}>
+                    <View class="rounded-md bg-amber-500/12 px-1.5 py-0.5">
+                      <Text class="text-[10.5px] font-medium text-amber-800 dark:text-amber-300">
+                        已在生词本{encounterCount()>1?` · 遇到 ${encounterCount()} 次`:""}
+                      </Text>
+                    </View>
+                  </If>
                   <If when={!!atlas()?.cefr}>
                     <View class="rounded-md bg-muted px-1.5 py-0.5">
                       <Text class="text-[10.5px] font-medium text-sip-accent">{atlas()!.cefr}</Text>
@@ -424,6 +484,19 @@ export function WordCard(){
                       <Text class="text-[10.5px] text-muted-foreground">{atlas()!.topicZh}</Text>
                     </View>
                   </If>
+                </View>
+              </If>
+              <If when={saved()}>
+                <View class="flex-row items-center gap-1 pt-0.5">
+                  <Text class="text-[10.5px] text-muted-foreground mr-0.5">熟悉度</Text>
+                  {[1,2,3,4,5].map(level=>{
+                    const active=()=>((existingWord()?.familiarity??0)===level);
+                    return <View role="button" style={{cursor:"pointer"}}
+                      onPress={()=>void setFamiliarity(level)}
+                      class={active()?"rounded-md bg-sip-accent/15 border border-sip-accent/40 px-2 py-0.5":"rounded-md bg-muted/60 border border-border/50 px-2 py-0.5 hover:bg-muted active:opacity-75"}>
+                      <Text class={active()?"text-[10.5px] font-semibold text-sip-accent":"text-[10.5px] text-muted-foreground"}>{level}</Text>
+                    </View>;
+                  })}
                 </View>
               </If>
               <If when={failed()}><Text class={hint}>暂时查不到这个词，可以自己填写释义。</Text></If>

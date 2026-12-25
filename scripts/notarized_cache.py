@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-[INPUT]: 本轮已签名的 Sip.app、同架构上次公证成功的 tar.gz 和 DMG。
+[INPUT]: 本轮的 Sip.app、macos_sign.py 签名与权限校验、同架构已公证的归档和镜像。
 [OUTPUT]: 只在完整签名摘要、包内容和公证票据一致时恢复两份产物。
 [POS]: release.sh 的本地公证缓存。每个架构只保留一组。此模块不提交公证或发布。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+from macos_sign import verify_app
 from release_api import ROOT, require
 
 CACHE = ROOT / ".nsh" / "notarized"
@@ -35,7 +36,7 @@ def run(*args):
 
 def identity(app):
     # 时间戳签名每次变化。完整的 CodeDirectory 摘要绑定代码、资源和 Info.plist。
-    run("codesign", "--verify", "--deep", "--strict", app)
+    verify_app(app)
     info = run("codesign", "-d", "--verbose=4", app)
     require("Identifier=ai.qiaomu.sip" in info.splitlines(), "应用标识不符")
     match = re.findall(r"^CandidateCDHashFull sha256=([0-9a-f]{64})$", info, re.M)

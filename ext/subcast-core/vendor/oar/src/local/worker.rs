@@ -1,3 +1,7 @@
+//! [INPUT]: Sip 为本轮问题提供按原文排序的 JPEG 附件。
+//! [OUTPUT]: 将附件传给当前进程的协议客户端。
+//! [POS]: Sip 对内嵌 OAR 的本机问答适配。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
 use std::{fs, io::Write, time::SystemTime};
 use tempfile::NamedTempFile;
@@ -327,7 +331,7 @@ impl Worker {
         match &mut self.transport {
             Transport::Codex(c) => c.prompt(prompt, cancelled(flag), delta).await,
             Transport::Claude { client, .. } => {
-                client.prompt(prompt.text, cancelled(flag), delta).await
+                client.prompt_with_images(prompt.text, prompt.images, cancelled(flag), delta).await
             }
             Transport::Acp(client) => {
                 let open = async {
@@ -347,7 +351,7 @@ impl Worker {
                     combined = format!("{}\n\n---\n\n{}", prompt.instructions, prompt.text);
                     &combined
                 };
-                let answer = session.prompt(input, cancelled(flag), delta).await?;
+                let answer = session.prompt_with_images(input, prompt.images, cancelled(flag), delta).await?;
                 if self.target.agent == Agent::Antigravity
                     && let Some(line) = antigravity_error(&answer)
                 {

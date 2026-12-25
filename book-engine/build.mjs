@@ -1,14 +1,16 @@
 /**
- * [INPUT]: 相邻的 qiaomu-reader 源码、依赖和 Sip 阅读器入口。
- * [OUTPUT]: 构建时阻止 Foliate 在正文就绪前分页。离线阅读页面、脚本、样式和 Kindle 转换器。校验阅读脚本语法。
+ * [INPUT]: 相邻的 qiaomu-reader 源码、依赖和 Sip 阅读器入口。Binaryen 将 OpenJPEG 转为标准 SIMD。
+ * [OUTPUT]: 构建时阻止 Foliate 在正文就绪前分页。离线阅读页面、脚本（含 book-engine.js.gz）、样式和 Kindle 转换器。校验阅读脚本语法。
  * [POS]: 只在更新阅读引擎时运行。普通构建使用已提交的产物。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { execFileSync } from "node:child_process";
 import { Script } from "node:vm";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createPdfjsPatchPlugin } from "./pdfjs-patch-plugin.mjs";
 
@@ -36,6 +38,30 @@ const foliateLayout = {
   },
 };
 
+// WebKit 支持标准 SIMD，但部分版本无法编译 OpenJPEG 的 relaxed_madd。
+// 只转换归档中的 OpenJPEG。保留原有离线加载、缓存和失败回退。
+const pdfImageArchive = {
+  name: "sip-pdf-image-archive",
+  setup(build) {
+    build.onLoad({ filter: /[\\/]pdf-wasm-data\.js$/ }, async ({ path: source }) => {
+      const { EMBEDDED_PDF_WASM_ARCHIVE } = await import(pathToFileURL(source).href);
+      const zip = await requireFromQiaomu("jszip").loadAsync(EMBEDDED_PDF_WASM_ARCHIVE, { base64: true });
+      const jpeg = zip.file("openjpeg.wasm");
+      const wasmOpt = createRequire(import.meta.url).resolve("binaryen/bin/wasm-opt");
+      const bytes = execFileSync(process.execPath, [
+        wasmOpt, "-", "--enable-simd", "--enable-relaxed-simd", "--enable-bulk-memory",
+        "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--remove-relaxed-simd", "-o", "-",
+      ], { input: await jpeg.async("nodebuffer") });
+      if (!WebAssembly.validate(bytes)) throw new Error("OpenJPEG 转换后未通过 WebAssembly 校验");
+      zip.file(jpeg.name, bytes, { date: jpeg.date });
+      const data = await zip.generateAsync({
+        type: "base64", compression: "DEFLATE", compressionOptions: { level: 9 }, platform: "UNIX",
+      });
+      return { contents: `export const EMBEDDED_PDF_WASM_ARCHIVE = ${JSON.stringify(data)};`, loader: "js" };
+    });
+  },
+};
+
 // Build main offline Book Engine bundle (Foliate + PDF.js + CMaps/WASM + Marked + Bridge)
 await esbuild.build({
   entryPoints: [path.join(__dirname, "src", "sip-book-engine.js")],
@@ -46,7 +72,7 @@ await esbuild.build({
   minify: true,
   outfile: path.join(outDir, "book-engine.js"),
   nodePaths: [qiaomuNodeModules],
-  plugins: [foliateLayout, createPdfjsPatchPlugin()],
+  plugins: [foliateLayout, pdfImageArchive, createPdfjsPatchPlugin()],
   define: {
     "process.env.NODE_ENV": '"production"',
   },
@@ -75,9 +101,13 @@ fs.copyFileSync(path.join(__dirname, "src", "book-engine.css"), path.join(outDir
 
 // 脚本包含二进制字典。只解析，不在构建进程执行阅读器。
 const enginePath = path.join(outDir, "book-engine.js");
-new Script(fs.readFileSync(enginePath, "utf8"), { filename: enginePath });
+const engineBuf = fs.readFileSync(enginePath);
+new Script(engineBuf.toString("utf8"), { filename: enginePath });
+const engineGzPath = path.join(outDir, "book-engine.js.gz");
+fs.writeFileSync(engineGzPath, gzipSync(engineBuf, { level: 9 }));
 const stat = fs.statSync(enginePath);
+const gzStat = fs.statSync(engineGzPath);
 const kStat = fs.statSync(path.join(outDir, "kindle-converter.cjs"));
 console.log(
-  `Built book-engine.js (${(stat.size / 1024 / 1024).toFixed(2)} MB) + kindle-converter.cjs (${(kStat.size / 1024).toFixed(0)} KB)`
+  `Built book-engine.js (${(stat.size / 1024 / 1024).toFixed(2)} MB) + book-engine.js.gz (${(gzStat.size / 1024).toFixed(0)} KB) + kindle-converter.cjs (${(kStat.size / 1024).toFixed(0)} KB)`
 );

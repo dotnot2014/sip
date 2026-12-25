@@ -47,6 +47,54 @@ fn magic_bytes_detect_pdf_and_epub_without_extension() {
 }
 
 #[test]
+fn docx_odt_and_rtf_convert_to_html_book_and_dedupe() -> Result<()> {
+    use std::io::Write;
+    let temp = tempfile::tempdir()?;
+    let state = crate::test_state::make_test_state(&temp.path().join("library"));
+
+    // Synthetic DOCX
+    let mut docx_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut docx_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("word/document.xml", opts)?;
+        z.write_all(br#"<w:document><w:body><w:p><w:r><w:t>Hello DOCX World</w:t></w:r></w:p></w:body></w:document>"#)?;
+        z.finish()?;
+    }
+    let docx_bytes = docx_buf.into_inner();
+    let docx_book = import_local(&state, &docx_bytes, "sample.docx", None)?;
+    assert_eq!(docx_book.format, "html");
+    let docx_html = std::fs::read_to_string(&docx_book.file_path)?;
+    assert!(docx_html.contains("Hello DOCX World"));
+    // Re-importing original bytes deduplicates cleanly via original SHA-256
+    let docx_again = import_local(&state, &docx_bytes, "sample-copy.docx", None)?;
+    assert_eq!(docx_again.id, docx_book.id);
+
+    // Synthetic ODT
+    let mut odt_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut odt_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("content.xml", opts)?;
+        z.write_all(br#"<office:document-content><office:body><text:h>ODT Chapter</text:h><text:p>ODT Body Text</text:p></office:body></office:document-content>"#)?;
+        z.finish()?;
+    }
+    let odt_book = import_local(&state, &odt_buf.into_inner(), "notes.odt", None)?;
+    assert_eq!(odt_book.format, "html");
+    let odt_html = std::fs::read_to_string(&odt_book.file_path)?;
+    assert!(odt_html.contains("ODT Chapter"));
+    assert!(odt_html.contains("ODT Body Text"));
+
+    // Synthetic RTF
+    let rtf_bytes = br#"{\rtf1\ansi{\fonttbl{\f0 Helvetica;}}Hello RTF Reader\par Second line}"#;
+    let rtf_book = import_local(&state, rtf_bytes, "memo.rtf", None)?;
+    assert_eq!(rtf_book.format, "html");
+    let rtf_html = std::fs::read_to_string(&rtf_book.file_path)?;
+    assert!(rtf_html.contains("Hello RTF Reader"));
+    Ok(())
+}
+
+#[test]
 fn transient_wechat_cache_forces_copy_not_link() {
     assert!(is_transient_app_cache_path(Path::new(
         "/Users/joe/Library/Containers/com.tencent.xinWeChat/Data/Library/Application Support/com.tencent.xinWeChat/2.0/Message/MessageTemp/abc/File/Impro.pdf"

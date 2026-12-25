@@ -10,6 +10,7 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
   feedFolders,
+  folderParents,
   notify,
   obsidianSources,
   personalFeeds,
@@ -176,8 +177,14 @@ export function SettingsFeedsSection() {
     try {
       const res = await sipApi.importOpml(xml);
       personalFeeds.set(res.personalFeeds);
-      const { folders } = await sipApi.listFolders();
-      feedFolders.set(folders);
+      if (res.folders) {
+        feedFolders.set(res.folders);
+        if (res.folderParents) folderParents.set(res.folderParents);
+      } else {
+        const listed = await sipApi.listFolders();
+        feedFolders.set(listed.folders);
+        if (listed.folderParents) folderParents.set(listed.folderParents);
+      }
       opmlXml.set("");
       opmlOpen.set(false);
       notify(`已导入 ${res.added} 个 RSS 订阅源`);

@@ -1,10 +1,10 @@
 /**
- * [INPUT]: DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
- * [OUTPUT]: 切换平台只展示对应账号。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
+ * [INPUT]: PinterestGallery 回传选中的主题或公开画板。DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
+ * [OUTPUT]: 切换平台只展示对应账号，并按 EveryInfra 配置动态显隐小红书入口。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Text, View } from "nsh";
+import { linkedSignal, Text, View } from "nsh";
 import { DirectoryState } from "./DiscoverDirectory";
 import { t } from "../utils/i18n";
 import { openSettingsPage, selectChannel, socialLoginPrompt } from "../store/appStore";
@@ -13,9 +13,12 @@ import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
 import { chunkRows, DiscoverNoticeBar } from "./DiscoverPrimitives";
 import { SipButton } from "./SipButton";
 
+import { PinterestGallery } from "./PinterestGallery";
+
 const PRIMARY_PLATFORMS = [
   { id: "all", label: "全部平台" },
   { id: "x", label: "X (Twitter)" },
+  { id: "pinterest", label: "Pinterest" },
   { id: "readwise_x", label: "Readwise 热藏榜" },
   { id: "zhihu", label: "知乎" },
   { id: "jike", label: "即刻" },
@@ -28,6 +31,8 @@ const PRIMARY_PLATFORMS = [
 ] as const;
 
 export interface DiscoverSocialTabProps {
+  pinterestSource: () => string;
+  setPinterestSource: (url: string) => void;
   socialBrowseQuery: () => string;
   setSocialBrowseQuery: (q: string) => void;
   socialPlatform: () => string;
@@ -39,6 +44,7 @@ export interface DiscoverSocialTabProps {
   failed: () => boolean;
   rankFailed: () => boolean;
   focusSearch: () => void;
+  everyinfraConfigured: () => boolean;
   xLiveAvailable: () => boolean;
   jikeLiveAvailable: () => boolean;
   setJikeLiveAvailable: (v: boolean) => void;
@@ -67,10 +73,16 @@ export interface DiscoverSocialTabProps {
   renderPersonCard: (p: SocialSearchPerson) => any;
 }
 
+const SOCIAL_PAGE_SIZE = 60;
+
 export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
-  const extraPlatforms = [
-    ...(SHOW_XHS_UI_ENTRY ? [{ id: "xiaohongshu", label: "小红书" }] : []),
-  ];
+  const socialVisibleLimit = linkedSignal(() => {
+    void props.socialPlatform();
+    void props.socialBrowseQuery().trim();
+    return SOCIAL_PAGE_SIZE;
+  });
+
+  const showXhs = () => SHOW_XHS_UI_ENTRY || props.everyinfraConfigured();
 
   function PlatformPill(p: { id: string; label: string }) {
     const on = () => props.socialPlatform() === p.id;
@@ -109,43 +121,25 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
       <View class="flex-col gap-2">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-[12.5px] text-muted-foreground">
-            {props.socialPlatform() === "readwise_x"
+            {props.socialPlatform() === "pinterest" ? t("pinterest.hint") : props.socialPlatform() === "readwise_x"
               ? "Readwise 全球读者高频收藏与引用的 X 创作者榜单"
               : "各平台热门精选账号，点击即可预览最新动态；在上方搜索框输入关键词可实时全站检索"}
           </Text>
           <SipButton
-            label="凭证配置"
+            testID="discover-social-settings"
+            label={() => props.socialPlatform() === "pinterest" ? t("pinterest.settings") : "凭证配置"}
             size="xs"
             variant="ghost"
-            onPress={() => openSettingsPage("social")}
+            onPress={() => openSettingsPage("social", props.socialPlatform() === "pinterest" ? "pinterest" : "x")}
           />
         </View>
 
-        <View class="flex-col gap-1.5">
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            <Each of={[...PRIMARY_PLATFORMS]}>
-              {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
-            </Each>
-            <If when={extraPlatforms.length > 0}>
-              <View
-                testID="discover-social-more-platforms"
-                onPress={props.toggleMorePlatforms}
-                role="button"
-                style={{ cursor: "pointer" }}
-                class="rounded-full border border-border bg-card hover:bg-accent px-3 py-1 items-center justify-center active:opacity-75"
-              >
-                <Text class="text-[11.5px] text-muted-foreground">
-                  {props.morePlatformsOpen() ? "收起 ▴" : "更多平台 ▾"}
-                </Text>
-              </View>
-            </If>
-          </View>
-          <If when={extraPlatforms.length > 0 && props.morePlatformsOpen()}>
-            <View class="flex-row flex-wrap items-center gap-1.5">
-              <Each of={extraPlatforms}>
-                {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
-              </Each>
-            </View>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={[...PRIMARY_PLATFORMS]}>
+            {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
+          </Each>
+          <If when={showXhs()}>
+            <PlatformPill id="xiaohongshu" label="小红书" />
           </If>
         </View>
       </View>
@@ -322,16 +316,43 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
         />
       </If>
 
+      <If when={props.socialPlatform() === "xiaohongshu"}>
+        <DiscoverNoticeBar
+          testID="discover-xhs-everyinfra-bar"
+          message="已通过 EveryInfra 启用小红书 · 在上方搜索框输入博主昵称即可检索并订阅，或切换「帖子 / 内容」搜笔记；也可直接粘贴博主主页或笔记链接。"
+          actionTestID="discover-xhs-focus-search-btn"
+          actionLabel="搜小红书博主"
+          actionVariant="primary"
+          onAction={props.focusSearch}
+        />
+      </If>
+
+      <If when={props.socialPlatform() === "pinterest"}>
+        <PinterestGallery source={props.pinterestSource} select={props.setPinterestSource} />
+      </If>
+      <If when={props.socialPlatform() !== "pinterest"}>
       {/* Creator Grid or Readwise X Leaderboard */}
       <If
         when={props.socialPlatform() === "readwise_x"}
         else={
           <View class="flex-col gap-2.5">
-            <DirectoryState id="discover-people" name={t("discover.tabSocial")} failed={props.failed()}
-              loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
-              emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
-              retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
-            <Each of={chunkRows(props.socialBrowseItems(), 2)}>
+            <If
+              when={
+                !(
+                  props.socialPlatform() === "xiaohongshu" &&
+                  !props.socialBrowseQuery().trim() &&
+                  !props.socialBrowseLoading() &&
+                  !props.failed() &&
+                  props.socialBrowseItems().length === 0
+                )
+              }
+            >
+              <DirectoryState id="discover-people" name={t("discover.tabSocial")} failed={props.failed()}
+                loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
+                emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
+                retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
+            </If>
+            <Each of={chunkRows(props.socialBrowseItems().slice(0, socialVisibleLimit()), 2)}>
               {(row) => (
                 <View class="flex-row gap-3">
                   <Each of={row()}>
@@ -343,6 +364,17 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
                 </View>
               )}
             </Each>
+            <If when={props.socialBrowseItems().length > socialVisibleLimit()}>
+              <View class="items-center pt-1">
+                <SipButton
+                  testID="discover-social-load-more"
+                  size="sm"
+                  variant="secondary"
+                  label={`展开更多（已显 ${Math.min(socialVisibleLimit(), props.socialBrowseItems().length)} / ${props.socialBrowseItems().length}）`}
+                  onPress={() => socialVisibleLimit.set(socialVisibleLimit() + SOCIAL_PAGE_SIZE)}
+                />
+              </View>
+            </If>
           </View>
         }
       >
@@ -409,6 +441,7 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
             </View>
           </If>
         </View>
+      </If>
       </If>
     </View>
   );

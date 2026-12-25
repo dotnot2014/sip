@@ -11,6 +11,7 @@ import {
   normalizeUiTypography,
   quoteCssFontFamily,
   resolveUiFontStacks,
+  UI_FONT_SCALE_OPTIONS,
   WINDOWS_UI_FONT_MONO,
   WINDOWS_UI_FONT_SANS,
 } from "../src/utils/uiTypography";
@@ -65,6 +66,9 @@ test("detectUiFontPreset and normalizeUiFontScale handle presets, custom combos,
   );
   expect(detectUiFontPreset({ zh: "Noto Serif SC", en: "Inter", mono: "" })).toBe("custom");
   expect(detectUiFontPreset({ zh: "", en: "", mono: "JetBrains Mono" })).toBe("custom");
+
+  expect(UI_FONT_SCALE_OPTIONS.map((o) => o.value)).toEqual([0.9, 1, 1.1, 1.25]);
+  expect(UI_FONT_SCALE_OPTIONS.map((o) => o.label)).toEqual(["90%", "100%", "110%", "125%"]);
 
   expect(normalizeUiFontScale(0.5)).toBe(0.85);
   expect(normalizeUiFontScale(2.0)).toBe(1.25);

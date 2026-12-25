@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on state::SipState, ambient_brain, bilibili, discovery, hn, hn_discussion, media, mcp_handlers, readability, social, social_discover, ted, wechat_mp, youtube, subcast_core::{ai, ctx::NoopSink, db, llm, ops, settings}
- * [OUTPUT]: exports smart_excerpt, query_platform_fanout, handle_fetch_content, handle_research, handle_translate, handle_generate_cards, handle_run_pipeline
+ * [INPUT]: 调研优先使用 topic，兼容旧助理的 query。显式空来源不回退联网。depends on state::SipState, ambient_brain, bilibili, discovery, hn, hn_discussion, media, mcp_handlers, readability, social, social_discover, ted, wechat_mp, youtube, subcast_core::{ai, ctx::NoopSink, db, llm, ops, settings}
+ * [OUTPUT]: 播客先剔除视频再截取。exports smart_excerpt, query_platform_fanout, handle_fetch_content, handle_research, handle_translate, handle_generate_cards, handle_run_pipeline
  * [POS]: CLI-converged omnichannel acquisition, parallel fan-out, two-phase intelligence research, translation, card generation, and multi-stage pipeline engine shared by HTTP and stdio MCP
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -118,6 +118,8 @@ fn expand_platforms(raw: &[String]) -> Vec<String> {
             "podcasts" => "podcast",
             "blog" => "blogs",
             "pack" => "packs",
+            "tg" => "telegram",
+            "gnews" | "googlenews" => "google_news",
             other => other,
         };
         match norm {
@@ -852,7 +854,7 @@ async fn query_one_platform_normalized(
             "podcast" => {
                 if let Ok(v) = crate::media::search_media(&state, &query, None).await {
                     if let Some(arr) = v["results"].as_array() {
-                        for it in arr.iter().take(limit) {
+                        for it in arr.iter().filter(|it| it["isVideo"] != true).take(limit) {
                             hits.push(ResearchHit {
                                 platform: "podcast".into(),
                                 kind: "podcast".into(),
@@ -904,6 +906,69 @@ async fn query_one_platform_normalized(
                                 published: it["publishedText"].as_str().unwrap_or("").to_string(),
                                 metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
                             });
+                        }
+                    }
+                }
+            }
+            "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+            | "douyin" | "sspai" | "arxiv" | "google_news" => {
+                if let Ok(v) = crate::social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                    if let Some(n) = v["notice"].as_str() {
+                        notice = Some(n.to_string());
+                    }
+                    if let Some(arr) = v["items"].as_array() {
+                        for it in arr.iter().take(limit) {
+                            hits.push(ResearchHit {
+                                platform: platform.clone(),
+                                kind: it["mediaKind"].as_str().unwrap_or("article").to_string(),
+                                title: it["title"].as_str().unwrap_or("").to_string(),
+                                author: it["author"].as_str().unwrap_or("").to_string(),
+                                snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                url: it["url"].as_str().unwrap_or("").to_string(),
+                                published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            "telegram" | "substack" => {
+                if want_content {
+                    if let Ok(v) = crate::social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                        if let Some(n) = v["notice"].as_str() {
+                            notice = Some(n.to_string());
+                        }
+                        if let Some(arr) = v["items"].as_array() {
+                            for it in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: platform.clone(),
+                                    kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                    title: it["title"].as_str().unwrap_or("").to_string(),
+                                    author: it["author"].as_str().unwrap_or("").to_string(),
+                                    snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                    url: it["url"].as_str().unwrap_or("").to_string(),
+                                    published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                    metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if want_creators {
+                    if let Ok(v) = crate::social::search_people(&state, &query, Some(&platform), Some(limit.min(8))).await {
+                        if let Some(arr) = v["results"].as_array().or_else(|| v["people"].as_array()) {
+                            for p in arr.iter().take(limit.min(8)) {
+                                hits.push(ResearchHit {
+                                    platform: platform.clone(),
+                                    kind: "channel".into(),
+                                    title: p["name"].as_str().unwrap_or("").to_string(),
+                                    author: p["handle"].as_str().unwrap_or("").to_string(),
+                                    snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                    url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                    published: String::new(),
+                                    metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
                         }
                     }
                 }
@@ -965,19 +1030,43 @@ async fn query_one_platform_normalized(
                 }
             }
             other => {
-                if let Ok(v) = crate::social::search_people(&state, &query, Some(other), Some(limit)).await {
-                    if let Some(arr) = v["people"].as_array().or_else(|| v["items"].as_array()) {
-                        for p in arr.iter().take(limit) {
-                            hits.push(ResearchHit {
-                                platform: other.to_string(),
-                                kind: "person".into(),
-                                title: p["name"].as_str().unwrap_or("").to_string(),
-                                author: p["handle"].as_str().unwrap_or("").to_string(),
-                                snippet: p["bio"].as_str().unwrap_or("").to_string(),
-                                url: p["inputUrl"].as_str().unwrap_or("").to_string(),
-                                published: String::new(),
-                                metrics: p["followers"].as_str().unwrap_or("").to_string(),
-                            });
+                if want_content
+                    && matches!(other, "x" | "weibo" | "zhihu" | "xhs" | "xiaohongshu")
+                    && crate::everyinfra::is_configured(&state)
+                {
+                    let norm_p = if other == "xhs" { "xiaohongshu" } else { other };
+                    if let Ok(v) = crate::social_discover::search_platform_content(&state, norm_p, &query, limit).await {
+                        if let Some(arr) = v["items"].as_array() {
+                            for it in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: norm_p.to_string(),
+                                    kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                    title: it["title"].as_str().unwrap_or("").to_string(),
+                                    author: it["author"].as_str().unwrap_or("").to_string(),
+                                    snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                    url: it["url"].as_str().unwrap_or("").to_string(),
+                                    published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                    metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if want_creators {
+                    if let Ok(v) = crate::social::search_people(&state, &query, Some(other), Some(limit)).await {
+                        if let Some(arr) = v["people"].as_array().or_else(|| v["results"].as_array()).or_else(|| v["items"].as_array()) {
+                            for p in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: other.to_string(),
+                                    kind: "person".into(),
+                                    title: p["name"].as_str().unwrap_or("").to_string(),
+                                    author: p["handle"].as_str().unwrap_or("").to_string(),
+                                    snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                    url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                    published: String::new(),
+                                    metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
                         }
                     }
                 }
@@ -1067,9 +1156,13 @@ pub fn query_platform_fanout(
 pub fn handle_research(state: &Arc<SipState>, args: &Value) -> Result<Value> {
     let t0 = Instant::now();
     let topic = non_empty_arg(args, "topic")
+        .or_else(|| non_empty_arg(args, "query"))
         .ok_or_else(|| invalid_params("Missing 'topic' to research across platforms."))?;
     let mut raw_sources = parse_string_list(args, "sources", Some("on"));
     if raw_sources.is_empty() {
+        if args.get("sources").is_some() || args.get("on").is_some() || args.get("platforms").is_some() {
+            return Err(invalid_params("请用 sources 数组指定有效的调研来源"));
+        }
         raw_sources = vec![
             "local".into(),
             "reddit".into(),

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ReaderScale 提供百段长文、多个频道与本地检索。
- * [OUTPUT]: 验证直接跳转、同栏目多次往返与跨页恢复。未读跨页与节目组检索都能往返。验证续读写入失败及异步切文。验证回顶和相邻项。验证离开页面后恢复选中项、筛选词与阅读位置。
+ * [OUTPUT]: 核对全部订阅的未读偏好、显式重置和导航快照。验证直接跳转、同栏目多次往返与跨页恢复。未读跨页与节目组检索都能往返。验证续读写入失败及异步切文。验证回顶和相邻项。验证离开页面后恢复选中项、筛选词与阅读位置。
  * [POS]: 侧栏、设置和阅读区共用的连续操作回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -122,6 +122,66 @@ test("读到第二页后，进入设置再退出仍保留未读筛选和当前�
   expect(app.shows("id:stream-article-article-0")).toBe(false);
   await app.keyboard.press("e");
   await app.waitFor("text:河畔观察手记 · 17 篇");
+});
+
+const allSubscriptionsUnreadKey = "sip.allSubscriptions.unreadOnly";
+
+test("全部订阅未读偏好在侧栏重进、重启和重置后生效", async () => {
+  const readRow = "id:stream-article-article-0";
+  const unreadRow = "id:stream-article-article-1";
+  let storage: Record<string, string>;
+  {
+    using app = await reader({ "audit.firstArticleRead": "1" });
+    await app.waitFor(readRow);
+    await app.press("id:stream-filter-btn");
+    await app.press("id:stream-filter-unread");
+    await app.waitFor(unreadRow);
+    expect(app.shows(readRow)).toBe(false);
+
+    await app.press("id:sidebar-member-rss:feed-0");
+    await app.waitFor(readRow);
+    await app.press("id:stream-filter-btn");
+    await app.press("id:stream-filter-all");
+    await app.press("id:sidebar-all-subs");
+    await app.waitFor("id:stream-article-article-2");
+    expect(app.shows(readRow)).toBe(false);
+    await app.waitUntil(() => app.storage()[allSubscriptionsUnreadKey] === "1");
+    storage = app.storage();
+  }
+  {
+    using app = await reader(storage);
+    await app.waitFor(unreadRow);
+    expect(app.shows(readRow)).toBe(false);
+    await app.press("id:stream-filter-btn");
+    await app.press("id:stream-filter-reset");
+    await app.waitFor(readRow);
+    await app.waitUntil(() => app.storage()[allSubscriptionsUnreadKey] === "0");
+    storage = app.storage();
+  }
+  using app = await reader(storage);
+  await app.waitFor(readRow);
+});
+
+test("全部订阅历史优先于未读偏好，恢复时不会写入偏好", async () => {
+  using app = await reader({ "audit.firstArticleRead": "1" });
+  const readRow = "id:stream-article-article-0";
+  const unreadRow = "id:stream-article-article-1";
+  await app.waitFor(readRow);
+  await app.press("id:sidebar-knowledge-btn");
+  await app.press("id:sidebar-all-subs");
+  await app.waitFor(readRow);
+  await app.press("id:stream-filter-btn");
+  await app.press("id:stream-filter-unread");
+  await app.waitFor(unreadRow);
+  await app.press("id:sidebar-back");
+  await app.press("id:sidebar-back");
+  await app.waitFor(readRow);
+  await app.waitUntil(() => app.storage()[allSubscriptionsUnreadKey] === "1");
+
+  // 历史中已经显示全部。用户仍可明确把偏好改回全部。
+  await app.press("id:stream-filter-btn");
+  await app.press("id:stream-filter-all");
+  await app.waitUntil(() => app.storage()[allSubscriptionsUnreadKey] === "0");
 });
 
 test("离开节目组后，后退恢复节目输入词和选中集", async () => {

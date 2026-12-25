@@ -1,19 +1,23 @@
 /**
- * [INPUT]: reading_profile 合并本机阅读偏好。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
- * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、导语原文和发布时间。短摘要要求主标题和导语均匹配。record_event 写入成功后刷新画像。
+ * [INPUT]: recommend_batch 区分订阅推荐和限时选读。reading_profile 合并本机阅读偏好。recommend_reason 解释入选依据。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
+ * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、导语原文和发布时间。限时单选在核对正文前保留同批同名文章。保留推荐原因编号和原始书名。短摘要要求主标题和导语均匹配。record_event 写入成功后刷新画像。
  * [POS]: 为你推荐与 MCP 共用的本机排序。保留订阅与书架入口。发现内容补足空位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+#[path = "recommend_batch.rs"]
+mod batch;
+use batch::{ArticleText, ShownArticles, select_batch};
+#[path = "recommend_reason.rs"]
+mod reason;
 use crate::episode_query;
 use crate::reading_preferences::normalize_ts_ms;
 use crate::reading_profile::ReadingProfile;
 use crate::recommend_pool::{collect_external_candidates, stable_hash};
-use crate::recommend_terms::{cosine_sim, report_headline, tokenize, tokenize_with_concepts};
+use crate::recommend_terms::{cosine_sim, tokenize_with_concepts};
 use crate::state::SipState;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -36,6 +40,10 @@ pub struct RecommendedItem {
     pub has_translation: bool,
     pub is_bookmarked: bool,
     pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_subject: Option<String>,
     pub reason_tag: String,
     pub reason_detail: String,
     pub serendipity: bool,
@@ -44,6 +52,8 @@ pub struct RecommendedItem {
     pub action_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 struct Candidate {
@@ -57,102 +67,6 @@ struct Candidate {
     link: Option<String>,
     has_transcript: bool,
     article_text: Option<ArticleText>,
-}
-
-struct ArticleText {
-    published_ts: i64,
-    headline: String,
-    title: HashMap<String, f64>,
-    installment: Option<String>,
-    lead: String,
-    summary_terms: OnceCell<HashMap<String, f64>>,
-}
-
-impl ArticleText {
-    fn new(title: &str, summary: &str, published_ts: i64) -> Option<Self> {
-        if published_ts <= 0 || summary.trim().is_empty() {
-            return None;
-        }
-        // 分词会丢弃纯数字。连载共用导语时，另行保留期号。
-        static ISSUE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(
-                r"(?i)第\s*([0-9零〇一二三四五六七八九十百千]+)\s*[期篇章节讲集回卷]|\b(?:part|chapter|episode|issue)\s*#?(\d+)\b",
-            )
-            .expect("连载期号表达式")
-        });
-        let installment = ISSUE
-            .captures(title)
-            .and_then(|m| m.get(1).or_else(|| m.get(2)).map(|n| n.as_str().to_owned()));
-        let headline = report_headline(title);
-        Some(Self {
-            published_ts,
-            headline: headline.to_owned(),
-            title: tokenize(headline),
-            installment,
-            lead: summary.trim().chars().take(320).collect(),
-            summary_terms: OnceCell::new(),
-        })
-    }
-
-    fn same_report(&self, other: &Self) -> bool {
-        const THREE_DAYS_MS: u64 = 3 * 86_400_000;
-        if self.published_ts.abs_diff(other.published_ts) > THREE_DAYS_MS
-            || matches!((&self.installment, &other.installment), (Some(a), Some(b)) if a != b)
-        {
-            return false;
-        }
-        // 一句导语常不足 14 个有效词。此时只接受完整主标题和导语的双重匹配。
-        if self.headline == other.headline
-            && self.lead == other.lead
-            && title_key(&self.headline).is_some()
-            && self.lead.chars().take(24).count() == 24
-        {
-            return true;
-        }
-        if cosine_sim(&self.title, &other.title) < 0.34 {
-            return false;
-        }
-        let a = self.summary_terms.get_or_init(|| tokenize(&self.lead));
-        let b = other.summary_terms.get_or_init(|| tokenize(&other.lead));
-        a.len().min(b.len()) >= 14 && cosine_sim(a, b) >= 0.54
-    }
-}
-
-#[derive(Default)]
-struct ShownArticles {
-    titles: HashSet<String>,
-    links: HashSet<String>,
-    reports: Vec<ArticleText>,
-}
-
-impl ShownArticles {
-    fn load(state: &SipState, ids: &HashSet<String>) -> Result<Self> {
-        let mut shown = Self::default();
-        if ids.is_empty() {
-            return Ok(shown);
-        }
-        // 已打开的文章退出未读候选池，仍按本轮展示的文章编号比对。
-        let db = state.rss_read();
-        let mut query = db.conn().prepare_cached(
-            "SELECT title, rewrite_title, summary, published_ts, link FROM articles
-             WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
-        let mut rows = query.query([serde_json::to_string(ids)?])?;
-        while let Some(row) = rows.next()? {
-            let title: String = row.get(0)?;
-            let rewrite: Option<String> = row.get(1)?;
-            let summary: String = row.get(2)?;
-            let time = normalize_ts_ms(row.get(3)?);
-            shown
-                .titles
-                .extend(title_key(rewrite.as_deref().unwrap_or(&title)));
-            shown.links.insert(row.get(4)?);
-            shown
-                .reports
-                .extend(ArticleText::new(&title, &summary, time));
-        }
-        Ok(shown)
-    }
 }
 
 pub fn record_event(
@@ -185,6 +99,28 @@ pub fn recommend_for_you(
     kind_filter: Option<&str>,
     exclude_ids: &HashSet<String>,
     seed: u64,
+) -> Result<Value> {
+    ranked_items(state, limit, kind_filter, exclude_ids, seed, None)
+}
+
+pub(crate) fn timed_candidates(
+    state: &SipState,
+    limit: usize,
+    kind_filter: Option<&str>,
+    exclude_ids: &HashSet<String>,
+    seed: u64,
+    fresh_passage: &mut dyn FnMut(&str) -> bool,
+) -> Result<Value> {
+    ranked_items(state, limit, kind_filter, exclude_ids, seed, Some(fresh_passage))
+}
+
+fn ranked_items(
+    state: &SipState,
+    limit: usize,
+    kind_filter: Option<&str>,
+    exclude_ids: &HashSet<String>,
+    seed: u64,
+    fresh_passage: Option<&mut dyn FnMut(&str) -> bool>,
 ) -> Result<Value> {
     let t0 = Instant::now();
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -253,12 +189,15 @@ pub fn recommend_for_you(
                     has_translation: a.has_translation,
                     is_bookmarked: a.is_bookmarked,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: (!a.link.trim().is_empty()).then(|| a.link.clone()),
                 },
                 has_transcript: false,
                 article_text: ArticleText::new(&a.title, &a.summary, pub_ms),
@@ -314,12 +253,15 @@ pub fn recommend_for_you(
                     has_translation: false,
                     is_bookmarked: favorite,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: ep.link.clone().filter(|s| !s.trim().is_empty()),
                 },
                 has_transcript: ep.has_transcript,
                 article_text: None,
@@ -378,12 +320,15 @@ pub fn recommend_for_you(
                     has_translation: false,
                     is_bookmarked: bk.highlight_count > 0,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: None,
                 },
                 has_transcript: false,
                 article_text: None,
@@ -429,12 +374,15 @@ pub fn recommend_for_you(
                 has_translation: false,
                 is_bookmarked: false,
                 score: 0.0,
+                reason_code: None,
+                reason_subject: None,
                 reason_tag: ext.reason_tag,
                 reason_detail: ext.reason_detail,
                 serendipity: true,
                 is_external: true,
                 action_kind: Some(ext.action_kind),
-                action_url: Some(ext.action_url),
+                action_url: Some(ext.action_url.clone()),
+                url: (!ext.action_url.trim().is_empty()).then(|| ext.action_url),
             },
             tokens: tokenize_with_concepts(&ext.corpus_text),
             has_transcript: false,
@@ -569,63 +517,12 @@ pub fn recommend_for_you(
         c.base_score = (raw * quality_bonus + seed_boost) * penalty * topic.factor;
         c.item.score = (c.base_score * 100.0).round() / 100.0;
 
-        if topic.liked {
-            c.item.reason_tag = "你想多看的主题".into();
-            c.item.reason_detail = "与你选过「多看这类」的内容主题相近".into();
-        } else if let Some(title) = topic.saved_title {
-            c.item.reason_tag = "延伸阅读".into();
-            c.item.reason_detail = format!(
-                "与你收藏的《{}》主题相近",
-                title.chars().take(52).collect::<String>()
-            );
-        } else if topic.memory >= 0.14 {
-            c.item.reason_tag = "关注领域".into();
-            c.item.reason_detail = "与阅读记忆中列出的关注领域相符".into();
-        } else if c.item.is_external {
-            // 保留发现目录提供的来源、试读或试听说明。
-            continue;
-        } else if c.item.kind == "book" && c.item.progress > 0.01 {
-            c.item.reason_tag = "继续阅读".into();
-            c.item.reason_detail = format!("上次读到 {:.0}%，可从原处继续", c.item.progress * 100.);
-        } else if c.item.kind == "book" {
-            c.item.reason_tag = "来自书架".into();
-            c.item.reason_detail = "从书架中尚未读完的书里选出".into();
-        } else if let Some((title, _)) = profile
-            .reading_book_titles
-            .iter()
-            .find(|(_, terms)| cosine_sim(&c.tokens, terms) >= 0.16)
-        {
-            c.item.reason_tag = "在读延伸".into();
-            c.item.reason_detail = format!("与你在读的《{title}》主题相近");
-        } else if profile.source_has_hl.contains(&c.item.source_id) {
-            c.item.reason_tag = "曾有划线".into();
-            c.item.reason_detail = format!("你曾在「{}」的文章中划线", c.item.source_name);
-        } else if sim_topic >= 0.42 && !user_profile.is_empty() {
-            c.item.reason_tag = "话题相近".into();
-            c.item.reason_detail = "与近期阅读记录中的主题相近".into();
-        } else if c.has_transcript {
-            c.item.reason_tag = "已有字幕".into();
-            c.item.reason_detail = "播放时可对照字幕阅读".into();
-        } else if c.item.has_rewrite {
-            c.item.reason_tag = "附有精读".into();
-            c.item.reason_detail = "可打开精读查看要点".into();
-        } else if c.item.kind == "media" {
-            c.item.reason_tag = if c.item.progress > 0. {
-                "继续播放"
-            } else {
-                "尚未播放"
-            }
-            .into();
-            c.item.reason_detail = c.item.source_name.clone();
-        } else {
-            c.item.reason_tag = if age_hours <= 24. {
-                "最近更新"
-            } else {
-                "未读文章"
-            }
-            .into();
-            c.item.reason_detail = format!("来自「{}」的未读文章", c.item.source_name);
-        }
+        c.explain(
+            &profile,
+            &topic,
+            sim_topic >= 0.42 && !user_profile.is_empty(),
+            age_hours <= 24.,
+        );
     }
 
     let shown = if allow_article {
@@ -633,7 +530,7 @@ pub fn recommend_for_you(
     } else {
         ShownArticles::default()
     };
-    let (items, cycled) = select_batch(candidates, limit, !exclude_ids.is_empty(), &shown);
+    let (items, cycled) = select_batch(candidates, limit, !exclude_ids.is_empty(), &shown, fresh_passage);
     Ok(json!({
         "items": items,
         "coldStart": cold_start,
@@ -643,145 +540,4 @@ pub fn recommend_for_you(
         "poolSize": pool_size,
         "cycled": cycled,
     }))
-}
-
-// 同一长标题跨源转载只留一条。短标题（如「周报」）按实际链接区分。
-fn title_key(title: &str) -> Option<String> {
-    let text: String = title
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    (text.chars().count() >= 8).then_some(text)
-}
-
-fn http_link(candidate: &Candidate) -> Option<&str> {
-    candidate
-        .link
-        .as_deref()
-        .filter(|link| link.starts_with("https://") || link.starts_with("http://"))
-}
-
-fn select_batch(
-    mut candidates: Vec<Candidate>,
-    limit: usize,
-    has_history: bool,
-    shown: &ShownArticles,
-) -> (Vec<RecommendedItem>, bool) {
-    candidates.sort_by(|a, b| {
-        a.seen_in_session
-            .cmp(&b.seen_in_session)
-            .then_with(|| a.item.is_external.cmp(&b.item.is_external))
-            .then_with(|| b.base_score.total_cmp(&a.base_score))
-            .then_with(|| a.item.id.cmp(&b.item.id))
-    });
-    let title_keys: Vec<_> = candidates
-        .iter()
-        .map(|c| title_key(&c.item.title))
-        .collect();
-    let titles_with_summary: HashSet<_> = candidates
-        .iter()
-        .zip(&title_keys)
-        .filter(|(c, _)| c.article_text.is_some() && !c.seen_in_session)
-        .filter_map(|(_, key)| key.as_deref())
-        .collect();
-    let mut titles = HashSet::new();
-    let mut urls = HashSet::new();
-    let mut remaining: Vec<_> = candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let url = http_link(c);
-            let title = title_keys[i].as_deref();
-            if !c.seen_in_session
-                && c.item.kind == "article"
-                && !c.item.is_external
-                && (url.is_some_and(|link| shown.links.contains(link))
-                    || title.is_some_and(|key| {
-                        shown.titles.contains(key)
-                            || (c.article_text.is_none() && titles_with_summary.contains(key))
-                    })
-                    || c.article_text.as_ref().is_some_and(|report| {
-                        shown
-                            .reports
-                            .iter()
-                            .any(|previous| report.same_report(previous))
-                    }))
-            {
-                return None;
-            }
-            if url.is_some_and(|link| !urls.insert(link)) {
-                return None;
-            }
-            title
-                .is_none_or(|key| titles.insert((c.item.kind.as_str(), key)))
-                .then_some(i)
-        })
-        .collect();
-    let mut cycled = false;
-    let mut items = Vec::with_capacity(limit);
-    let mut picked: HashMap<&str, usize> = HashMap::new();
-    let mut outside = 0;
-    let mut similarity = vec![0.0_f64; candidates.len()];
-
-    // 每轮只增量比较刚入选的一篇。单一来源时允许补位，避免用目录挤掉未读订阅。
-    while items.len() < limit && !remaining.is_empty() {
-        let slot = items.len();
-        let mut fresh = remaining
-            .iter()
-            .filter(|&&i| !candidates[i].seen_in_session);
-        cycled |= has_history && fresh.clone().count() < limit - slot;
-        let local = fresh.any(|&i| !candidates[i].item.is_external);
-        let require_local = local && (slot == 0 || outside >= limit / 3);
-        let explore = slot % 6 == 5;
-        let mut best = None;
-        let mut best_score = f64::NEG_INFINITY;
-        for (pos, &i) in remaining.iter().enumerate() {
-            let c = &candidates[i];
-            if (require_local && c.item.is_external) || (c.seen_in_session && !cycled) {
-                continue;
-            }
-            let count = picked
-                .get(c.item.source_id.as_str())
-                .copied()
-                .unwrap_or_default();
-            let diversity = if explore { 0.48 } else { 0.22 };
-            let repeat = if c.seen_in_session { 1.5 } else { 0. };
-            let score =
-                c.base_score - diversity * similarity[i] - (count as f64 * 0.08).min(0.32) - repeat;
-            if score > best_score {
-                best_score = score;
-                best = Some(pos);
-            }
-        }
-        let Some(pos) = best else {
-            break;
-        };
-        let i = remaining.swap_remove(pos);
-        let chosen = &candidates[i];
-        let mut item = chosen.item.clone();
-        if item.is_external {
-            outside += 1;
-        }
-        item.serendipity |= explore;
-        *picked.entry(&chosen.item.source_id).or_default() += 1;
-        items.push(item);
-        if items.len() < limit {
-            remaining.retain(|&j| {
-                let next = &candidates[j];
-                if chosen
-                    .article_text
-                    .as_ref()
-                    .zip(next.article_text.as_ref())
-                    .is_some_and(|(a, b)| a.same_report(b))
-                {
-                    return false;
-                }
-                similarity[j] = similarity[j].max(cosine_sim(&chosen.tokens, &next.tokens));
-                true
-            });
-        }
-    }
-    cycled |= has_history && items.len() < limit;
-    (items, cycled)
 }

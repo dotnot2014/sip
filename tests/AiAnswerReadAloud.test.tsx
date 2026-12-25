@@ -12,7 +12,7 @@ test("AI 回答操作栏朗读：纯图解回答提示无可读文字，正文�
   await app.waitFor("text:tts-owner:none");
 
   await app.press("id:ai-answer-read-aloud");
-  await app.waitFor("text:toast:这条回答没有可朗读的文字");
+  await app.waitFor("text:toast:没有可朗读的文字");
   expect(app.shows("text:tts-owner:none")).toBe(true);
 
   await app.press("id:show-prose");

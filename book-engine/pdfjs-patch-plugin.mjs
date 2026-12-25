@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on node:fs and pdfjs-dist/legacy/build/pdf.mjs
- * [OUTPUT]: exports createPdfjsPatchPlugin() esbuild plugin applying NeoRead-inspired PDF.js performance & object-color patches
- * [POS]: Build-time patch layer for book-engine/build.mjs, keeping external node_modules untouched while accelerating PDF rendering
+ * [INPUT]: 读取 PDF.js 的主模块、工作线程和两份备用解码器。
+ * [OUTPUT]: 给页面绘制加速并映射主题色。将 OpenJPEG 和 JBIG2 的备用模块打进离线脚本。
+ * [POS]: 只改构建输入。保留 PDF.js 优先使用 WebAssembly 的路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import fs from "node:fs";
+import path from "node:path";
 
 function replaceOnce(src, target, replacement, label) {
   const first = src.indexOf(target);
@@ -180,6 +181,21 @@ export function patchPdfjsLegacySource(src) {
   return out;
 }
 
+// 自定义资源地址只能取二进制，无法作为 ES 模块导入。
+// 仅替换 PDF.js 的备用模块加载。保留原来的异常处理和实例缓存。
+function patchPdfjsWorkerSource(src) {
+  return replaceOnce(
+    src,
+    'const mod = await import(\n      /*webpackIgnore: true*/\n      /*@vite-ignore*/\n      `${WasmImage.#wasmUrl}${this._noWasmFilename}`);',
+    `const mod = this._noWasmFilename === "openjpeg_nowasm_fallback.js"
+        ? await import("../../wasm/openjpeg_nowasm_fallback.js")
+        : this._noWasmFilename === "jbig2_nowasm_fallback.js"
+          ? await import("../../wasm/jbig2_nowasm_fallback.js")
+          : await import(WasmImage.#wasmUrl + this._noWasmFilename);`,
+    "WasmImage offline fallback"
+  );
+}
+
 export function createPdfjsPatchPlugin() {
   return {
     name: "sip-pdfjs-patches",
@@ -188,6 +204,16 @@ export function createPdfjsPatchPlugin() {
         const raw = await fs.promises.readFile(args.path, "utf8");
         const patched = patchPdfjsLegacySource(raw);
         return { contents: patched, loader: "js" };
+      });
+      build.onLoad({ filter: /pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.worker\.mjs$/ }, async (args) => {
+        const raw = await fs.promises.readFile(args.path, "utf8");
+        const patched = patchPdfjsWorkerSource(raw);
+        return { contents: patched, loader: "js", resolveDir: path.dirname(args.path) };
+      });
+      build.onLoad({ filter: /pdfjs-dist[\\/]wasm[\\/](?:openjpeg|jbig2)_nowasm_fallback\.js$/ }, async (args) => {
+        const raw = await fs.promises.readFile(args.path, "utf8");
+        const patched = raw.replaceAll("import.meta.url", '""');
+        return { contents: patched, loader: "js", resolveDir: path.dirname(args.path) };
       });
     },
   };

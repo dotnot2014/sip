@@ -78,6 +78,7 @@ test("sidebarVisibility 纯函数正确处理 auto 空集合、showHn 继承与�
 
   // Top nav & Study section auto-collapse (3-drawer layout)
   const minimal = makeSettings({
+    showAssistant: false,
     showDiscover: false,
     showForYou: false,
     showWalk: false,

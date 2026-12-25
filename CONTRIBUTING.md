@@ -20,7 +20,9 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 `tests/` 使用合成数据。`App.test.tsx` 还会访问在线节目搜索和 RSS。可单独运行 Rust 测试。Cohere 模型下载是手动联网测试，默认跳过。不要使用发布脚本测试本地改动。
 
-`scripts/prepare.sh` 只在缺少快照时写入示例数据。示例必须与当前打包脚本的输出逐字节相同。`python3 scripts/assets-manifest.py --verify` 严格核对正式快照。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
+`scripts/prepare.sh` 从 `ext/sip-native/Cargo.lock` 为 NSH 的两个工作区提供初始依赖版本。发现图标库和宿主使用不同版本的 `nsh-core` 时，重新运行准备脚本，再执行 `nsh check`。同版锁文件保留。
+
+准备脚本只在缺少快照时写入示例数据。示例必须与当前打包脚本的输出逐字节相同。`python3 scripts/assets-manifest.py --verify` 严格核对正式快照。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
 
 ## 本机 CLI Agent
 
@@ -66,9 +68,11 @@ git -C ../qiaomu-reader checkout --detach 44c04ed3c501ffc5616e184530d0574174e9b4
 (cd ../qiaomu-reader && npm ci --ignore-scripts && node patch-pdfjs.cjs)
 git clone https://github.com/joeseesun/joka.git ../joka-mobile
 git -C ../joka-mobile checkout --detach 197c1fc65b9122d73fca1409db4b3b77f7887150
-npm install --prefix .. --no-save --no-package-lock --ignore-scripts uqr@0.1.3 playwright@1.61.1
+npm install --prefix .. --no-save --no-package-lock --ignore-scripts uqr@0.1.3 playwright@1.61.1 binaryen@134.0.0
 node book-engine/build.mjs
 node book-engine/build-joka.mjs
 ```
+
+Run `nsh check` first to generate the TypeScript configuration. Binaryen removes Relaxed SIMD from OpenJPEG for WebKit. Run `python3 book-engine/test_pdf_scans.py` with Pillow, Playwright and its WebKit browser installed to check the offline decoders.
 
 The reader and poster bundles are committed. Only run these commands to regenerate them. Use a fresh parent directory because npm writes dependencies to its `node_modules`. The scripts update the offline engine, Kindle converter and poster previews. Check the new files and licenses before submitting.

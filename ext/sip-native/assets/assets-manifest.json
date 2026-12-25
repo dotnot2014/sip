@@ -13,13 +13,18 @@
     },
     {
       "path": "independent-blogs.json.gz",
-      "sha256": "19bf70d7200aad6705a697e67b320e80eebc777f142c5eae9f28417145427964",
-      "bytes": 164260
+      "sha256": "5deb2cab8ba7e671b6ca0dfb0422e2471ae3cd3ca36c7ee36c1cc4d2b2349d19",
+      "bytes": 229260
     },
     {
       "path": "bestblogs-wechat.json",
-      "sha256": "e3f09833e1e8ff0339bc491868d61483e56f45778f24421ba7afa4e59384ff88",
-      "bytes": 98214
+      "sha256": "db8151ae74ccf5245571c612a9080c561d234e63d35661ba9ff3475a05bb6f36",
+      "bytes": 199069
+    },
+    {
+      "path": "bestblogs-social.json",
+      "sha256": "6919bbf24d2643c4c8fbc578619334165006deb2a9a68ee50df7c0c25aa2f138",
+      "bytes": 108589
     },
     {
       "path": "qiaomu-source-descriptions.json",
@@ -38,8 +43,8 @@
     },
     {
       "path": "sip-joka.js.gz",
-      "sha256": "8acc8246dc1de52d40286335dc082b4d813c8933c4868eadc0a3985bc3253045",
-      "bytes": 42144
+      "sha256": "dd14a2d2aed9bdeda327068d309e1b9007eb398b908c214a79d45094e2ec8887",
+      "bytes": 43493
     },
     {
       "path": "book-engine/index.html",
@@ -48,13 +53,13 @@
     },
     {
       "path": "book-engine/book-engine.css",
-      "sha256": "cf281c4b1c319d716b3c4ddf106130b0b0d119b87e878a14199b861e2b276421",
-      "bytes": 11651
+      "sha256": "fd6338c578265d72aa0f03ac94203f79da81c0761055f2d53ec7d925e6d14697",
+      "bytes": 15177
     },
     {
       "path": "book-engine/book-engine.js.gz",
-      "sha256": "48533ea6665cc7a3a46e405cfa9b40ba122038016cb606ec60a267fad55853ee",
-      "bytes": 1349059
+      "sha256": "c03c718256abcc41c4ca9cd98c4f54ef0c1ed70dc566172483917647eecae92f",
+      "bytes": 1518800
     },
     {
       "path": "book-engine/kindle-converter.cjs.gz",

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on nsh primitives (Each, If, Text, View, computed), appStore (activeEpisodeDetail, companionPrefs, sipSettings, updateCompanionPrefs, updateSipTypography, resetTypographyScope), subtitleColors, playback currentTime, Icons, SipButton, SipTooltip
  * [OUTPUT]: exports SubtitleStyleEditor shared by MediaWorkspace in-player popover and SettingsReadingPanel
- * [POS]: Single source of truth for bilingual video subtitle colors, live preview stage, viewing scenes, backing look, order, mode, and size
+ * [POS]: Single source of truth for bilingual video subtitle colors, live preview stage, viewing scenes, backing look, order, mode, and overlay-only size (12–32px)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Text, View } from "nsh";
@@ -84,50 +84,59 @@ export function SubtitleStyleEditor(props: { compact?: boolean }) {
     });
   };
 
-  const renderZhPreview = () => (
-    <If when={mode() !== "en"}>
-      <View class="items-center">
-        <Each of={wrappedZh()}>
-          {(line) => (
-            <Text
-              class="font-medium text-center"
-              style={{
-                color: zhColor(),
-                fontFamily: previewFont(),
-                fontSize: Math.min(18, Math.max(12, fontSize() - (props.compact ? 1 : 0))),
-                lineHeight: Math.round(Math.min(18, Math.max(12, fontSize())) * 1.4),
-                textShadow:
-                  look() === "outline"
-                    ? "0 1px 3px rgba(0,0,0,0.92), 0 0 6px rgba(0,0,0,0.75)"
-                    : undefined,
-              }}
-            >
-              {line()}
-            </Text>
-          )}
-        </Each>
-      </View>
-    </If>
-  );
+  const renderZhPreview = () => {
+    const sz = Math.min(22, Math.max(12, fontSize() - (props.compact ? 1 : 0)));
+    return (
+      <If when={mode() !== "en"}>
+        <View class="items-center">
+          <Each of={wrappedZh()}>
+            {(line) => (
+              <Text
+                class="font-medium text-center"
+                style={{
+                  color: zhColor(),
+                  fontFamily: previewFont(),
+                  fontSize: sz,
+                  lineHeight: Math.round(sz * 1.4),
+                  textShadow:
+                    look() === "outline"
+                      ? "0 1px 3px rgba(0,0,0,0.92), 0 0 6px rgba(0,0,0,0.75)"
+                      : undefined,
+                }}
+              >
+                {line()}
+              </Text>
+            )}
+          </Each>
+        </View>
+      </If>
+    );
+  };
 
-  const renderOrigPreview = () => (
-    <If when={mode() !== "zh"}>
-      <Text
-        class="text-center"
-        style={{
-          color: origColor(),
-          fontSize: Math.max(11, fontSize() - (order() === "zh-first" ? 2 : 0) - (props.compact ? 1 : 0)),
-          lineHeight: Math.round(Math.max(11, fontSize() - 1) * 1.38),
-          textShadow:
-            look() === "outline"
-              ? "0 1px 3px rgba(0,0,0,0.92), 0 0 6px rgba(0,0,0,0.75)"
-              : undefined,
-        }}
-      >
-        {preview().orig}
-      </Text>
-    </If>
-  );
+  const renderOrigPreview = () => {
+    const sz = Math.min(
+      22,
+      Math.max(11, fontSize() - (order() === "zh-first" ? 2 : 0) - (props.compact ? 1 : 0))
+    );
+    return (
+      <If when={mode() !== "zh"}>
+        <Text
+          class="text-center"
+          style={{
+            color: origColor(),
+            fontSize: sz,
+            lineHeight: Math.round(sz * 1.38),
+            textShadow:
+              look() === "outline"
+                ? "0 1px 3px rgba(0,0,0,0.92), 0 0 6px rgba(0,0,0,0.75)"
+                : undefined,
+          }}
+        >
+          {preview().orig}
+        </Text>
+      </If>
+    );
+  };
 
   return (
     <View testID="subtitle-style-editor" class="gap-3">
@@ -386,23 +395,28 @@ export function SubtitleStyleEditor(props: { compact?: boolean }) {
         </View>
 
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-[12px] text-muted-foreground">字幕字号</Text>
+          <Text class="text-[12px] text-muted-foreground">画面字幕字号</Text>
           <View class="flex-row items-center gap-1.5">
             <SipButton
+              testID="sub-size-dec"
               label="−"
               size="xs"
               onPress={() =>
                 void updateSipTypography({ subtitleFontSize: Math.max(12, fontSize() - 1) })
               }
             />
-            <Text class="text-[11.5px] font-medium text-foreground w-10 text-center tabular-nums">
+            <Text
+              testID="sub-size-value"
+              class="text-[11.5px] font-medium text-foreground w-10 text-center tabular-nums"
+            >
               {fontSize()}px
             </Text>
             <SipButton
+              testID="sub-size-inc"
               label="+"
               size="xs"
               onPress={() =>
-                void updateSipTypography({ subtitleFontSize: Math.min(24, fontSize() + 1) })
+                void updateSipTypography({ subtitleFontSize: Math.min(32, fontSize() + 1) })
               }
             />
           </View>

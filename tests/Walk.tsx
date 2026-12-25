@@ -1,10 +1,11 @@
 /**
- * [INPUT]: SipShell、无浏览器测试用的原生图片渲染器、模拟的原声、词典、字幕和四类本地内容和延迟返回的推荐。
+ * [INPUT]: SipShell、无浏览器测试用的原生图片渲染器、模拟的原声、词典、字幕和四类本地内容。按测试存储指定的切栏顺序返回推荐。
  * [OUTPUT]: 提供可复现的漫步窗口，隔离用户书架与学习记录。
  * [POS]: 只供 Walk.test.tsx 和原生验收使用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { mount } from "nsh";
+import { mount, Storage } from "nsh";
+import { walk } from "../src/store/walk";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
@@ -79,8 +80,15 @@ sipApi.translateWalk = async ({title, summary}) => {
   }
   return !title && summary === "Listen to the river." ? { summary: "沿着同一段河道，跟录音师听听天亮前的半小时。" } : {};
 };
+// 先请求文章，再切到生词。由后一个请求释放前一个，不猜测机器耗时。
+let releaseArticle: (() => void) | undefined;
 sipApi.getRecommendFeed = async () => {
-  await new Promise<void>((done) => setTimeout(done, 220));
+  if (walk.filter() === "article" && await Storage.getItem("walk.delayedArticle") === "hold") {
+    const late = new Promise<void>(resume => { releaseArticle = resume; });
+    await Storage.setItem("walk.delayedArticle", "pending");
+    await late;
+    await Storage.setItem("walk.delayedArticle", "returned");
+  }
   return {
     items: [article as RecommendedItem],
     coldStart: false,
@@ -118,8 +126,12 @@ sipApi.listEpisodes = async (showId) => ({
 sipApi.getEpisodeDetail = async () => ({ episode, chat: [], isFavorite: false,
   transcript:{episodeId:"p",source:"native",language:"en",segments:[{text:"Listen to the river.",start:18,end:21}]},
   zh:["听听河流。"] }) as unknown as EpisodeDetail;
-sipApi.getVocabBook = async () =>
-  ({
+sipApi.getVocabBook = async () => {
+  if (walk.filter() === "word" && releaseArticle) {
+    releaseArticle();
+    releaseArticle = undefined;
+  }
+  return {
     words: [
       {
         id: "w",
@@ -138,7 +150,8 @@ sipApi.getVocabBook = async () =>
     ],
     due: [],
     stats: { total: 1, dueCount: 0, masteredCount: 0, todayReviewed: 0 },
-  }) as VocabBookResponse;
+  } as VocabBookResponse;
+};
 sipApi.study=(async(id:string,action:string,params:Record<string,unknown>={})=>{
   if(id!=="p"||action!=="clip"||params.start!==18||params.end!==21)throw Error("原声时间错误");
   return {path:"/tmp/test-clip.wav"};

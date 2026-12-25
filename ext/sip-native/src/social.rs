@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
+ * [INPUT]: html_escape 解码去标签后的文本。pinterest 将公开主页和画板映射到社交 RSS。depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
  * [OUTPUT]: Reddit 凭据更新要求登录仍有效。后台查询在退出后丢弃旧结果。社交登录和通用重置保持公众号冷却。exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
  * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -201,6 +201,9 @@ pub enum SocialTarget {
     Substack { host: String },
     XiaohongshuUser { id: String },
     ThreadsUser { handle: String },
+    TelegramChannel { username: String },
+    MediumUser { username: String },
+    GoogleNewsTopic { keyword: String },
     BilibiliUser { uid: String },
     DirectFeed { url: String, platform: String, handle: String },
 }
@@ -266,6 +269,15 @@ impl SocialTarget {
             SocialTarget::ThreadsUser { handle } => {
                 format!("https://www.threads.net/@{}", handle.trim_start_matches('@'))
             }
+            SocialTarget::TelegramChannel { username } => {
+                format!("https://t.me/{}", username.trim_start_matches('@'))
+            }
+            SocialTarget::MediumUser { username } => {
+                format!("https://medium.com/@{}", username.trim_start_matches('@'))
+            }
+            SocialTarget::GoogleNewsTopic { keyword } => {
+                format!("gnews://{}", urlencoding::encode(keyword.trim()))
+            }
             SocialTarget::BilibiliUser { uid } => format!("https://space.bilibili.com/{uid}"),
             SocialTarget::DirectFeed { url, .. } => url.clone(),
         }
@@ -289,11 +301,15 @@ impl SocialTarget {
             SocialTarget::Substack { .. } => "substack",
             SocialTarget::XiaohongshuUser { .. } => "xiaohongshu",
             SocialTarget::ThreadsUser { .. } => "threads",
+            SocialTarget::TelegramChannel { .. } => "telegram",
+            SocialTarget::MediumUser { .. } => "medium",
+            SocialTarget::GoogleNewsTopic { .. } => "google_news",
             SocialTarget::BilibiliUser { .. } => "bilibili",
             SocialTarget::DirectFeed { platform, .. } => match platform.as_str() {
                 "mastodon" => "mastodon",
                 "x" => "x",
                 "weibo" => "weibo",
+                "pinterest" => "pinterest",
                 "bluesky" => "bluesky",
                 "jike" => "jike",
                 "zhihu" => "zhihu",
@@ -304,6 +320,9 @@ impl SocialTarget {
                 "substack" => "substack",
                 "xiaohongshu" => "xiaohongshu",
                 "threads" => "threads",
+                "telegram" => "telegram",
+                "medium" => "medium",
+                "google_news" => "google_news",
                 "bilibili" => "bilibili",
                 _ => "web",
             },
@@ -375,6 +394,20 @@ impl SocialTarget {
                 format!("xhs:{short}")
             }
             SocialTarget::ThreadsUser { handle } => format!("@{}", handle.trim_start_matches('@')),
+            SocialTarget::TelegramChannel { username } => {
+                format!("@{}", username.trim_start_matches('@'))
+            }
+            SocialTarget::MediumUser { username } => {
+                format!("@{}", username.trim_start_matches('@'))
+            }
+            SocialTarget::GoogleNewsTopic { keyword } => {
+                let clean = keyword.trim();
+                if clean.is_empty() || clean.eq_ignore_ascii_case("top") || clean.eq_ignore_ascii_case("headlines") {
+                    "Google News 头条".to_string()
+                } else {
+                    format!("新闻:{clean}")
+                }
+            }
             SocialTarget::BilibiliUser { uid } => format!("B站:{uid}"),
             SocialTarget::DirectFeed { handle, .. } => handle.clone(),
         }
@@ -514,6 +547,33 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
             return Some(SocialTarget::ThreadsUser { handle: h.to_string() });
         }
     }
+    if let Some(rest) = low.strip_prefix("tg:").or_else(|| low.strip_prefix("telegram:")) {
+        let len = rest.len();
+        let raw_rest = &trimmed[trimmed.len() - len..];
+        let u = raw_rest.trim().trim_start_matches('@').trim_matches('/');
+        if !u.is_empty() {
+            return Some(SocialTarget::TelegramChannel { username: u.to_string() });
+        }
+    }
+    if let Some(rest) = low.strip_prefix("medium:") {
+        let raw_rest = &trimmed[trimmed.len() - rest.len()..];
+        let u = raw_rest.trim().trim_start_matches('@').trim_matches('/');
+        if !u.is_empty() {
+            return Some(SocialTarget::MediumUser { username: u.to_string() });
+        }
+    }
+    if let Some(rest) = low
+        .strip_prefix("gnews://")
+        .or_else(|| low.strip_prefix("gnews:"))
+        .or_else(|| low.strip_prefix("googlenews:"))
+    {
+        let raw_rest = &trimmed[trimmed.len() - rest.len()..];
+        let decoded = urlencoding::decode(raw_rest.trim().trim_matches('/'))
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| raw_rest.trim().trim_matches('/').to_string());
+        let kw = if decoded.is_empty() { "top".to_string() } else { decoded };
+        return Some(SocialTarget::GoogleNewsTopic { keyword: kw });
+    }
     if let Some(rest) = trimmed.strip_prefix("bili:") {
         let uid = rest.trim().trim_matches('/');
         if !uid.is_empty() {
@@ -540,6 +600,8 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
         || low.starts_with("twitter.com/")
         || low.starts_with("weibo.com/")
         || low.starts_with("m.weibo.cn/")
+        || low.starts_with("pinterest.com/")
+        || low.starts_with("www.pinterest.com/")
         || low.starts_with("bsky.app/")
         || low.starts_with("web.okjike.com/")
         || low.starts_with("m.okjike.com/")
@@ -561,6 +623,10 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
         || low.starts_with("threads.net/")
         || low.starts_with("www.threads.com/")
         || low.starts_with("threads.com/")
+        || low.starts_with("t.me/")
+        || low.starts_with("telegram.me/")
+        || low.starts_with("medium.com/")
+        || low.starts_with("www.medium.com/")
         || low.starts_with("space.bilibili.com/")
     {
         format!("https://{trimmed}")
@@ -576,6 +642,9 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
                 .map(|it| it.filter(|s| !s.is_empty()).collect())
                 .unwrap_or_default();
 
+            if matches!(host.as_str(), "pinterest.com" | "www.pinterest.com") {
+                return crate::pinterest::target(&segs);
+            }
             if host == "x.com"
                 || host == "www.x.com"
                 || host == "twitter.com"
@@ -786,6 +855,37 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
                 }
             }
 
+            if host == "t.me" || host == "www.t.me" || host == "telegram.me" || host == "www.telegram.me" {
+                let candidate = if segs.first() == Some(&"s") {
+                    segs.get(1).copied()
+                } else if segs.len() == 1 {
+                    segs.first().copied()
+                } else {
+                    None
+                };
+                if let Some(ch) = candidate {
+                    let low_ch = ch.to_ascii_lowercase();
+                    let reserved = ["joinchat", "addstickers", "addemoji", "proxy", "share", "iv", "s"];
+                    if !ch.is_empty() && !ch.starts_with('+') && !reserved.contains(&low_ch.as_str()) {
+                        return Some(SocialTarget::TelegramChannel {
+                            username: ch.trim_start_matches('@').to_string(),
+                        });
+                    }
+                }
+            }
+
+            if host == "medium.com" || host == "www.medium.com" {
+                if let Some(first) = segs.first() {
+                    if let Some(u) = first.strip_prefix('@') {
+                        if !u.is_empty() && segs.len() == 1 {
+                            return Some(SocialTarget::MediumUser {
+                                username: u.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+
             if host == "space.bilibili.com" {
                 if let Some(first) = segs.first() {
                     if first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() {
@@ -867,6 +967,17 @@ pub fn list_platform_specs(state: &SipState) -> Vec<SocialPlatformSpec> {
             connected: has_wb,
             account_mask: wb_mask,
             supports_search: true,
+        },
+        SocialPlatformSpec {
+            id: "pinterest".to_string(),
+            name: "Pinterest".to_string(),
+            short_label: "Pinterest".to_string(),
+            auth_kind: "public".to_string(),
+            login_url: None,
+            placeholder: "https://www.pinterest.com/contemporist/architecture/".to_string(),
+            connected: true,
+            account_mask: "公开画板".to_string(),
+            supports_search: false,
         },
         SocialPlatformSpec {
             id: "bluesky".to_string(),
@@ -966,6 +1077,7 @@ pub fn get_social_config(state: &SipState) -> Value {
         state,
         crate::wechat_mp::KEY_WECHAT_DAJIALA_VERIFYCODE,
     ));
+    let (has_ei, ei_mask) = mask_secret(get_secret(state, crate::everyinfra::KEY_EVERYINFRA_KEY));
     let (wx_circuit_rem, wx_circuit_reason) = crate::wechat_mp::wechat_circuit_status();
     let (x_circuit_open, x_circuit_rem, x_circuit_reason) = crate::x_client::circuit_status();
     let xhs_circuit = crate::xiaohongshu::is_xhs_circuit_open();
@@ -1000,6 +1112,8 @@ pub fn get_social_config(state: &SipState) -> Value {
         "wechatDajialaConfigured": has_dajiala,
         "wechatDajialaMask": dajiala_mask,
         "wechatDajialaVerifycodeConfigured": has_dajiala_vc,
+        "everyinfraConfigured": has_ei,
+        "everyinfraMask": ei_mask,
         "wechatBridgeBaseUrl": crate::wechat_mp::clean_wechat_bridge_base(&settings.wechat_bridge_base_url),
         "wechatCircuitOpen": wx_circuit_rem > 0,
         "wechatCircuitRemainingSecs": wx_circuit_rem,
@@ -1192,9 +1306,13 @@ pub fn save_social_config(state: &SipState, payload: &Value) -> Result<Value> {
         ("wechatMpToken", crate::wechat_mp::KEY_WECHAT_MP_TOKEN),
         ("wechatDajialaKey", crate::wechat_mp::KEY_WECHAT_DAJIALA_KEY),
         ("wechatDajialaVerifycode", crate::wechat_mp::KEY_WECHAT_DAJIALA_VERIFYCODE),
+        ("everyinfraApiKey", crate::everyinfra::KEY_EVERYINFRA_KEY),
     ] {
         if let Some(v) = payload.get(field).and_then(Value::as_str) {
             let clean = v.trim();
+            if slot == crate::everyinfra::KEY_EVERYINFRA_KEY && !clean.is_empty() {
+                crate::everyinfra::validate_key_format(clean)?;
+            }
             if slot == KEY_TWITTERAPI_KEY && !clean.is_empty() {
                 let lower = clean.to_ascii_lowercase();
                 if clean.starts_with('/')
@@ -1414,13 +1532,7 @@ pub(crate) fn strip_tags_keep_breaks(html: &str) -> String {
     static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
     let with_nl = BR_RE.replace_all(html, "\n");
     let plain = TAG_RE.replace_all(&with_nl, "");
-    let decoded = plain
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
+    let decoded = html_escape::decode_html_entities(&plain).replace('\u{a0}', " ");
     let mut lines: Vec<&str> = Vec::new();
     for line in decoded.lines() {
         let t = line.trim();
@@ -1435,6 +1547,7 @@ pub(crate) fn social_platform_label(platform: &str) -> &str {
     match platform.trim().to_ascii_lowercase().as_str() {
         "x" | "twitter" => "X",
         "weibo" => "微博",
+        "pinterest" => "Pinterest",
         "bluesky" => "Bluesky",
         "jike" => "即刻",
         "zhihu" => "知乎",
@@ -2513,8 +2626,17 @@ async fn fetch_weibo_user(
                 Ok((name, avatar, empty)) => return Ok((name, avatar, format!("https://weibo.com/u/{uid}"), empty)),
                 Err(e) => errs.push(e.to_string()),
             }
+            if crate::everyinfra::is_configured(state) {
+                match crate::everyinfra::fetch_weibo_user_posts(state, feed_id, uid).await {
+                    Ok((name, av, site, arts)) if !arts.is_empty() => {
+                        return Ok((name, av, site.unwrap_or_else(|| format!("https://weibo.com/u/{uid}")), arts));
+                    }
+                    Ok(_) => errs.push("EveryInfra 未返回微博动态".to_string()),
+                    Err(e) => errs.push(e.to_string()),
+                }
+            }
             Err(anyhow!(
-                "无法读取该微博动态（{}）。请在「设置 → 社交平台 → 微博」点击「重新登录微博」。",
+                "无法读取该微博动态（{}）。请在「设置 → 社交平台 → 微博」点击「重新登录微博」，或配置 EveryInfra API Key。",
                 errs.join("；")
             ))
         }
@@ -2815,6 +2937,24 @@ async fn fetch_x_user(
             }
             Ok(resp) => errs.push(format!("TwitterAPI.io HTTP {}", resp.status().as_u16())),
             Err(e) => errs.push(format!("TwitterAPI.io {e}")),
+        }
+    }
+
+    // Strategy 4b: EveryInfra fallback (twitter/user_posts) before historical syndication snapshot
+    if crate::everyinfra::is_configured(state) {
+        match crate::everyinfra::fetch_x_user_posts(state, feed_id, clean).await {
+            Ok((name, avatar, site, arts)) if !arts.is_empty() => {
+                return Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar,
+                    site_url: site.or(Some(site_url)),
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                });
+            }
+            Ok(_) => errs.push("EveryInfra 未返回推文".to_string()),
+            Err(e) => errs.push(e.to_string()),
         }
     }
 
@@ -4505,30 +4645,24 @@ pub(crate) async fn fetch_social_rss_xml(
     }
     let xml = resp.text().await?;
     let (title, site_url, mut articles) = parse_feed_xml(feed_id, url, handle, &xml)?;
-    let label = match platform {
-        "x" => "X",
-        "weibo" => "微博",
-        "bluesky" => "Bluesky",
-        "jike" => "即刻",
-        "zhihu" => "知乎",
-        "reddit" => "Reddit",
-        "github" => "GitHub",
-        "hn" => "Hacker News",
-        "mastodon" => "Mastodon",
-        "substack" => "Substack",
-        "v2ex" => "V2EX",
-        "xiaohongshu" => "小红书",
-        "threads" => "Threads",
-        "bilibili" => "B 站",
-        _ => "网页",
-    };
+    if platform == "pinterest" && !xml.trim_start_matches('\u{feff}').trim_start().contains("<rss") {
+        return Err(anyhow!("Pinterest 未返回公开订阅源"));
+    }
+    let label = social_platform_label(platform);
     for art in &mut articles {
         art.origin = "social".to_string();
         let html = art.content_html.as_deref().unwrap_or(&art.summary);
-        let plain = strip_tags_keep_breaks(html);
+        let plain = match art.content_html.as_deref() {
+            Some(body) => strip_tags_keep_breaks(body),
+            None => art.summary.clone(),
+        };
         let imgs: Vec<String> = extract_all_images(html)
             .into_iter()
-            .map(|u| proxy_if_needed(state, &u))
+            .map(|u| if platform == "pinterest" {
+                crate::pinterest::large_image(&u)
+            } else {
+                proxy_if_needed(state, &u)
+            })
             .collect();
         static VID_RE: Lazy<Regex> = Lazy::new(|| {
             Regex::new(r#"(?i)<(?:video|source)[^>]+src=["'](https?://[^"']+)["']"#).unwrap()
@@ -4566,7 +4700,7 @@ pub(crate) async fn fetch_social_rss_xml(
             links.push(SocialLinkCard {
                 url: href.to_string(),
                 title: if !anchor_txt.is_empty() && anchor_txt.chars().count() >= 4 {
-                    anchor_txt.to_string()
+                    html_escape::decode_html_entities(anchor_txt).into_owned()
                 } else {
                     dom.clone()
                 },
@@ -6127,14 +6261,35 @@ async fn fetch_reddit_feed(
         }
     }
 
+    if crate::everyinfra::is_configured(state) {
+        match crate::everyinfra::fetch_reddit_posts_feed(state, feed_id, kind, name).await {
+            Ok((title, av, site, arts)) if !arts.is_empty() => {
+                return Ok(SocialFetchOutcome {
+                    title,
+                    avatar: av,
+                    site_url: site.or(Some(site_url)),
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                });
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Err(anyhow!(
+                    "Reddit 直连受限（HTTP {last_status}），EveryInfra 兜底也失败：{e}"
+                ));
+            }
+        }
+    }
+
     if cookie.is_some() {
         Err(anyhow!(
-            "Reddit 登录态可能已过期或访问受限（HTTP {}）。请重新点击「登录 Reddit」刷新登录状态后重试。",
+            "Reddit 登录态可能已过期或访问受限（HTTP {}）。请重新点击「登录 Reddit」刷新登录状态后重试，或配置 EveryInfra API Key。",
             last_status
         ))
     } else {
         Err(anyhow!(
-            "Reddit 已停用公开免登录接口（HTTP {}）。请点击「登录 Reddit」一键登录后直连。",
+            "Reddit 已停用公开免登录接口（HTTP {}）。请点击「登录 Reddit」一键登录后直连，或配置 EveryInfra API Key。",
             last_status
         ))
     }
@@ -6227,26 +6382,54 @@ async fn fetch_by_target(
             })
         }
         SocialTarget::ZhihuPeople { token } => {
-            let (name, av, site, arts) = crate::zhihu::fetch_zhihu_person(state, feed_id, token).await?;
-            Ok(SocialFetchOutcome {
-                title: name,
-                avatar: av,
-                site_url: Some(site),
-                articles: arts,
-                fetch_mode: "zhihu_direct",
-                notice: None,
-            })
+            match crate::zhihu::fetch_zhihu_person(state, feed_id, token).await {
+                Ok((name, av, site, arts)) => Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: Some(site),
+                    articles: arts,
+                    fetch_mode: "zhihu_direct",
+                    notice: None,
+                }),
+                Err(e) if crate::everyinfra::is_configured(state) => {
+                    let (name, av, site, arts) =
+                        crate::everyinfra::fetch_zhihu_user_posts(state, feed_id, token).await?;
+                    Ok(SocialFetchOutcome {
+                        title: name,
+                        avatar: av,
+                        site_url: site,
+                        articles: arts,
+                        fetch_mode: "everyinfra",
+                        notice: Some(format!("知乎直连受限（{e}），已通过 EveryInfra 拉取。")),
+                    })
+                }
+                Err(e) => Err(e),
+            }
         }
         SocialTarget::ZhihuColumn { id } => {
-            let (name, av, site, arts) = crate::zhihu::fetch_zhihu_column(state, feed_id, id).await?;
-            Ok(SocialFetchOutcome {
-                title: name,
-                avatar: av,
-                site_url: Some(site),
-                articles: arts,
-                fetch_mode: "zhihu_direct",
-                notice: None,
-            })
+            match crate::zhihu::fetch_zhihu_column(state, feed_id, id).await {
+                Ok((name, av, site, arts)) => Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: Some(site),
+                    articles: arts,
+                    fetch_mode: "zhihu_direct",
+                    notice: None,
+                }),
+                Err(e) if crate::everyinfra::is_configured(state) => {
+                    let (name, av, site, arts) =
+                        crate::everyinfra::fetch_zhihu_column_posts(state, feed_id, id).await?;
+                    Ok(SocialFetchOutcome {
+                        title: name,
+                        avatar: av,
+                        site_url: site,
+                        articles: arts,
+                        fetch_mode: "everyinfra",
+                        notice: Some(format!("知乎专栏直连受限（{e}），已通过 EveryInfra 拉取。")),
+                    })
+                }
+                Err(e) => Err(e),
+            }
         }
         SocialTarget::RedditSub { sub } => fetch_reddit_feed(state, feed_id, "sub", sub).await,
         SocialTarget::RedditUser { user } => fetch_reddit_feed(state, feed_id, "user", user).await,
@@ -6354,13 +6537,127 @@ async fn fetch_by_target(
             })
         }
         SocialTarget::XiaohongshuUser { id } => {
-            crate::xiaohongshu::fetch_xiaohongshu_user(state, feed_id, id).await
+            if get_secret(state, KEY_XHS_COOKIE).is_none() && crate::everyinfra::is_configured(state) {
+                let (name, av, site, arts) =
+                    crate::everyinfra::fetch_xiaohongshu_user_posts(state, feed_id, id).await?;
+                return Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: site,
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                });
+            }
+            match crate::xiaohongshu::fetch_xiaohongshu_user(state, feed_id, id).await {
+                Ok(out) => Ok(out),
+                Err(e) if crate::everyinfra::is_configured(state) => {
+                    let (name, av, site, arts) =
+                        crate::everyinfra::fetch_xiaohongshu_user_posts(state, feed_id, id).await?;
+                    Ok(SocialFetchOutcome {
+                        title: name,
+                        avatar: av,
+                        site_url: site,
+                        articles: arts,
+                        fetch_mode: "everyinfra",
+                        notice: Some(format!("小红书直连受限（{e}），已通过 EveryInfra 拉取。")),
+                    })
+                }
+                Err(e) => Err(e),
+            }
         }
         SocialTarget::ThreadsUser { handle } => {
             let h = handle.trim_start_matches('@');
-            Err(anyhow!(
-                "Threads 主页（@{h}）暂不支持免登录直连拉取，可直接粘贴单篇链接精读或在浏览器打开查看。"
-            ))
+            if crate::everyinfra::is_configured(state) {
+                let (name, av, site, arts) =
+                    crate::everyinfra::fetch_threads_user(state, feed_id, h).await?;
+                Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: site,
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                })
+            } else {
+                Err(anyhow!(
+                    "Threads 主页（@{h}）暂不支持免登录直连拉取，请在「设置 › 社交平台 › EveryInfra」配置 API Key 后订阅。"
+                ))
+            }
+        }
+        SocialTarget::TelegramChannel { username } => {
+            let u = username.trim_start_matches('@');
+            if crate::everyinfra::is_configured(state) {
+                let (name, av, site, arts) =
+                    crate::everyinfra::fetch_telegram_channel(state, feed_id, u).await?;
+                Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: site,
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                })
+            } else {
+                Err(anyhow!(
+                    "订阅 Telegram 频道（@{u}）请在「设置 › 社交平台 › EveryInfra」配置 API Key。"
+                ))
+            }
+        }
+        SocialTarget::MediumUser { username } => {
+            let u = username.trim_start_matches('@');
+            let rss_url = format!("https://medium.com/feed/@{u}");
+            match fetch_social_rss_xml(state, feed_id, &rss_url, "medium", &format!("@{u}"), None).await {
+                Ok((title, site, arts)) if !arts.is_empty() => Ok(SocialFetchOutcome {
+                    title,
+                    avatar: None,
+                    site_url: site.or_else(|| Some(format!("https://medium.com/@{u}"))),
+                    articles: arts,
+                    fetch_mode: "medium_rss",
+                    notice: None,
+                }),
+                _ if crate::everyinfra::is_configured(state) => {
+                    let (name, av, site, arts) =
+                        crate::everyinfra::fetch_medium_user(state, feed_id, u).await?;
+                    Ok(SocialFetchOutcome {
+                        title: name,
+                        avatar: av,
+                        site_url: site,
+                        articles: arts,
+                        fetch_mode: "everyinfra",
+                        notice: None,
+                    })
+                }
+                Ok((title, site, arts)) => Ok(SocialFetchOutcome {
+                    title,
+                    avatar: None,
+                    site_url: site.or_else(|| Some(format!("https://medium.com/@{u}"))),
+                    articles: arts,
+                    fetch_mode: "medium_rss",
+                    notice: None,
+                }),
+                Err(e) => Err(anyhow!(
+                    "Medium RSS 拉取失败（{e}），也可在「设置 › 社交平台 › EveryInfra」配置 API Key 后重试。"
+                )),
+            }
+        }
+        SocialTarget::GoogleNewsTopic { keyword } => {
+            if crate::everyinfra::is_configured(state) {
+                let (name, av, site, arts) =
+                    crate::everyinfra::fetch_google_news_topic(state, feed_id, keyword).await?;
+                Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: site,
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                })
+            } else {
+                Err(anyhow!(
+                    "订阅 Google News 主题请在「设置 › 社交平台 › EveryInfra」配置 API Key。"
+                ))
+            }
         }
         SocialTarget::BilibiliUser { uid } => {
             Err(anyhow!(
@@ -6609,7 +6906,8 @@ pub async fn refresh_all_social_feeds(state: &SipState) -> Result<(usize, usize,
     let now_ms = chrono::Utc::now().timestamp_millis();
     for feed in feeds {
         if feed.platform == "xiaohongshu"
-            && (crate::xiaohongshu::is_xhs_circuit_open().is_some()
+            && ((!crate::everyinfra::is_configured(state)
+                && crate::xiaohongshu::is_xhs_circuit_open().is_some())
                 || now_ms - feed.updated_at < 30 * 60 * 1000)
         {
             continue;
@@ -7734,7 +8032,7 @@ pub async fn search_people(
             "weiboAuthExpired": false,
             "zhihuLiveAvailable": has_zhihu_auth,
             "zhihuAuthExpired": false,
-            "xhsLiveAvailable": has_xhs_auth,
+            "xhsLiveAvailable": has_xhs_auth || crate::everyinfra::is_configured(state),
             "xhsAuthExpired": false,
             "xhsCircuitOpen": xhs_circuit_open,
         }));
@@ -7771,12 +8069,12 @@ pub async fn search_people(
 
     // 2. Concurrent live search across X, Weibo, Bluesky, Jike, Zhihu, GitHub, Reddit, Bilibili (and Xiaohongshu only when explicitly filtered)
     let (
-        (wb_hits, weibo_live_available, weibo_auth_expired),
-        (x_hits, x_live_available),
+        (mut wb_hits, mut weibo_live_available, weibo_auth_expired),
+        (mut x_hits, mut x_live_available),
         bsky_hits,
         (jike_hits, jike_live_available, jike_auth_expired),
-        (zhihu_hits, zhihu_live_available, zhihu_auth_expired),
-        (xhs_hits, xhs_live_available, xhs_auth_expired, xhs_circuit_open),
+        (mut zhihu_hits, mut zhihu_live_available, zhihu_auth_expired),
+        (mut xhs_hits, mut xhs_live_available, xhs_auth_expired, xhs_circuit_open),
         gh_hits,
         reddit_hits,
         bili_hits,
@@ -7850,6 +8148,36 @@ pub async fn search_people(
         }
     );
 
+    // 2b. STRICT billing guardrail: only invoke EveryInfra when user explicitly scopes to a single platform
+    let mut ei_hits: Vec<SocialSearchPerson> = Vec::new();
+    if crate::everyinfra::is_configured(state) {
+        match pf.as_str() {
+            "x" if x_hits.is_empty() => {
+                x_hits = crate::everyinfra::search_x_users(state, q, per_platform_limit).await;
+                x_live_available = true;
+            }
+            "weibo" if wb_hits.is_empty() => {
+                wb_hits = crate::everyinfra::search_weibo_users(state, q, per_platform_limit).await;
+                weibo_live_available = true;
+            }
+            "zhihu" if zhihu_hits.is_empty() => {
+                zhihu_hits = crate::everyinfra::search_zhihu_users(state, q, per_platform_limit).await;
+                zhihu_live_available = true;
+            }
+            "xiaohongshu" if xhs_hits.is_empty() => {
+                xhs_hits = crate::everyinfra::search_xiaohongshu_users(state, q, per_platform_limit).await;
+                xhs_live_available = true;
+            }
+            "telegram" => {
+                ei_hits = crate::everyinfra::search_telegram_channels(state, q, per_platform_limit).await;
+            }
+            "substack" => {
+                ei_hits = crate::everyinfra::search_substack_publications(state, q, per_platform_limit).await;
+            }
+            _ => {}
+        }
+    }
+
     let bypass_bsky = bluesky_filter_bypassed(state);
     for mut p in x_hits
         .into_iter()
@@ -7857,6 +8185,7 @@ pub async fn search_people(
         .chain(wb_hits)
         .chain(zhihu_hits)
         .chain(xhs_hits)
+        .chain(ei_hits)
         .chain(gh_hits)
         .chain(reddit_hits)
         .chain(bili_hits)
@@ -7921,6 +8250,69 @@ pub async fn search_people(
         }
     }
 
+    // 5. Direct handle shortcuts for Telegram / Threads / Medium when explicitly scoped
+    let ascii_handle = !stripped.is_empty()
+        && stripped.len() >= 3
+        && stripped.len() <= 32
+        && stripped.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+    if ascii_handle && pf == "telegram" {
+        let direct_url = format!("https://t.me/{stripped}");
+        let key = direct_url.to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            results.push(SocialSearchPerson {
+                id: format!("direct:tg:{stripped}"),
+                platform: "telegram".to_string(),
+                name: format!("@{stripped}"),
+                handle: format!("@{stripped}"),
+                bio: "直接预览或订阅该 Telegram 公开频道".to_string(),
+                avatar: None,
+                followers: None,
+                input_url: direct_url,
+                category: "直达频道".to_string(),
+                curated: false,
+                subscribed: subscribed_urls.contains(&key),
+            });
+        }
+    }
+    if ascii_handle && pf == "threads" {
+        let direct_url = format!("https://www.threads.net/@{stripped}");
+        let key = direct_url.to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            results.push(SocialSearchPerson {
+                id: format!("direct:threads:{stripped}"),
+                platform: "threads".to_string(),
+                name: format!("@{stripped}"),
+                handle: format!("@{stripped}"),
+                bio: "直接预览或订阅该 Threads 账号".to_string(),
+                avatar: None,
+                followers: None,
+                input_url: direct_url,
+                category: "直达账号".to_string(),
+                curated: false,
+                subscribed: subscribed_urls.contains(&key),
+            });
+        }
+    }
+    if ascii_handle && pf == "medium" {
+        let direct_url = format!("https://medium.com/@{stripped}");
+        let key = direct_url.to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            results.push(SocialSearchPerson {
+                id: format!("direct:medium:{stripped}"),
+                platform: "medium".to_string(),
+                name: format!("@{stripped}"),
+                handle: format!("@{stripped}"),
+                bio: "直接预览或订阅该 Medium 作者".to_string(),
+                avatar: None,
+                followers: None,
+                input_url: direct_url,
+                category: "直达作者".to_string(),
+                curated: false,
+                subscribed: subscribed_urls.contains(&key),
+            });
+        }
+    }
+
     for p in &mut results {
         if !p.curated
             && !p.category.contains("认证")
@@ -7972,6 +8364,7 @@ pub async fn test_social_connection(state: &SipState, platform: &str) -> Result<
     match platform {
         "wechat" => return crate::wechat_mp::test_wechat_mp_connection(state).await,
         "wechat_dajiala" => return crate::wechat_mp::test_dajiala_connection(state).await,
+        "everyinfra" => return crate::everyinfra::test_connection(state).await,
         "weibo" => {
             if let Some(cookie) = get_secret(state, KEY_WEIBO_COOKIE) {
                 match crate::weibo::fetch_weibo_current_user(state, &cookie).await? {
@@ -8199,6 +8592,10 @@ pub(crate) fn normalize_pasted_url(raw: &str) -> String {
         Regex::new(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%\u{FF1F}\u{FF06}]+").unwrap()
     });
     let s = raw.trim();
+    // 纯链接保留未编码的中文画板名，分享文本仍从原有规则提取。
+    if !s.contains(char::is_whitespace) && (s.starts_with("https://www.pinterest.com/") || s.starts_with("https://pinterest.com/")) {
+        return s.to_string();
+    }
     let extracted = SHARE_URL_RE
         .find(s)
         .map(|m| m.as_str())
@@ -8220,6 +8617,9 @@ fn is_single_post_url(url: &str) -> bool {
         || low.contains("v2ex.com/t/")
         || (low.contains("bsky.app/profile/") && low.contains("/post/"))
         || low.contains("okjike.com/originalpost")
+        || low.contains("t.me/")
+        || ((low.contains("threads.net/@") || low.contains("threads.com/@")) && low.contains("/post/"))
+        || low.contains("medium.com/")
         || crate::weibo::extract_weibo_post_id_from_url(url).is_some()
         || crate::zhihu::extract_zhihu_single_target(url).is_some()
 }
@@ -8265,29 +8665,76 @@ async fn fetch_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
         ("bluesky", "Bluesky")
     } else if host.contains("mp.weixin.qq.com") {
         ("wechat", "公众号")
+    } else if host == "t.me" || host == "www.t.me" || host == "telegram.me" {
+        ("telegram", "Telegram")
+    } else if host.contains("threads.net") || host.contains("threads.com") {
+        ("threads", "Threads")
+    } else if host.contains("medium.com") {
+        ("medium", "Medium")
     } else {
         ("web", "网页")
     };
 
     if platform == "weibo" {
         if let Some(post_id) = crate::weibo::extract_weibo_post_id_from_url(&url) {
-            return crate::weibo::clip_weibo_single_post(state, &url, &post_id).await;
+            match crate::weibo::clip_weibo_single_post(state, &url, &post_id).await {
+                Ok(res) => return Ok(res),
+                Err(e) if crate::everyinfra::is_configured(state) => {
+                    if let Ok(ei) = crate::everyinfra::clip_url(state, "weibo", &url).await {
+                        return Ok(ei);
+                    }
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
 
     if platform == "zhihu" {
         if let Some(target) = crate::zhihu::extract_zhihu_single_target(&url) {
-            return crate::zhihu::clip_zhihu_single_post(state, &url, &target).await;
+            match crate::zhihu::clip_zhihu_single_post(state, &url, &target).await {
+                Ok(res) => return Ok(res),
+                Err(e) if crate::everyinfra::is_configured(state) => {
+                    if let Ok(ei) = crate::everyinfra::clip_url(state, "zhihu", &url).await {
+                        return Ok(ei);
+                    }
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
 
     if platform == "xiaohongshu" {
-        return crate::xiaohongshu::clip_xiaohongshu_note(state, &url).await;
+        if get_secret(state, KEY_XHS_COOKIE).is_none() && crate::everyinfra::is_configured(state) {
+            return crate::everyinfra::clip_url(state, "xiaohongshu", &url).await;
+        }
+        match crate::xiaohongshu::clip_xiaohongshu_note(state, &url).await {
+            Ok(res) => return Ok(res),
+            Err(e) if crate::everyinfra::is_configured(state) => {
+                if let Ok(ei) = crate::everyinfra::clip_url(state, "xiaohongshu", &url).await {
+                    return Ok(ei);
+                }
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        }
     }
 
     if platform == "x" {
         if let Ok(res) = crate::x_client::clip_x_single_post(state, &url).await {
             return Ok(res);
+        }
+        if crate::everyinfra::is_configured(state) {
+            if let Ok(ei) = crate::everyinfra::clip_url(state, "x", &url).await {
+                return Ok(ei);
+            }
+        }
+    }
+
+    if (platform == "threads" || platform == "telegram") && crate::everyinfra::is_configured(state) {
+        if let Ok(ei) = crate::everyinfra::clip_url(state, platform, &url).await {
+            return Ok(ei);
         }
     }
 
@@ -8318,10 +8765,25 @@ async fn fetch_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
         }
     }
 
-    let resp = req.send().await.map_err(|e| anyhow!("抓取页面失败：{e}"))?;
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            if crate::everyinfra::is_configured(state) {
+                if let Ok(ei) = crate::everyinfra::clip_url(state, platform, &url).await {
+                    return Ok(ei);
+                }
+            }
+            return Err(anyhow!("抓取页面失败：{e}"));
+        }
+    };
     let status = resp.status().as_u16();
     let final_url = resp.url().to_string();
     if status == 401 || status == 403 {
+        if crate::everyinfra::is_configured(state) {
+            if let Ok(ei) = crate::everyinfra::clip_url(state, platform, &final_url).await {
+                return Ok(ei);
+            }
+        }
         if platform == "zhihu" {
             return Err(anyhow!("无法读取该知乎页面（HTTP {status}），请扫码登录知乎后重试。"));
         }
@@ -8482,6 +8944,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn substack_entities_keep_breaks_and_escape_literal_markup() {
+        let raw = "<p>&#26366;&#32463;&#x62CD;&#20986;&#36807;&ldquo;中文&rdquo;</p>\
+                   <p>RSS&nbsp;&amp; &#x1F4DA;<br>&lt;b&gt; &amp;#65; &#xD800;</p>";
+        let plain = strip_tags_keep_breaks(raw);
+        assert_eq!(plain, "曾经拍出过“中文”\nRSS & 📚\n<b> &#65; &#xD800;");
+        let html = plain_social_text_to_html(&plain);
+        assert!(html.contains("&lt;b&gt; &amp;#65;"));
+        assert!(!html.contains("<b>"));
+    }
+
+    #[test]
     fn resolves_x_weibo_bluesky_and_social_targets() {
         assert_eq!(
             resolve_social_target("https://x.com/vista8"),
@@ -8607,6 +9080,19 @@ mod tests {
         assert!(picks.iter().any(|p| p.platform == "reddit"));
         assert!(picks.iter().any(|p| p.platform == "github"));
         assert!(picks.iter().any(|p| p.platform == "hn"));
+        assert!(!picks.iter().any(|p| p.handle == "xhs:search"));
+        assert!(
+            !picks
+                .iter()
+                .any(|p| p.input_url == "https://www.xiaohongshu.com/explore")
+        );
+        for p in picks.iter().filter(|p| p.platform == "xiaohongshu") {
+            assert!(
+                resolve_social_target(&p.input_url).is_some(),
+                "xiaohongshu pick must resolve to a subscribable target: {}",
+                p.input_url
+            );
+        }
     }
 
     #[test]

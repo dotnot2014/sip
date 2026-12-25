@@ -39,11 +39,9 @@ export interface UiFontPresetDef {
 
 export const UI_FONT_SCALE_OPTIONS = [
   { value: 0.9, label: "90%" },
-  { value: 0.95, label: "95%" },
   { value: 1, label: "100%" },
-  { value: 1.05, label: "105%" },
   { value: 1.1, label: "110%" },
-  { value: 1.15, label: "115%" },
+  { value: 1.25, label: "125%" },
 ] as const;
 
 export const UI_FONT_PRESETS: readonly UiFontPresetDef[] = [

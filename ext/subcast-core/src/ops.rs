@@ -1,5 +1,5 @@
 //! [INPUT]: CoreCtx 提供媒体库和网络配置。db 提供单集迁移与存储。
-//! [OUTPUT]: 提供订阅、检索、播放、转写和收藏操作。收藏在写事务内检查单集。
+//! [OUTPUT]: llm_chat_with_images 沿用取图阶段的取消标记。浏览器本机识别不读取或上传共享字幕。提供订阅、检索、播放、转写和收藏操作。收藏在写事务内检查单集。
 //! [POS]: 桌面端与命令行共享业务入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::ctx::{apply_remote_config, apply_runtime_settings, CoreCtx, ProgressEvent, ProgressSink};
@@ -2465,6 +2465,26 @@ pub async fn transcribe_with_align(
     align_override: Option<bool>,
     sink: Arc<dyn ProgressSink>,
 ) -> Result<Transcript> {
+    transcribe_inner(ctx, episode_id, model, language, cloud, wait_share, skip_shared, align_override, sink, true).await
+}
+
+pub async fn transcribe_private(ctx: &CoreCtx, episode_id: &str, model: &str, language: &str, sink: Arc<dyn ProgressSink>) -> Result<Transcript> {
+    transcribe_inner(ctx, episode_id, model, language, None, false, true, None, sink, false).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn transcribe_inner(
+    ctx: &CoreCtx,
+    episode_id: &str,
+    model: &str,
+    language: &str,
+    cloud: Option<cloud::CloudAsr>,
+    wait_share: bool,
+    skip_shared: bool,
+    align_override: Option<bool>,
+    sink: Arc<dyn ProgressSink>,
+    allow_upload: bool,
+) -> Result<Transcript> {
     let ep = db::get_episode_resolved(&ctx.db.lock(), episode_id)?.ok_or_else(|| anyhow!("节目不存在"))?;
     let episode_id = ep.id.as_str();
     let share_keys = shared::keys(&ep);
@@ -2581,7 +2601,7 @@ pub async fn transcribe_with_align(
     match result {
         Ok((t, engine_label, model_name)) => {
             if !share_keys.is_empty() {
-                if sharing_on(ctx) {
+                if allow_upload && sharing_on(ctx) {
                     let meta = upload_meta(ctx, &ep, &t, engine_label, model_name);
                     let segs = t.segments.clone();
                     if wait_share {
@@ -3060,7 +3080,23 @@ pub async fn llm_chat_with_thinking(
     thinking_mode: Option<&str>,
     sink: &dyn ProgressSink,
 ) -> Result<String> {
-    let cancel = ctx.job(request_id);
+    llm_chat_with_images(ctx, request_id, provider, system, messages, max_tokens, json_mode, quick, thinking_mode, sink, &[], ctx.job(request_id)).await
+}
+
+pub async fn llm_chat_with_images(
+    ctx: &CoreCtx,
+    request_id: &str,
+    provider: &llm::Provider,
+    system: &str,
+    messages: &[llm::Message],
+    max_tokens: Option<u32>,
+    json_mode: Option<bool>,
+    quick: Option<bool>,
+    thinking_mode: Option<&str>,
+    sink: &dyn ProgressSink,
+    images: &[String],
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
     let _job_cleanup = JobCleanup {
         ctx,
         id: request_id.to_string(),
@@ -3083,8 +3119,9 @@ pub async fn llm_chat_with_thinking(
         let cli_effort = explicit_mode
             .or(provider_effort)
             .or_else(|| if quick.unwrap_or(false) { Some("low") } else { None });
-        agents::complete_with_status(
+        agents::complete_with_images(
             kind,
+            images,
             &path,
             agents::Request {
                 system,
@@ -3113,8 +3150,9 @@ pub async fn llm_chat_with_thinking(
         let mode = explicit_mode
             .or(provider_effort)
             .unwrap_or_else(|| if quick.unwrap_or(false) { "off" } else { "auto" });
-        llm::chat_with_thinking(
+        llm::chat_with_images(
             provider,
+            images,
             system,
             messages,
             max_tokens.unwrap_or(8000),

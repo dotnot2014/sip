@@ -1,11 +1,12 @@
 /**
- * [INPUT]: depends on RssArticle from ../types
- * [OUTPUT]: exports extractVisibleArticleText, visibleArticleTextLength, isWebArticleEligibleForFulltext, looksLikeTruncatedExcerpt, needsFulltextEnrichment, and shouldAcceptFulltextReplacement
- * [POS]: Pure full-text completeness & enrichment policy shared by appStore auto-hydration and ArticleReader UI prompts across personal RSS, newsletter_pool briefings, and qiaomu feeds
+ * [INPUT]: RssArticle 表示当前正文。ArticleFulltextResult 携带抓取正文和媒体。socialMeta 识别 HN。
+ * [OUTPUT]: 判断正文完整度。正文与媒体独立合并，保留订阅源已有媒体。
+ * [POS]: 阅读器、前台抓取和后台预取共用的全文补全规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { RssArticle } from "../types";
-import { looksLikeBinaryGarbage } from "./socialMeta";
+import type { ArticleFulltextResult } from "../api/client";
+import { looksLikeBinaryGarbage, parseSocialMeta } from "./socialMeta";
 
 const NON_WEB_ORIGINS = new Set(["social", "x_bookmark", "obsidian"]);
 
@@ -45,7 +46,7 @@ export function isWebArticleEligibleForFulltext(
   article: RssArticle | null | undefined
 ): boolean {
   if (!article) return false;
-  if (NON_WEB_ORIGINS.has(article.origin)) return false;
+  if (NON_WEB_ORIGINS.has(article.origin) || parseSocialMeta(article.socialMetaJson)?.platform === "hn") return false;
   const link = (article.link || "").trim();
   if (!/^https?:\/\//i.test(link)) return false;
   return true;
@@ -74,6 +75,7 @@ export function needsFulltextEnrichment(
   // until the user explicitly switches to original or requests manual extraction.
   const visible = extractVisibleArticleText(art.contentHtml);
   const len = visible.length;
+  if (len === 0 && art.videoUrl?.trim()) return false;
   if (len < 240) return true;
   if (len < 560 && looksLikeTruncatedExcerpt(visible)) return true;
   return false;
@@ -98,4 +100,40 @@ export function shouldAcceptFulltextReplacement(
   const currentLen = visibleArticleTextLength(currentHtml);
   if (currentLen < 20) return true;
   return fetchedLen > currentLen + 15;
+}
+
+function webMediaUrl(value?: string | null): string | undefined {
+  const raw = value?.trim();
+  if (!raw || !/^https?:\/\//i.test(raw)) return undefined;
+  try {
+    const url = new URL(raw);
+    return url.hostname && !url.username && !url.password ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function fillMissingArticleMedia(
+  article: RssArticle,
+  discovered: Pick<RssArticle, "videoUrl" | "image">,
+): RssArticle {
+  const videoUrl = article.videoUrl?.trim() ? undefined : webMediaUrl(discovered.videoUrl);
+  const image = article.image?.trim() ? undefined : webMediaUrl(discovered.image);
+  return videoUrl || image
+    ? { ...article, ...(videoUrl ? { videoUrl } : {}), ...(image ? { image } : {}) }
+    : article;
+}
+
+export function mergeArticleFulltext(
+  article: RssArticle,
+  requestedLink: string,
+  result: ArticleFulltextResult,
+  force = false,
+): RssArticle {
+  if (!result || article.link !== requestedLink || !isWebArticleEligibleForFulltext(article)) return article;
+  const contentHtml = result.contentHtml?.trim() || "";
+  const withMedia = fillMissingArticleMedia(article, result);
+  return contentHtml !== article.contentHtml && shouldAcceptFulltextReplacement(article.contentHtml, contentHtml, force)
+    ? { ...withMedia, contentHtml }
+    : withMedia;
 }

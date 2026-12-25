@@ -1,6 +1,6 @@
 /**
  * [INPUT]: macOS WebKit (WKWebsiteDataStore / WKHTTPCookieStore / WKWebsiteDataRecord / WKUIDelegate), AppKit (NSWindow), and Foundation (NSHTTPCookie / NSJSONSerialization)
- * [OUTPUT]: 清理等待超时返回失败。C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, sip_native_login_current_url, and sip_free_cstr for ext/sip-native
+ * [OUTPUT]: Pinterest 窗口允许触控板前后导航。清理等待超时返回失败。C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, sip_native_login_current_url, and sip_free_cstr for ext/sip-native
  * [POS]: Native macOS Objective-C bridge reading HttpOnly cookies, clearing storage, and hosting popup-capable OAuth WKWebView login windows (Google/Apple Sign-In) sharing WKWebsiteDataStore.defaultDataStore
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -638,7 +638,11 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
             cfg.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
             cfg.preferences.javaScriptCanOpenWindowsAutomatically = YES;
 
-            WKWebView *wv = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 640, 680) configuration:cfg];
+            // -- 登录后继续浏览画板。其余平台保留原窗口尺寸。 --
+            BOOL pinterest = [targetUrl.host.lowercaseString isEqualToString:@"www.pinterest.com"];
+            NSRect frame = NSMakeRect(0, 0, pinterest ? 1080 : 640, 680);
+            WKWebView *wv = [[WKWebView alloc] initWithFrame:frame configuration:cfg];
+            wv.allowsBackForwardNavigationGestures = pinterest;
             wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             wv.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
             wv.UIDelegate = ctrl;
@@ -647,7 +651,7 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
             ctrl.observingUrl = YES;
 
             NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
-            NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 680)
+            NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
                                                         styleMask:style
                                                           backing:NSBackingStoreBuffered
                                                             defer:NO];

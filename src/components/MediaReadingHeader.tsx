@@ -93,7 +93,7 @@ export function MediaReadingHeader(p: {
     <View
       desktop={{ windowDrag: true }}
       testID="media-reading-header"
-      class={isIcons() ? "flex-row items-center bg-background pr-2 border-b border-border overflow-hidden" : "flex-row items-center bg-background pr-2.5 border-b border-border overflow-hidden"}
+      class={isIcons() ? "flex-row items-center bg-sip-companion pr-2 border-b border-border overflow-hidden" : "flex-row items-center bg-sip-companion pr-2.5 border-b border-border overflow-hidden"}
       style={{
         height: stacked() ? 76 : 44,
         flexShrink: 0,

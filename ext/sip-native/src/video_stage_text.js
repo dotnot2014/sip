@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、移动题注、投影、同排标牌轨迹和图注配色时间窗与图例暗边。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原字号、阴影渐隐和数字间距。保留图例色相。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。逐字题注沿原镜头移动，整组淡出画框。
+ * [INPUT]: 作者的绘制函数、分镜时间窗、标题退场边界和预检确认的标注、移动题注、投影、同排标牌轨迹和图注配色时间窗与图例暗边。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。保留图例色相。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。逐字题注沿原镜头移动，整组淡出画框。两行标题随退场层保持位移。
  * [POS]: 只在复测和命中规则的镜头观察投影及标牌。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -83,11 +83,15 @@
 
   // 百分比坐标经过 WebKit、Rust、WebKit 两次 JSON 转换后，末位会有舍入差异。
   const sameCoordinate = (a,b) => Math.abs(a-b) <= 4 * Number.EPSILON * Math.max(1,Math.abs(a),Math.abs(b));
-  function matches(ctx, rule, x, y) {
+  function matches(ctx, rule, x, y, t) {
+    // 只延用经复画确认的退场层。下一镜中不透明的独立标题保持原坐标。
+    const end=cues[rule.shot].endSec;
+    const tail=t>=end;
+    if (tail && ctx.globalAlpha===1 && t>end) return false;
     const slot = rule.slot;
     if (!ctx.canvas.isConnected || ctx.canvas.width !== slot.width || ctx.canvas.height !== slot.height ||
         ctx.font !== slot.font || ctx.textAlign !== slot.align || ctx.textBaseline !== slot.baseline ||
-        (rule.revealSec === undefined && rule.tint !== true && ctx.globalAlpha !== 1) || ctx.globalCompositeOperation !== 'source-over' ||
+        (!tail && rule.revealSec === undefined && rule.tint !== true && ctx.globalAlpha !== 1) || ctx.globalCompositeOperation !== 'source-over' ||
         (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return false;
     const m = ctx.getTransform();
     return !m.b && !m.c && sameCoordinate(m.a,slot.sx) && sameCoordinate(m.d,slot.sy) &&
@@ -385,7 +389,9 @@
     const panels = new Set(), plates = [], lines = [];
     const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
-      if (!cue || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
+      if (!cue || !(t >= (c.startSec ?? cue.startSec))) return false;
+      if (t>=cue.endSec && !(c.slot && c.dx===0 && c.dy<0 && Number.isFinite(c.carryUntil) &&
+          c.carryUntil<=cue.endSec+.8 && t<c.carryUntil)) return false;
       if (c.panel) panels.add(c.panel);
       if (c.plate) plates.push(c.plate);
       if (c.lettering) lines.push(c.lettering);
@@ -485,7 +491,7 @@
       }
       if (lines.length && args.length===3 && captionLine(this,args,lines,fill)) return;
       if (marks.length && args.length === 3) {
-        const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c,x,y));
+        const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c,x,y,t));
         if (rule) {
           if (rule.retireSec !== undefined) return;
           if (rule.revealSec !== undefined) {

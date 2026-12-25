@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# [INPUT]: NSH、gh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
-# [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
-# [POS]: 并行构建三端。预备只保存通过验证的包。正式发布复核产物后同步官网和 README。
+# [INPUT]: release-macos.sh 为符号工具定位 LLVM。check-build-cache.py 统一图标与宿主依赖。NSH、gh、ci_candidate.py、macos_sign.py、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
+# [OUTPUT]: 两种架构都交给 Cargo 核对目标版本。清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
+# [POS]: 并行构建三端。--stage-ci 只写入未公开草稿。--from-ci 复核后直接采用同一批产物。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 # 先解析整份脚本，再执行长时间构建。防止 Bash 在等待中途读到被更新的后半段。
@@ -12,15 +12,17 @@ export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.99.1}"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
+source "$ROOT_DIR/scripts/release-macos.sh"
 
 KEY_DIR="${SIP_KEY_DIR:-$HOME/.config/sip-release-keys}"
 REPO="${SIP_GH_REPO:-joeseesun/sip}"
 ARCHIVE_DIR="$KEY_DIR/archives"
 OUT_DIR="$ROOT_DIR/.nsh/release-out"
-
 MODE="${1:-}"
 DRY_RUN="0"
 PREPARE="0"
+PREPARED_SHA=""
+CI_ACTION=authorize
 RESUME_DRAFT=""
 DESKTOP_OPTION=()
 DESKTOP_PID=""
@@ -34,7 +36,6 @@ NOTES_EN="${SIP_NOTES_EN:-}"
 NOTES_ZHTW="${SIP_NOTES_ZH_TW:-}"
 NOTES_JA="${SIP_NOTES_JA:-}"
 POSITIONAL=()
-
 shift || true
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,6 +46,12 @@ while [[ $# -gt 0 ]]; do
     --prepare)
       PREPARE="1"
       shift
+      ;;
+    --from-ci|--stage-ci)
+      [[ -z "$PREPARED_SHA" ]] || { echo "不能重复指定 CI 操作" >&2; exit 1; }
+      if [[ "$1" == --stage-ci ]]; then CI_ACTION=stage; fi
+      PREPARED_SHA="${2:?缺少验收过的主干提交}"
+      shift 2
       ;;
     --resume-draft)
       RESUME_DRAFT="${2:?缺少草稿编号}"
@@ -96,6 +103,8 @@ Sip · 细品 双轨增量发布脚本 (GitHub Releases: joeseesun/sip)
   --notes-zh-tw <text> 附加繁体中文更新说明（或传入文件路径）
   --force-ota          强制跳过 OTA 原生改动护栏检查（仅在确认改动不影响已发布原生壳时使用）
   --dry-run            本地演练打包与生成清单，不修改 nsh.json 也不上传 GitHub
+  --stage-ci <sha>     自动验收后预传私有草稿，不打标签、不公开清单
+  --from-ci <sha>      仅供 sip-ci publish 调用。复验候选包与原草稿，不能改版本或说明
   --resume-draft <id>  复验未公开的原草稿，只补传缺失文件，核验通过后正式公开
   --prepare            为远端 main 的干净提交构建三端候选包并公证，不改版本、不创建标签或 Release
 
@@ -117,6 +126,17 @@ elapsed() {
   echo "==> [累计 $((SECONDS - START_TIME)) 秒] $1"
 }
 
+if [[ -n "$PREPARED_SHA" ]]; then
+  if [[ "$MODE" != app || "$BETA_CHANNEL" != 0 || "$DRY_RUN" != 0 || "$PREPARE" != 0 ||
+        -n "$RESUME_DRAFT" || -n "$NOTES_EN$NOTES_ZHTW$NOTES_JA" || ${#POSITIONAL[@]} != 1 ||
+        "$REPO" != joeseesun/sip || "${SIP_WAIT_FOR_DESKTOP:-0}" != 1 || "${SIP_PARALLEL_DESKTOP:-1}" != 1 ||
+        "${SIP_GITHUB_COPIES:-1}" != 1 || "${SIP_SKIP_NOTARIZE:-0}" != 0 ||
+        "$KEY_DIR" != "$HOME/.config/sip-release-keys" || "$PREPARED_SHA" != "$(git rev-parse HEAD)" ]]; then
+    echo "候选发布必须锁定原主干、全平台配置和原始说明。" >&2
+    exit 1
+  fi
+fi
+
 if [[ "$PREPARE" == 1 ]]; then
   if [[ "$MODE" != app || "$BETA_CHANNEL" != 0 || "$DRY_RUN" != 0 || "$REPO" != joeseesun/sip ||
         "${SIP_SKIP_NOTARIZE:-0}" != 0 || "${SIP_PARALLEL_DESKTOP:-1}" != 1 ]]; then
@@ -132,14 +152,11 @@ if [[ "$MODE" == app ]]; then
   case "${SIP_NATIVE_PROFILE:-parallel}" in
     parallel)
       export CARGO_PROFILE_RUNNER_LTO=off CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16
-      # 使用所选工具链的 Cargo，避免 PATH 中其他同名程序改写 NSH 的 target 路径。
-      if command -v rustup >/dev/null && TOOLCHAIN_CARGO="$(rustup which cargo 2>/dev/null)"; then
-        export PATH="${TOOLCHAIN_CARGO%/*}:$PATH"
-      fi
       ;;
     nsh) ;;
     *) echo "SIP_NATIVE_PROFILE 仅支持 parallel 或 nsh。" >&2; exit 1 ;;
   esac
+  sip_use_macos_rust
 fi
 
 for f in "$KEY_DIR/release.secret" "$KEY_DIR/release.cert" "$KEY_DIR/update.secret"; do
@@ -193,10 +210,10 @@ else
 fi
 
 if [[ "$MODE" == "ota" && "$FORCE_OTA" != "1" ]]; then
-  # Guardrail: prevent accidental OTA release when native Rust, book-engine, icons, or nsh.json config changed since last app tag.
+  # 原生代码、图标、签名权限与 nsh.json 配置改动需要完整应用更新。
   LAST_APP_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Ev '(-ota\.|-beta)' | head -n 1 || true)"
   if [[ -n "$LAST_APP_TAG" ]]; then
-    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/AppIcon.icon 2>/dev/null || true)"
+    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/AppIcon.icon scripts/macos_sign.py 2>/dev/null || true)"
     NSH_JSON_NON_VER_CHANGED="$(python3 - "$LAST_APP_TAG" <<'PY'
 import json, subprocess, sys
 tag = sys.argv[1]
@@ -253,6 +270,19 @@ if [[ "$MODE" == app && ( "$DRY_RUN" == 0 || "$PREPARE" == 1 ) && "$BETA_CHANNEL
   python3 -B scripts/desktop_release.py prepare "$DESKTOP_SOURCE" "$NEW_VER+$NEW_BUILD"
 fi
 
+if [[ -n "$PREPARED_SHA" ]]; then
+  python3 -B scripts/ci_candidate.py "$CI_ACTION" "$PREPARED_SHA" "$NEW_VER+$NEW_BUILD"
+  if [[ "$CI_ACTION" == stage ]]; then elapsed "私有草稿已验收，未创建标签或公开"; exit 0; fi
+  elapsed "复验已通过。使用原始签名和两端验收记录。"
+  ARCHIVES=("$OUT_DIR/Sip-$NEW_VER-macos-aarch64.tar.gz" "$OUT_DIR/Sip-$NEW_VER-macos-x86_64.tar.gz")
+  RELEASE_BODY_FILE="$OUT_DIR/RELEASE_NOTES.md"
+  python3 -B scripts/desktop_release.py stamp "$NEW_VER" "$NEW_BUILD" "$ROOT_DIR/nsh.json"
+else
+  prepare_files
+fi
+}
+
+prepare_files() {
 mkdir -p "$ARCHIVE_DIR"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
@@ -326,30 +356,14 @@ fi
 NOTARY_PROFILE="${NOTARY_PROFILE:-notary}"
 SIP_SKIP_NOTARIZE="${SIP_SKIP_NOTARIZE:-0}"
 
-notarize() {
-  # Capture output first to avoid SIGPIPE exit 141 under pipefail when grep exits early.
-  local out sub_id
-  out=$(xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1) || true
-  printf '%s\n' "$out" >&2
-  if ! grep -q "status: Accepted" <<<"$out"; then
-    sub_id=$(printf '%s\n' "$out" | awk '/id:/ {print $2; exit}')
-    if [[ -n "$sub_id" ]]; then
-      xcrun notarytool log "$sub_id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
-    fi
-    return 1
-  fi
-}
-
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 PKG_FILE="$OUT_DIR/ai.qiaomu.sip-${NEW_BUILD}.nshpkg"
 
 if [[ "$MODE" == app ]]; then
   SIP_MACOS_ARCHES="${SIP_MACOS_ARCHES:-arm64 x86_64}"
-  PKG_SIGN_ARGS=()
   DO_NOTARIZE="0"
   if [[ -n "$SIGN_ID" ]]; then
     echo "    ↳ 使用签名身份：$SIGN_ID"
-    PKG_SIGN_ARGS+=(--sign "$SIGN_ID")
   elif [[ "$SIP_SKIP_NOTARIZE" != "1" ]]; then
     echo "❌ 公开发版未检测到 Developer ID Application 证书（可用 SIP_SKIP_NOTARIZE=1 显式跳过调试）" >&2
     exit 1
@@ -379,6 +393,7 @@ if [[ "$MODE" == app ]]; then
 fi
 
 echo "==> 1/3 构建并签名 TSX 增量热更新包 (.nshpkg，剥离 source map 以缩小体积)..."
+python3 -B scripts/check-build-cache.py seed
 nsh publish \
   --key "$KEY_DIR/release.secret" \
   --cert "$KEY_DIR/release.cert" \
@@ -404,115 +419,6 @@ fi
 if [[ -n "$NOTES_JA_FILE" ]]; then
   MANIFEST_ARGS+=(--notes "ja=$NOTES_JA_FILE")
 fi
-# NSH 共用构建目录。签名后，各架构只读写各自的应用和归档。
-finish_macos_arch() {
-  local arch="$1" TAR_FILE="$2"
-  local ARCH_OUT="$ROOT_DIR/.nsh/out-$arch"
-  local APP_BUNDLE="$ARCH_OUT/Sip.app"
-  local APP_ZIP DMG_STAGE STAGE_KB DMG_MB
-  local DMG_VER_FILE="$OUT_DIR/Sip-${NEW_VER}-macos-${arch}.dmg"
-  local DMG_LATEST_FILE="$OUT_DIR/Sip-macos-${arch}.dmg"
-  local -a cache_args=("$arch" "$APP_BUNDLE" "$TAR_FILE" "$DMG_VER_FILE")
-  if [[ "$DO_NOTARIZE" == 1 && "${SIP_REUSE_NOTARIZED:-1}" == 1 ]] &&
-     python3 -B scripts/notarized_cache.py restore "${cache_args[@]}"; then
-    cp "$DMG_VER_FILE" "$DMG_LATEST_FILE"
-    elapsed "[$arch] 复验应用、镜像和公证票据通过，复用已公证产物"
-    return
-  fi
-  if [[ "$DO_NOTARIZE" == "1" ]]; then
-    echo "    ↳ [arch=$arch] 提交 Apple 公证 Sip.app 并装订 (profile=$NOTARY_PROFILE)..."
-    APP_ZIP="$(mktemp -d)/Sip-${arch}.zip"
-    ditto -c -k --keepParent "$APP_BUNDLE" "$APP_ZIP"
-    if ! notarize "$APP_ZIP"; then
-      rm -f "$APP_ZIP"
-      rmdir "$(dirname "$APP_ZIP")"
-      return 1
-    fi
-    rm -rf "$(dirname "$APP_ZIP")"
-    xcrun stapler staple "$APP_BUNDLE"
-    xcrun stapler validate "$APP_BUNDLE"
-    spctl -a -t exec -vv "$APP_BUNDLE" 2>&1
-  fi
-
-  local TAR_PID=""
-  make_tar_archive() {
-    if command -v pigz >/dev/null 2>&1; then
-      COPYFILE_DISABLE=1 tar -I pigz -cf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
-    else
-      COPYFILE_DISABLE=1 tar -czf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
-    fi
-    mv "$TAR_FILE.part" "$TAR_FILE"
-    elapsed "[$arch] 应用归档就绪"
-  }
-  wait_tar_archive() {
-    if [[ -n "$TAR_PID" ]]; then
-      local rc=0
-      wait "$TAR_PID" || rc=$?
-      TAR_PID=""
-      return "$rc"
-    fi
-  }
-  rm -f "$TAR_FILE.part"
-  make_tar_archive &
-  TAR_PID=$!
-
-  DMG_STAGE="$OUT_DIR/dmg-stage-${arch}"
-  rm -rf "$DMG_STAGE"
-  mkdir -p "$DMG_STAGE"
-  if ! (
-    set -euo pipefail
-    cp -R "$APP_BUNDLE" "$DMG_STAGE/Sip.app"
-    ln -s /Applications "$DMG_STAGE/Applications"
-    # APFS 自动估算在大应用上会低估镜像容量。为文件系统和签名预留空间。
-    STAGE_KB="$(du -sk "$DMG_STAGE" | awk '{print $1}')"
-    DMG_MB="$((STAGE_KB / 1024 + 128))"
-    hdiutil create -size "${DMG_MB}m" -fs HFS+ -volname "Sip" -srcfolder "$DMG_STAGE" -ov -format ULFO "$DMG_VER_FILE" >/dev/null
-    rm -rf "$DMG_STAGE"
-    if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --sign "$SIGN_ID" --timestamp "$DMG_VER_FILE"
-    fi
-    if [[ "$DO_NOTARIZE" == "1" ]]; then
-      echo "    ↳ [arch=$arch] 提交 Apple 公证 DMG 并装订..."
-      notarize "$DMG_VER_FILE"
-      xcrun stapler staple "$DMG_VER_FILE"
-      xcrun stapler validate "$DMG_VER_FILE"
-      spctl -a -t open --context context:primary-signature -v "$DMG_VER_FILE" 2>&1
-    fi
-  ); then
-    rm -rf "$DMG_STAGE"
-    wait_tar_archive || true
-    rm -f "$TAR_FILE.part"
-    return 1
-  fi
-  if ! wait_tar_archive; then
-    rm -f "$TAR_FILE.part"
-    return 1
-  fi
-  if [[ "$DO_NOTARIZE" == "1" ]]; then
-    python3 -B scripts/notarized_cache.py save "${cache_args[@]}"
-  fi
-  cp "$DMG_VER_FILE" "$DMG_LATEST_FILE"
-  elapsed "[$arch] 制镜与验证完成"
-}
-
-finish_macos_packages() {
-  local i failed=0
-  # 所有任务通过后才移交清单。
-  for i in "${!MAC_WORKERS[@]}"; do
-    if ! wait "${MAC_WORKERS[$i]}"; then
-      echo "❌ [arch=${MAC_ARCHES[$i]}] 公证或打包失败" >&2
-      failed=1
-    fi
-  done
-  MAC_WORKERS=()
-  if [[ "$failed" == 0 && " $SIP_MACOS_ARCHES " == *" arm64 "* ]]; then
-    rm -rf "$ROOT_DIR/.nsh/out/Sip.app"
-    mkdir -p "$ROOT_DIR/.nsh/out"
-    cp -R "$ROOT_DIR/.nsh/out-arm64/Sip.app" "$ROOT_DIR/.nsh/out/Sip.app"
-  fi
-  return "$failed"
-}
-
 ARCHIVES=()
 if [[ "$MODE" == "app" ]]; then
   echo "==> 2/3 打包 macOS 双架构原生应用与 DMG 安装镜像..."
@@ -551,19 +457,12 @@ if [[ "$MODE" == "app" ]]; then
         STALE_RUNNER_DIR="$ROOT_DIR/target/x86_64-apple-darwin/runner"
         ;;
     esac
-    if [[ -d "$DESCRIBE_RUNNER_DIR" && -d "$STALE_RUNNER_DIR" ]]; then
-      shopt -s nullglob
-      stale_bins=( "$STALE_RUNNER_DIR"/nsh-app-*-macos-app )
-      describe_bins=( "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app )
-      shopt -u nullglob
-      if [[ ${#stale_bins[@]} -gt 0 && ${#describe_bins[@]} -gt 0 ]]; then
-        echo "    ↳ [arch=$arch] 清理双目录陈旧 runner 二进制（保留 deps/ 加速重链）..."
-        rm -f "${stale_bins[@]}" "${describe_bins[@]}"
-        rm -f "$ROOT_DIR"/.nsh/rust-describe/.built/*macos-app*profile-runner*.json
-      fi
-    fi
+    # NSH 的构建记录不含 SIP_RELEASE_APP_VERSION。保留 Cargo 依赖，强制核对本架构的编译版本。
+    rm -f "$STALE_RUNNER_DIR"/nsh-app-*-macos-app "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app
+    rm -f "$ROOT_DIR"/.nsh/rust-describe/.built/*macos-app*profile-runner*.json
 
-    nsh package --target macos --arch "$arch" -o "$ARCH_OUT" "${PKG_SIGN_ARGS[@]}" --app-version "$NEW_VER" --build "$NEW_BUILD"
+    # 先核对未签名 runner。嵌入 CLI 后统一签名、公证。
+    nsh package --target macos --arch "$arch" -o "$ARCH_OUT" --app-version "$NEW_VER" --build "$NEW_BUILD"
 
     APP_BUNDLE="$ARCH_OUT/Sip.app"
     if [[ ! -x "$APP_BUNDLE/Contents/MacOS/Sip" ]]; then
@@ -571,7 +470,6 @@ if [[ "$MODE" == "app" ]]; then
       exit 1
     fi
 
-    # Verify packaged binary corresponds to the newest runner across both target dirs
     shopt -s nullglob
     candidate_runners=( "$STALE_RUNNER_DIR"/nsh-app-*-macos-app "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app )
     shopt -u nullglob
@@ -583,26 +481,22 @@ if [[ "$MODE" == "app" ]]; then
       echo "❌ [arch=$arch] 未找到编译后的 macOS runner 二进制！" >&2
       exit 1
     fi
-    if [[ ${#PKG_SIGN_ARGS[@]} -eq 0 ]]; then
-      EXPECTED_SHA="$(shasum -a 256 "$NEWEST_RUNNER" | awk '{print $1}')"
-      ACTUAL_SHA="$(shasum -a 256 "$APP_BUNDLE/Contents/MacOS/Sip" | awk '{print $1}')"
-      if [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
-        echo "❌ [arch=$arch] 打包产物与最新 runner SHA-256 不一致！" >&2
-        echo "   expected: $EXPECTED_SHA ($NEWEST_RUNNER)" >&2
-        echo "   actual  : $ACTUAL_SHA ($APP_BUNDLE/Contents/MacOS/Sip)" >&2
-        exit 1
-      fi
-      echo "    ↳ [arch=$arch] 二进制新鲜度校验通过（SHA-256 一致）"
-    else
-      echo "    ↳ [arch=$arch] 已确认最新 runner 已打包（签名前 runner: $(basename "$NEWEST_RUNNER")）"
+    EXPECTED_SHA="$(shasum -a 256 "$NEWEST_RUNNER" | awk '{print $1}')"
+    ACTUAL_SHA="$(shasum -a 256 "$APP_BUNDLE/Contents/MacOS/Sip" | awk '{print $1}')"
+    if [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
+      echo "❌ [arch=$arch] 打包产物与最新 runner SHA-256 不一致！" >&2
+      echo "   expected: $EXPECTED_SHA ($NEWEST_RUNNER)" >&2
+      echo "   actual  : $ACTUAL_SHA ($APP_BUNDLE/Contents/MacOS/Sip)" >&2
+      exit 1
     fi
+    echo "    ↳ [arch=$arch] 二进制新鲜度校验通过（SHA-256 一致）"
 
     case "$arch" in
       arm64) RUST_TARGET="aarch64-apple-darwin" ;;
       x86_64) RUST_TARGET="x86_64-apple-darwin" ;;
     esac
     CLI_TARGET_DIR="$ROOT_DIR/ext/sip-cli/target"
-    echo "    ↳ [arch=$arch] 构建并签名内嵌 sip-cli ($RUST_TARGET)..."
+    echo "    ↳ [arch=$arch] 构建内嵌 sip-cli ($RUST_TARGET)..."
     cargo build --release --manifest-path "$ROOT_DIR/ext/sip-cli/Cargo.toml" --target "$RUST_TARGET" --target-dir "$CLI_TARGET_DIR"
     CLI_BUILT="$CLI_TARGET_DIR/$RUST_TARGET/release/sip-cli"
     if [[ ! -x "$CLI_BUILT" ]]; then
@@ -612,20 +506,9 @@ if [[ "$MODE" == "app" ]]; then
     cp -f "$CLI_BUILT" "$APP_BUNDLE/Contents/MacOS/sip-cli"
     chmod +x "$APP_BUNDLE/Contents/MacOS/sip-cli"
     strip "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    else
-      codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    fi
-
     echo "    ↳ [arch=$arch] 剥离本地调试符号 (strip -x) 并重新签名..."
     strip -x "$APP_BUNDLE/Contents/MacOS/Sip"
-    if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE"
-    else
-      codesign --force --sign - "$APP_BUNDLE"
-    fi
-    codesign --verify --deep --strict "$APP_BUNDLE"
+    python3 -B scripts/macos_sign.py sign "$APP_BUNDLE" --identity "$SIGN_ID"
     ARCH_INFO="$(file "$APP_BUNDLE/Contents/MacOS/Sip")"
     echo "    ↳ [arch=$arch] 二进制架构：$ARCH_INFO"
     if ! grep -q "$arch" <<<"$ARCH_INFO"; then
@@ -652,7 +535,6 @@ if [[ "$MODE" == "app" ]]; then
     done
   done
   elapsed "应用归档已就绪，与镜像公证和桌面验包并行生成差分"
-  # Attach previous archive(s) so NSH auto-generates tiny zstd binary diff patches!
   for prev in "$ARCHIVE_DIR"/Sip-*-macos-*.tar.gz "$ARCHIVE_DIR"/Sip-*-macos-*.zip; do
     if [[ -f "$prev" && "$(basename "$prev")" != "Sip-${NEW_VER}-macos-"* ]]; then
       echo "    ↳ 发现上一版本归档，自动生成 zstd 差分补丁：$(basename "$prev")"
@@ -741,7 +623,9 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "✅ Dry-run 完成，未上传 GitHub Release，未修改 nsh.json。"
   exit 0
 fi
+}
 
+publish_files() {
 if [[ -z "$DESKTOP_SOURCE" ]] && ! gh repo view "$REPO" >/dev/null 2>&1; then
   echo "==> 仓库 $REPO 尚不存在，自动创建公开仓库用于承载 Releases 更新源..."
   gh repo create "$REPO" --public --description "Sip · 细品 — Native AI Information Learning Client (Releases & OTA Updates)"
@@ -797,8 +681,10 @@ if [[ "$BETA_CHANNEL" == "1" ]]; then
     python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" --clobber "${UPLOAD_ASSETS[@]}"
   fi
 elif [[ -n "$DESKTOP_SOURCE" && "${SIP_GITHUB_COPIES:-1}" == 1 ]]; then
-  elapsed "上传唯一文件，云端补齐草稿，核验全部摘要后公开"
-  python3 -B scripts/release_transfer.py publish "$TAG" "$NEW_BUILD" "$DESKTOP_SOURCE" \
+  OP=publish
+  if [[ -n "$PREPARED_SHA" ]]; then OP=promote; fi
+  elapsed "核对草稿附件和摘要，最后上传签名清单"
+  python3 -B scripts/release_transfer.py "$OP" "$TAG" "$NEW_BUILD" "$DESKTOP_SOURCE" \
     "$RELEASE_COMMIT" "$RELEASE_BODY_FILE" "${UPLOAD_ASSETS[@]}" "${UPLOAD_MANIFESTS[@]}"
   UPLOAD_MANIFESTS=()
 else
@@ -822,7 +708,6 @@ if [[ ${#UPLOAD_MANIFESTS[@]} -gt 0 ]]; then
   echo "==> 上传签名更新清单 (latest.json / latest.json.sig)..."
   python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" --clobber "${UPLOAD_MANIFESTS[@]}"
 fi
-
 }
 
 if [[ -n "$RESUME_DRAFT" ]]; then
@@ -838,6 +723,7 @@ if [[ -n "$RESUME_DRAFT" ]]; then
   python3 -B scripts/release_transfer.py resume "$RESUME_DRAFT" "$TAG" "$NEW_BUILD" "$OUT_DIR"
 else
   build_release
+  publish_files
 fi
 
 echo "==> 执行发版后线上端到端验真 (HTTP 200 + content-length 逐字节校验)..."
@@ -874,9 +760,11 @@ if [[ "$MODE" == "app" && ${#ARCHIVES[@]} -gt 0 ]]; then
 fi
 
 if [[ "$BETA_CHANNEL" == "0" && "$REPO" == "joeseesun/sip" ]]; then
-  elapsed "线上验包通过，开始同步官网和 README"
-  python3 scripts/sync-release.py "$TAG" || {
-    echo "Release 已上传。请修复同步错误后单独运行 python3 scripts/sync-release.py $TAG" >&2
+  elapsed "线上验包通过，开始同步分发渠道"
+  CHANNEL_ARGS=()
+  if [[ -n "$PREPARED_SHA" ]]; then CHANNEL_ARGS=(--with-cask); fi
+  python3 scripts/sync-release.py "$TAG" ${CHANNEL_ARGS[@]+"${CHANNEL_ARGS[@]}"} || {
+    echo "Release 已上传。请修复同步错误后单独运行 python3 scripts/sync-release.py $TAG ${CHANNEL_ARGS[*]:-}" >&2
     exit 1
   }
 fi

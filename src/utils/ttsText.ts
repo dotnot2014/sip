@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on sipApi from ../api/client and unifiedSettings from ../store/appStore
- * [OUTPUT]: exports cleanMarkdownForSpeech, cleanHtmlForSpeech, splitSpeechSentences, extractArticleSpeechSentences, extractAnswerSpeechSentences, packSpeechSentences (cloud 160-char chunks), speechFingerprint, estimateWordMarks, markIndexAtTime, and persistent LRU ttsProgress helpers
+ * [OUTPUT]: exports cleanMarkdownForSpeech, cleanHtmlForSpeech, splitSpeechSentences, extractArticleSpeechSentences, extractAnswerSpeechSentences, packSpeechSentences (cloud 160-char chunks), detectDocumentIsEnglish, normalizeSpeechPronunciation, speechFingerprint, estimateWordMarks, markIndexAtTime, and persistent LRU ttsProgress helpers
  * [POS]: Shared speech text preparation, adaptive chunking (cloud 240 chars vs local 40-char clauses), fingerprint-verified progress resume, and word-timing estimation adapted from qiaomu-audio
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -359,6 +359,94 @@ export function extractAnswerSpeechSentences(markdown: string, engine = "edge"):
     splitSpeechSentences(cleanMarkdownForSpeech(markdown), { maxLength, clauses }),
     packLengthForEngine(engine)
   );
+}
+
+// ── Chapter-Level Language Detection & Pronunciation Normalization ───────────
+
+/**
+ * Samples up to the first 3,000 Unicode code points to decide whether a document
+ * or chapter is primarily English so Chinese books with inline English phrases
+ * never abruptly switch voices.
+ */
+export function detectDocumentIsEnglish(sampleText: string): boolean {
+  if (!sampleText) return false;
+  let hanCount = 0;
+  let latinCount = 0;
+  let seen = 0;
+  for (const ch of sampleText) {
+    const code = ch.codePointAt(0) ?? 0;
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf)) {
+      hanCount++;
+    } else if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) {
+      latinCount++;
+    }
+    if (++seen >= 3000) break;
+  }
+  return latinCount >= 40 && hanCount * 10 < latinCount;
+}
+
+const POLYPHONE_REGEX_RULES: ReadonlyArray<[RegExp, string]> = [
+  // Only correct noun 「目的」(mù dì), avoiding 「项目的 / 盲目的 / 节目的 / 目的地」
+  [/(?<![项节题盲书醒夺刺数科类账栏面瞩剧曲耳满在触炫耀悦侧反过入注刮条细纲名篇子品头眉])目的(?!地)/g, "目帝"],
+  // 「的确」(dí què), avoiding 「的确认 / 的确定 / 的确实」
+  [/的确(?!实|定|认|切|凿|证|信|保|立|诊|权)/g, "敌确"],
+  // 「似的」(shì de), avoiding 「类似的 / 相似的 / 近似的 / 酷似的」
+  [/(?<![相类近酷])似的/g, "是的"],
+];
+
+const POLYPHONE_EXACT_RULES: ReadonlyArray<[string, string]> = [
+  ["角色", "决色"], ["主角", "主决"], ["配角", "配决"],
+  ["校对", "叫对"], ["校正", "叫正"], ["校准", "叫准"], ["发酵", "发叫"],
+  ["执着", "执卓"], ["沉着", "沉卓"], ["着重", "卓重"], ["着眼", "卓眼"],
+  ["着手", "卓手"], ["着力", "卓力"], ["着陆", "卓陆"], ["着想", "卓想"],
+  ["尽量", "紧量"], ["尽管", "紧管"], ["尽快", "紧快"], ["尽早", "紧早"], ["尽可能", "紧可能"],
+  ["自给自足", "自己自足"], ["供给", "供己"], ["补给", "补己"],
+  ["血泊", "血坡"], ["湖泊", "湖坡"],
+  ["单薄", "单博"], ["刻薄", "刻博"], ["淡薄", "淡博"], ["微薄", "微博"], ["浅薄", "浅博"], ["厚此薄彼", "厚此博彼"],
+  ["憎恶", "憎务"], ["厌恶", "厌务"], ["好恶", "耗务"], ["可恶", "可务"], ["深恶痛绝", "深务痛绝"],
+];
+
+const SPACED_LATIN_RE = /(?<![A-Za-z])(?:[A-Za-z]\s+){2,}[A-Za-z](?![A-Za-z])/g;
+const ACCENTED_LATIN_RE = /[A-Za-z\u00C0-\u024F]+/g;
+
+/**
+ * Normalizes text sent to TTS synthesis ONLY — never modifies displayed UI text.
+ * Fixes fullwidth ASCII, PDF spaced-letter artifacts, accented Latin spelling-out,
+ * and equal-length Chinese polyphone substitutions.
+ */
+export function normalizeSpeechPronunciation(
+  text: string,
+  opts?: { isEnglishDocument?: boolean }
+): string {
+  if (!text) return text;
+  // 1. Fullwidth ASCII letters -> halfwidth ASCII (equal length)
+  let result = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if ((code >= 0xff21 && code <= 0xff3a) || (code >= 0xff41 && code <= 0xff5a)) {
+      result += String.fromCodePoint(code - 0xfee0);
+    } else {
+      result += ch;
+    }
+  }
+  // 2. Repair PDF text-layer spaced letters (e.g. "E n c h a n t e d" -> "Enchanted")
+  result = result.replace(SPACED_LATIN_RE, (m) => m.replace(/\s+/g, ""));
+  if (opts?.isEnglishDocument) return result;
+  // 3. Strip diacritics on accented Latin words (e.g. "Sirén" -> "Siren") so Chinese voices don't spell them out
+  result = result.replace(ACCENTED_LATIN_RE, (word) => {
+    if (!/[^\x00-\x7f]/.test(word)) return word;
+    return word.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  });
+  // 4. Equal-length Chinese polyphone corrections
+  for (const [re, replacement] of POLYPHONE_REGEX_RULES) {
+    result = result.replace(re, replacement);
+  }
+  for (const [target, replacement] of POLYPHONE_EXACT_RULES) {
+    if (result.includes(target)) {
+      result = result.replaceAll(target, replacement);
+    }
+  }
+  return result;
 }
 
 // ── Fingerprint & Persistent Progress (LRU 500, no article text stored) ──────

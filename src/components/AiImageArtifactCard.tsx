@@ -1,6 +1,6 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, IMAGE_ASPECT_RATIOS, ImageAspectRatio, getImageStylePreset), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
- * [OUTPUT]: exports AiImageArtifactCard (inline generated-image card with click-to-lightbox preview, one-click aspect-ratio re-draw pills, Finder reveal, path copy, and turn-into-video handoff), ImageGenProgressBar (non-blocking background drawing status bar), and ImageGenErrorCard (inline retry/dismiss card)
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, ImageAspectRatio, InfographicStyleId, getImageStylePreset, normalizeInfographicStyle), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
+ * [OUTPUT]: exports AiImageArtifactCard (clean generated-image card with single-line bottom toolbar: icon-only zoom/reveal/copy on left, "换风格重画" modal trigger & "做视频" on right), ImageGenProgressBar, and ImageGenErrorCard
  * [POS]: Image artifact presentation component mounted inside AiArtifactCard and AI chat panels across Article, Media, and Book readers
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,9 +12,10 @@ import { classifyAiError } from "../utils/aiErrorAction";
 import { showImageContextMenu } from "../utils/mediaContextMenu";
 import {
   getImageStylePreset,
-  IMAGE_ASPECT_RATIOS,
+  normalizeInfographicStyle,
   type AiImageArtifactData,
   type ImageAspectRatio,
+  type InfographicStyleId,
 } from "../utils/imageArtifacts";
 import { SIP_ACCENT } from "../utils/tokens";
 import {
@@ -25,7 +26,7 @@ import {
   Ico,
   ImageIcon,
   Maximize2,
-  RefreshCw,
+  Palette,
 } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
@@ -33,7 +34,7 @@ import { SipTooltip } from "./SipTooltip";
 export interface AiImageArtifactCardProps {
   image: () => AiImageArtifactData;
   onImagePress?: (event: { image: { src: string } }) => void;
-  onRedrawWithRatio?: (image: AiImageArtifactData, nextRatio: ImageAspectRatio) => void;
+  onOpenRedrawDialog?: (image: AiImageArtifactData) => void;
   onTurnIntoVideo?: (image: AiImageArtifactData) => void;
 }
 
@@ -57,10 +58,15 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
     return Math.max(150, Math.min(460, Math.round(w / a)));
   };
 
-  const styleLabel = () => {
+  const currentStyleId = (): InfographicStyleId | null => {
     const st = props.image().style;
-    if (!st || st === "auto") return "";
-    return getImageStylePreset(st).label;
+    if (!st || st === "auto") return null;
+    return normalizeInfographicStyle(st);
+  };
+
+  const styleLabel = () => {
+    const id = currentStyleId();
+    return id ? getImageStylePreset(id).label : "";
   };
 
   async function handleReveal() {
@@ -145,111 +151,72 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
         />
       </View>
 
-      {/* Quick aspect-ratio re-draw strip + utility actions */}
-      <View class="px-2.5 py-2 border-t border-border/50 bg-card gap-2">
-        <If when={Boolean(props.onRedrawWithRatio)}>
-          <View class="flex-row items-center justify-between gap-1.5 flex-wrap">
-            <View class="flex-row items-center gap-1">
-              <Ico icon={RefreshCw} size={10.5} class="text-muted-foreground" />
-              <Text class="text-[10.5px] text-muted-foreground">换比例重画</Text>
-            </View>
-            <View class="flex-row items-center gap-1 flex-wrap">
-              <Each of={[...IMAGE_ASPECT_RATIOS]}>
-                {(spec) => {
-                  const isCurrent = () => props.image().aspectRatio === spec().id;
-                  return (
-                    <View
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      onPress={() => props.onRedrawWithRatio?.(props.image(), spec().id)}
-                      class={
-                        isCurrent()
-                          ? "flex-row items-center gap-1 rounded-md border border-primary/50 bg-primary/10 px-1.5 py-0.5 active:opacity-75"
-                          : "flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-1.5 py-0.5 active:opacity-75"
-                      }
-                    >
-                      <SipTooltip
-                        label={() =>
-                          isCurrent()
-                            ? `按 ${spec().label}（${spec().hint}）再画一张`
-                            : `一键切换为 ${spec().label}（${spec().hint}）重画`
-                        }
-                      />
-                      <View
-                        class={
-                          isCurrent()
-                            ? "rounded-[2px] border border-primary"
-                            : "rounded-[2px] border border-muted-foreground/70"
-                        }
-                        style={{ width: Math.max(7, Math.round(spec().boxW * 0.75)), height: Math.max(7, Math.round(spec().boxH * 0.75)) }}
-                      />
-                      <Text
-                        class={
-                          isCurrent()
-                            ? "text-[10px] font-semibold text-foreground"
-                            : "text-[10px] text-muted-foreground"
-                        }
-                      >
-                        {spec().shortLabel}
-                      </Text>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
+      {/* Single clean action row (icon-only utilities left, modal redraw & video right) */}
+      <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-t border-border/50 bg-card">
+        <View class="flex-row items-center gap-0.5">
+          <View
+            role="button"
+            accessibilityLabel="放大预览"
+            style={{ width: 26, height: 26, cursor: "pointer" }}
+            onPress={openLightbox}
+            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+          >
+            <SipTooltip label="放大预览" />
+            <Ico icon={Maximize2} size={13} class="text-muted-foreground" />
           </View>
-        </If>
 
-        <View class="flex-row items-center justify-between gap-1.5 flex-wrap">
-          <View class="flex-row items-center gap-1 flex-wrap">
-            <View
-              role="button"
-              style={{ cursor: "pointer" }}
-              onPress={openLightbox}
-              class="flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-2 py-1 active:opacity-75"
-            >
-              <Ico icon={Maximize2} size={11} class="text-muted-foreground" />
-              <Text class="text-[10.5px] text-foreground">放大</Text>
-            </View>
-
-            <View
-              role="button"
-              style={{ cursor: "pointer" }}
-              onPress={() => void handleReveal()}
-              class="flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-2 py-1 active:opacity-75"
-            >
-              <SipTooltip label={`${desktopFiles.reveal}原图文件`} />
-              <Ico icon={FolderOpen} size={11} class="text-muted-foreground" />
-              <Text class="text-[10.5px] text-foreground">定位</Text>
-            </View>
-
-            <View
-              role="button"
-              style={{ cursor: "pointer" }}
-              onPress={handleCopyPath}
-              class="flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-2 py-1 active:opacity-75"
-            >
-              <Ico
-                icon={copiedPath() ? Check : Copy}
-                size={11}
-                class={copiedPath() ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}
-              />
-              <Text class="text-[10.5px] text-foreground">
-                {copiedPath() ? "已复制" : "路径"}
-              </Text>
-            </View>
+          <View
+            role="button"
+            accessibilityLabel={`${desktopFiles.reveal}原图文件`}
+            style={{ width: 26, height: 26, cursor: "pointer" }}
+            onPress={() => void handleReveal()}
+            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+          >
+            <SipTooltip label={`${desktopFiles.reveal}原图文件`} />
+            <Ico icon={FolderOpen} size={13} class="text-muted-foreground" />
           </View>
+
+          <View
+            role="button"
+            accessibilityLabel={copiedPath() ? "已复制路径" : "复制本地路径"}
+            style={{ width: 26, height: 26, cursor: "pointer" }}
+            onPress={handleCopyPath}
+            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+          >
+            <SipTooltip label={copiedPath() ? "已复制路径" : "复制本地路径"} />
+            <Ico
+              icon={copiedPath() ? Check : Copy}
+              size={13}
+              class={copiedPath() ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}
+            />
+          </View>
+        </View>
+
+        <View class="flex-row items-center gap-1.5">
+          <If when={Boolean(props.onOpenRedrawDialog)}>
+            <View
+              role="button"
+              testID="image-card-redraw-btn"
+              style={{ cursor: "pointer" }}
+              onPress={() => props.onOpenRedrawDialog?.(props.image())}
+              class="flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-2.5 py-1 active:opacity-75"
+            >
+              <SipTooltip label="打开配置弹窗，换风格或画幅重新生成" />
+              <Ico icon={Palette} size={11.5} class="text-muted-foreground" />
+              <Text class="text-[11px] font-medium text-foreground">换风格重画</Text>
+            </View>
+          </If>
 
           <If when={Boolean(props.onTurnIntoVideo)}>
             <View
               role="button"
               style={{ cursor: "pointer" }}
               onPress={() => props.onTurnIntoVideo?.(props.image())}
-              class="flex-row items-center gap-1 rounded-md border border-primary/35 bg-primary/10 hover:bg-primary/15 px-2 py-1 active:opacity-75"
+              class="flex-row items-center gap-1 rounded-md border border-primary/35 bg-primary/10 hover:bg-primary/15 px-2.5 py-1 active:opacity-75"
             >
               <SipTooltip label="延续当前构图比例，生成配套讲解视频" />
-              <Ico icon={Clapperboard} size={11} class={SIP_ACCENT.icon} />
-              <Text class="text-[10.5px] font-medium text-foreground">做讲解视频</Text>
+              <Ico icon={Clapperboard} size={11.5} class={SIP_ACCENT.icon} />
+              <Text class="text-[11px] font-medium text-foreground">做视频</Text>
             </View>
           </If>
         </View>

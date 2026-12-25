@@ -15,6 +15,7 @@ import type {
 export type SidebarModuleId =
   | "discover"
   | "forYou"
+  | "assistant"
   | "walk"
   | "featured"
   | "bookshelf"
@@ -38,9 +39,9 @@ export interface SidebarVisibilityCounts {
 }
 
 export const ALL_SIDEBAR_MODULES: readonly SidebarModuleId[] = [
+  "assistant",
   "forYou",
   "allSubs",
-  "walk",
   "discover",
   "bookshelf",
   "clips",
@@ -50,6 +51,7 @@ export const ALL_SIDEBAR_MODULES: readonly SidebarModuleId[] = [
   "highlights",
   "vocab",
   "stats",
+  "walk",
   "qiaomuCollection",
   "hn",
   "social",
@@ -58,6 +60,7 @@ export const ALL_SIDEBAR_MODULES: readonly SidebarModuleId[] = [
 export const SIDEBAR_MODULE_LABELS: Record<SidebarModuleId, string> = {
   discover: "探索发现",
   forYou: "今日细品",
+  assistant: "学习助理",
   walk: "随机漫步",
   featured: "精选栏目",
   bookshelf: "电子书架",
@@ -79,6 +82,7 @@ export const SIDEBAR_MODULE_LABELS: Record<SidebarModuleId, string> = {
 export const DEFAULT_SIDEBAR_VISIBILITY_PATCH: Partial<SipSettings> = {
   showDiscover: true,
   showForYou: true,
+  showAssistant: true,
   showWalk: true,
   showFeatured: true,
   showBookshelf: true,
@@ -125,6 +129,8 @@ export function isSidebarModuleVisible(
       return s.showDiscover !== false;
     case "forYou":
       return s.showForYou !== false;
+    case "assistant":
+      return s.showAssistant !== false;
     case "walk":
       return s.showWalk !== false;
     case "featured":
@@ -191,9 +197,9 @@ export function countVisibleSidebarModules(
 
 export function hasVisibleTopNav(s: SipSettings): boolean {
   return (
+    isSidebarModuleVisible(s, "assistant") ||
     isSidebarModuleVisible(s, "forYou") ||
     isSidebarModuleVisible(s, "allSubs") ||
-    isSidebarModuleVisible(s, "walk") ||
     isSidebarModuleVisible(s, "discover")
   );
 }
@@ -203,7 +209,8 @@ export function hasVisibleStudySection(s: SipSettings): boolean {
     isSidebarModuleVisible(s, "bookshelf") ||
     isSidebarModuleVisible(s, "clips") ||
     isSidebarModuleVisible(s, "saved") ||
-    isSidebarModuleVisible(s, "knowledge")
+    isSidebarModuleVisible(s, "knowledge") ||
+    isSidebarModuleVisible(s, "walk")
   );
 }
 
@@ -219,6 +226,8 @@ export function buildHideModulePatch(
       return { patch: { showDiscover: false }, undoPatch: { showDiscover: s.showDiscover ?? true } };
     case "forYou":
       return { patch: { showForYou: false }, undoPatch: { showForYou: s.showForYou ?? true } };
+    case "assistant":
+      return { patch: { showAssistant: false }, undoPatch: { showAssistant: s.showAssistant ?? true } };
     case "walk":
       return { patch: { showWalk: false }, undoPatch: { showWalk: s.showWalk ?? true } };
     case "featured":
@@ -295,6 +304,8 @@ export function isChannelHiddenBySidebar(
       return !isSidebarModuleVisible(s, "discover");
     case "recommend":
       return !isSidebarModuleVisible(s, "forYou");
+    case "assistant":
+      return !isSidebarModuleVisible(s, "assistant");
     case "walk":
       return !isSidebarModuleVisible(s, "walk");
     case "qiaomu":

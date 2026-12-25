@@ -24,3 +24,7 @@ keys.local.json
 mcp-server.json
 *.log
 *.mobileprovision
+extensions/sip-extension/.output/
+extensions/sip-extension/.wxt/
+extensions/sip-extension/safari-app/build/
+extensions/sip-extension/safari-app/DerivedData/

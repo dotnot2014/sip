@@ -1,12 +1,20 @@
 /**
  * [INPUT]: 真实剪藏列表和可切换列宽的测试窗口。
  * [OUTPUT]: 校验按钮在中栏内并响应点击。比较窄栏和宽栏的中文标题宽度。
- * [POS]: Windows 原生构建保留暗色截图。无界面测试覆盖四种语言。
+ * [POS]: Windows 原生构建保留暗色和四语放大截图。无界面测试覆盖同组操作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 
 type App = Awaited<ReturnType<typeof open>>;
+async function saveColumn(app: App, suffix = "") {
+  try {
+    await app.screenshot(".nsh/clips-narrow" + suffix + ".png");
+  } catch (error) {
+    if (!String(error).includes("a screenshot needs a real platform")) throw error;
+  }
+}
+
 function checkColumn(app: App, width: number) {
   const column = app.layout("id:stream-column")!;
   expect(column.width).toBe(width);
@@ -42,11 +50,7 @@ test("Windows clips 250 · 窄栏三项导入可用，拖宽后再缩回不裁�
   expect(app.texts()).toContain("剪藏与导入");
   const titleWidth = checkColumn(app, 250);
   expect(app.layout("id:clips-import-label")).toBeNull();
-  try {
-    await app.screenshot(".nsh/clips-narrow.png");
-  } catch (error) {
-    if (!String(error).includes("a screenshot needs a real platform")) throw error;
-  }
+  await saveColumn(app);
   await app.press("id:resize");
   await app.waitFor("id:clips-import-label");
   expect(checkColumn(app, 400)).toBe(titleWidth);
@@ -68,6 +72,7 @@ for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
     });
     await app.waitFor("id:clips-empty-local-media");
     checkColumn(app, 250);
+    await saveColumn(app, "-115-" + locale);
     await app.press("id:media-collection-import-btn");
     await app.waitFor("id:clips-import-menu");
     await app.press("id:clips-import-local-media-btn");

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, ambient_brain, book_ai, book_discovery, book_tools, book_webdav, bilibili, daily_briefing, diagnostics, discovery, epub_digest, hackerbooks, hn, hn_discussion, knowledge, media, obsidian_source, recommender, rss_api, social, social_discover, stats, stream_ranker, ted, web_archive, web_clipper, wechat_mp, weread_sync, weibo, x_client, x_sync_sources, xiaohongshu, youtube, ai_memory, subcast_core
- * [OUTPUT]: 导出分域 MCP 入口与 slice_chars。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
+ * [OUTPUT]: 文章问答读取配图，禁止自动生图。导出分域 MCP 入口与 slice_chars。节目/单集/书架支持忽略空格标点的归一化匹配，未命中节目时返回 availableShows。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
  * [POS]: Unified execution layer powering Sip's full-control omnimodal MCP server (read, cross-platform discovery, subscribe/unsubscribe, clipping, media deep-reads, ebooks, EPUB/Kindle/Obsidian/Anki export, vocab FSRS, briefing, stats, grounded AI Q&A)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -723,9 +723,19 @@ pub fn handle_manage_highlight(state: &Arc<SipState>, args: &Value) -> Result<Va
             let note = args.get("note").and_then(Value::as_str).unwrap_or("");
             crate::knowledge::update_highlight_note(state, id, note)
         }
+        "update_color" | "color" => {
+            let color = non_empty_arg(args, "color")
+                .ok_or_else(|| invalid_params("Missing 'color'. Use amber, rose, violet, sky, or emerald."))?;
+            let norm = crate::rss_db::parse_strict_highlight_color(color).ok_or_else(|| {
+                invalid_params(format!(
+                    "Invalid color '{color}'. Use amber, rose, violet, sky, or emerald."
+                ))
+            })?;
+            crate::knowledge::update_highlight_color(state, id, norm)
+        }
         "delete" | "remove" => crate::knowledge::delete_highlight(state, id),
         _ => Err(invalid_params(format!(
-            "Invalid action '{action}'. Use 'update_note' or 'delete'."
+            "Invalid action '{action}'. Use 'update_note', 'update_color', or 'delete'."
         ))),
     }
 }
@@ -733,12 +743,26 @@ pub fn handle_manage_highlight(state: &Arc<SipState>, args: &Value) -> Result<Va
 // ── 3. Live Cross-Platform Web Discovery & Preview ──────────────────────────
 
 pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value> {
-    let platform = args
+    let raw_platform = args
         .get("platform")
         .and_then(Value::as_str)
         .unwrap_or("all")
         .trim()
         .to_ascii_lowercase();
+    let platform = match raw_platform.as_str() {
+        "xhs" | "小红书" => "xiaohongshu",
+        "全网" | "google" => "web",
+        "新闻" => "news",
+        "学术" | "论文" => "scholar",
+        "tg" => "telegram",
+        "tw" | "twitter" => "x",
+        "微博" => "weibo",
+        "知乎" => "zhihu",
+        "b站" | "bili" => "bilibili",
+        "公众号" | "wx" => "wechat",
+        other => other,
+    }
+    .to_string();
     let target = args
         .get("target")
         .and_then(Value::as_str)
@@ -949,8 +973,61 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 }
             }
         }),
+        "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+        | "douyin" | "sspai" | "arxiv" | "google_news" => state.rt.block_on(async {
+            let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+            Ok(json!({ "platform": platform, "content": content }))
+        }),
+        "telegram" | "substack" => state.rt.block_on(async {
+            match target.as_str() {
+                "content" => {
+                    let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+                    Ok(json!({ "platform": platform, "content": content }))
+                }
+                "creators" => {
+                    let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+                    Ok(json!({ "platform": platform, "creators": creators }))
+                }
+                _ => {
+                    let (c_res, p_res) = tokio::join!(
+                        crate::social_discover::search_platform_content(state, &platform, q, lim),
+                        crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                    );
+                    Ok(json!({
+                        "platform": platform,
+                        "content": c_res.ok(),
+                        "creators": p_res.ok(),
+                    }))
+                }
+            }
+        }),
         "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" => state.rt.block_on(async {
-            let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+            let has_ei = crate::everyinfra::is_configured(state);
+            let want_content = target != "creators" && platform != "jike" && has_ei;
+            let has_xhs_cookie =
+                crate::social::get_secret(state, crate::social::KEY_XHS_COOKIE).is_some();
+            let notice = if platform == "xiaohongshu"
+                && !has_ei
+                && (target == "content" || !has_xhs_cookie)
+            {
+                Some(
+                    "当前未配置 EveryInfra 或小红书登录，暂无法直接检索小红书站内笔记；可在「设置 › 社交平台」登录或配置 EveryInfra 解锁，或改用 B 站 / YouTube / Reddit / HN 等免登录公开源。"
+                        .to_string(),
+                )
+            } else {
+                None
+            };
+            let (creators, content) = tokio::join!(
+                crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                async {
+                    if want_content {
+                        crate::social_discover::search_platform_content(state, &platform, q, lim).await.ok()
+                    } else {
+                        None
+                    }
+                }
+            );
+            let creators = creators?;
             if platform == "x" && q.is_empty() {
                 let leaderboard = crate::social::list_readwise_leaderboard(state, "threads", "", lim, false)
                     .await
@@ -958,12 +1035,16 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 Ok(json!({
                     "platform": "x",
                     "creators": creators,
+                    "content": content,
+                    "notice": notice,
                     "readwiseLeaderboard": leaderboard,
                 }))
             } else {
                 Ok(json!({
                     "platform": platform,
                     "creators": creators,
+                    "content": content,
+                    "notice": notice,
                 }))
             }
         }),
@@ -1991,13 +2072,33 @@ pub fn handle_clip_social(state: &Arc<SipState>, args: &Value) -> Result<Value> 
 
 // ── 6. Podcast & Video Engine ───────────────────────────────────────────────
 
+fn normalized_lookup_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn fuzzy_matches(haystack: &str, needle: &str) -> bool {
+    let trimmed = needle.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let hay_lower = haystack.to_lowercase();
+    let needle_lower = trimmed.to_lowercase();
+    if hay_lower.contains(&needle_lower) {
+        return true;
+    }
+    let norm_needle = normalized_lookup_key(trimmed);
+    !norm_needle.is_empty() && normalized_lookup_key(haystack).contains(&norm_needle)
+}
+
 pub fn handle_list_shows(state: &Arc<SipState>, args: &Value) -> Result<Value> {
     let q = args
         .get("query")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim()
-        .to_lowercase();
+        .trim();
     let kind_filter = non_empty_arg(args, "kind").map(str::to_ascii_lowercase);
     let raw = crate::media::list_shows(state)?;
     let collections = raw.get("collections").cloned().unwrap_or_else(|| json!({}));
@@ -2017,9 +2118,9 @@ pub fn handle_list_shows(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .to_ascii_lowercase();
         let ok_kind = kind_filter.as_deref().is_none_or(|k| k == "all" || kind == k);
         let ok_q = q.is_empty()
-            || title.to_lowercase().contains(&q)
-            || author.to_lowercase().contains(&q)
-            || id.to_lowercase().contains(&q);
+            || fuzzy_matches(title, q)
+            || fuzzy_matches(author, q)
+            || fuzzy_matches(id, q);
         ok_kind && ok_q
     });
     Ok(json!({
@@ -2053,27 +2154,38 @@ pub fn handle_list_episodes(state: &Arc<SipState>, args: &Value) -> Result<Value
     let resolved_show_id: Option<String> = if let Some(sid) = show_id_arg {
         Some(sid.to_string())
     } else if let Some(sq) = show_query {
-        let ql = sq.to_lowercase();
         let raw_shows = crate::media::list_shows(state)?;
         let list = raw_shows
             .get("shows")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        for s in list {
-            let title = s.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            let author = s.get("author").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            let id = s.get("id").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            if title.contains(&ql) || author.contains(&ql) || id == ql {
-                matched_shows.push(s);
+        for s in &list {
+            let title = s.get("title").and_then(Value::as_str).unwrap_or("");
+            let author = s.get("author").and_then(Value::as_str).unwrap_or("");
+            let id = s.get("id").and_then(Value::as_str).unwrap_or("");
+            if fuzzy_matches(title, sq) || fuzzy_matches(author, sq) || fuzzy_matches(id, sq) {
+                matched_shows.push(s.clone());
             }
         }
         if matched_shows.is_empty() {
+            let available_shows: Vec<Value> = list
+                .iter()
+                .take(20)
+                .map(|s| {
+                    json!({
+                        "id": s.get("id").and_then(Value::as_str).unwrap_or(""),
+                        "title": s.get("title").and_then(Value::as_str).unwrap_or(""),
+                        "kind": s.get("kind").and_then(Value::as_str).unwrap_or(""),
+                    })
+                })
+                .collect();
             return Ok(json!({
                 "episodes": [],
                 "count": 0,
                 "hasMore": false,
                 "matchedShows": [],
+                "availableShows": available_shows,
             }));
         }
         matched_shows
@@ -2362,8 +2474,7 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
         .get("query")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim()
-        .to_lowercase();
+        .trim();
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -2390,9 +2501,9 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .as_deref()
             .is_none_or(|f| f == "all" || b.format.to_ascii_lowercase() == f);
         let ok_q = q.is_empty()
-            || b.title.to_lowercase().contains(&q)
-            || b.author.to_lowercase().contains(&q)
-            || b.tags.to_lowercase().contains(&q);
+            || fuzzy_matches(&b.title, q)
+            || fuzzy_matches(&b.author, q)
+            || fuzzy_matches(&b.tags, q);
         ok_status && ok_fmt && ok_q
     });
     books.truncate(limit);
@@ -2402,9 +2513,7 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .unwrap_or_default()
             .into_iter()
             .filter(|wb| {
-                q.is_empty()
-                    || wb.title.to_lowercase().contains(&q)
-                    || wb.author.to_lowercase().contains(&q)
+                q.is_empty() || fuzzy_matches(&wb.title, q) || fuzzy_matches(&wb.author, q)
             })
             .take(limit)
             .filter_map(|wb| serde_json::to_value(wb).ok())
@@ -2841,6 +2950,7 @@ pub fn handle_ask_content(state: &Arc<SipState>, args: &Value) -> Result<Value> 
                 None,
                 None,
                 None,
+                false,
             ))
         }
         "episode" => {
@@ -3146,6 +3256,7 @@ mod tests {
                 sync_status: "local".into(),
                 remote_path: String::new(),
                 meta_updated_at: now_ms,
+                serial_meta: None,
             };
             book_db.upsert_book(&book).unwrap();
             book_db
@@ -3391,5 +3502,64 @@ mod tests {
             .unwrap()
         });
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn mcp_manage_highlight_exposes_update_color_schema_and_rejects_invalid_colors() {
+        let tools = crate::capabilities::mcp_tools_schema(true);
+        let manage = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "sip_manage_highlight")
+            .expect("sip_manage_highlight in write schema");
+        let actions = manage["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(actions.iter().any(|v| v == "update_color"));
+        assert!(manage["inputSchema"]["properties"]["color"].is_object());
+        assert!(manage["description"].as_str().unwrap().contains("color"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = Arc::new(make_test_state(tmp.path()));
+        let added = execute_capability(
+            &state,
+            "sip_add_highlight",
+            &json!({ "quote": "Schema color test", "color": "sky" }),
+            true,
+        )
+        .unwrap();
+        let hl_id = added["highlight"]["id"].as_str().unwrap().to_string();
+
+        // Missing, empty, non-string, and misspelled colors must all be rejected without coercing to amber
+        for bad_args in [
+            json!({ "action": "update_color", "id": hl_id }),
+            json!({ "action": "update_color", "id": hl_id, "color": "" }),
+            json!({ "action": "update_color", "id": hl_id, "color": 123 }),
+            json!({ "action": "update_color", "id": hl_id, "color": "bleu" }),
+        ] {
+            assert!(
+                execute_capability(&state, "sip_manage_highlight", &bad_args, true).is_err(),
+                "expected error for {bad_args}"
+            );
+            assert_eq!(
+                state.rss_db.lock().get_highlight(&hl_id).unwrap().unwrap().color,
+                "sky"
+            );
+        }
+
+        // Valid color & alias succeed
+        let ok = execute_capability(
+            &state,
+            "sip_manage_highlight",
+            &json!({ "action": "update_color", "id": hl_id, "color": "green" }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(ok["color"], "emerald");
+        assert_eq!(
+            state.rss_db.lock().get_highlight(&hl_id).unwrap().unwrap().color,
+            "emerald"
+        );
     }
 }

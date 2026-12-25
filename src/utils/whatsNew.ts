@@ -1,7 +1,7 @@
 /**
- * [INPUT]: i18n 按当前语言提供 0.5.0 和 0.5.1 的本地说明。依赖 runningPackage and shellInfo from "nsh/updater", SIP_RELEASES_URL from "./updater"
- * [OUTPUT]: exports CHANGELOG_ITEMS, ChangelogEntry, RuntimeVersionInfo, PendingUpdateCache, UpdateNoticePayload, normalizeVersion, buildReleaseKey, parseReleaseNotes, findBundledChangelog, resolveCurrentRuntimeVersion, evaluatePostUpdateNotice, and buildCurrentVersionNotice
- * [POS]: Single source of truth for bundled release highlights and post-update What's New decision logic shared by appStore, UpdateWhatsNewCard, and SettingsAboutPanel
+ * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
+ * [OUTPUT]: changelogThrough 按版本筛选离线记录。安装提示和手动查看共用四语说明。
+ * [POS]: 设置页与 appStore 共用离线版本记录。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { runningPackage, shellInfo } from "nsh/updater";
@@ -14,7 +14,46 @@ export interface ChangelogEntry {
   notes: readonly string[];
 }
 
-export const CHANGELOG_ITEMS: readonly ChangelogEntry[] = [
+const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    ver: "v0.5.4",
+    date: "2026-12-24",
+    get notes() {
+      return [
+        t("release054.pinterest"),
+        t("release054.vision"),
+        t("release054.sources"),
+        t("release054.shelf"),
+        t("release054.reading"),
+      ];
+    },
+  },
+  {
+    ver: "v0.5.3",
+    date: "2026-12-24",
+    get notes() {
+      return [
+        t("release053.everyinfra"),
+        t("release053.youtube"),
+        t("release053.scan"),
+        t("release053.research"),
+        t("release053.updates"),
+      ];
+    },
+  },
+  {
+    ver: "v0.5.2",
+    date: "2026-12-24",
+    get notes() {
+      return [
+        t("release052.study"),
+        t("release052.reading"),
+        t("release052.unread"),
+        t("release052.switch"),
+        t("release052.video"),
+      ];
+    },
+  },
   {
     ver: "v0.5.1",
     date: "2026-12-22",
@@ -323,7 +362,7 @@ export function parseReleaseNotes(raw?: string | null, maxItems = 5): string[] {
 export function findBundledChangelog(version: string): ChangelogEntry | null {
   const target = normalizeVersion(version);
   if (!target) return null;
-  for (const item of CHANGELOG_ITEMS) {
+  for (const item of BUNDLED_CHANGELOG) {
     if (normalizeVersion(item.ver) === target) {
       return item;
     }
@@ -331,11 +370,15 @@ export function findBundledChangelog(version: string): ChangelogEntry | null {
   return null;
 }
 
-export function resolveCurrentRuntimeVersion(): RuntimeVersionInfo {
+export function resolveCurrentRuntimeVersion(
+  readPackage = runningPackage,
+  readShell = shellInfo,
+): RuntimeVersionInfo {
   let pkg: { version: string; build: number } | null = null;
-  let shell: { version: string; build?: number } = { version: "0.3.8", build: 18 };
+  // -- 无原生运行时，回退到已发布版本，避免把候选说明当成本版。 --
+  let shell: { version: string; build?: number } = { version: "0.5.1", build: 32 };
   try {
-    const p = runningPackage();
+    const p = readPackage();
     if (p && p.version) {
       pkg = { version: p.version, build: p.build };
     }
@@ -343,12 +386,12 @@ export function resolveCurrentRuntimeVersion(): RuntimeVersionInfo {
     pkg = null;
   }
   try {
-    const s = shellInfo();
+    const s = readShell();
     if (s && s.version) {
       shell = { version: s.version, build: s.build ?? undefined };
     }
   } catch {
-    // Fallback to latest known bundled version in headless/test environments
+    // 无原生外壳时沿用上面的版本。
   }
 
   if (pkg) {
@@ -368,6 +411,19 @@ export function resolveCurrentRuntimeVersion(): RuntimeVersionInfo {
     releaseKey: buildReleaseKey(ver, shell.build),
   };
 }
+
+// -- 设置页列出已发布的历史。预发布包只展示更早的正式版。 --
+export function changelogThrough(version: string): readonly ChangelogEntry[] {
+  const current = /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(normalizeVersion(version));
+  if (!current) return [];
+  return BUNDLED_CHANGELOG.filter((item) => {
+    const parts = normalizeVersion(item.ver).split(".");
+    const diff = parts.map((part, i) => Number(part) - Number(current[i + 1])).find((n) => n !== 0);
+    return diff === undefined ? !current[4] : diff < 0;
+  });
+}
+
+export const CHANGELOG_ITEMS = changelogThrough(resolveCurrentRuntimeVersion().version);
 
 function doesPendingMatchCurrent(
   pending: PendingUpdateCache | null,

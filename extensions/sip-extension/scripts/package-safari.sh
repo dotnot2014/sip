@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# [INPUT]: WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
+# [OUTPUT]: 宿主和扩展使用同一版本与递增构建号。默认生成未签名测试包。显式公证后重新压缩已装订的应用。
+# [POS]: 仅封装 Safari 宿主和扩展。安装需要单独选择。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+MODE="${1:---build-only}"
+if [[ $# -gt 1 ]]; then
+  echo "一次只能指定一种模式" >&2
+  exit 2
+fi
+case "$MODE" in
+  --build-only) ;;
+  --notarize|--install)
+    : "${SIGN_IDENTITY:?请通过 SIGN_IDENTITY 指定 Developer ID Application 签名身份}"
+    : "${NOTARY_PROFILE:?请通过 NOTARY_PROFILE 指定公证凭据名称}"
+    ;;
+  *) echo "用法：$0 [--build-only|--notarize|--install]" >&2; exit 2 ;;
+esac
+
+npm run build:safari
+VERSION="$(node -p "require('./package.json').version")"
+# 宿主与 appex 必须同时递增，避免系统保留旧版脚本。
+BUILD_NUMBER="$(node -p "require('./package.json').version.split('.').reduce((v,n)=>v*100+Number(n),0)")"
+BUILD_DIR="$PWD/safari-app/build"
+PROJ="safari-app/Sip Extension/Sip Extension.xcodeproj"
+BUILT_APP="$BUILD_DIR/Build/Products/Release/Sip Extension.app"
+APPEX="$BUILT_APP/Contents/PlugIns/Sip Extension Extension.appex"
+DISPLAY_NAME="Sip · 细品"
+
+# -- 复用随库工程，防止转换器覆盖宿主。清理当前工程上次生成的散列资源。 --
+xcodebuild -project "$PROJ" -scheme "Sip Extension" -configuration Release \
+  -derivedDataPath "$BUILD_DIR" -destination 'generic/platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO REGISTER_WITH_LAUNCH_SERVICES=NO \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" MARKETING_VERSION="$VERSION" MACOSX_DEPLOYMENT_TARGET=12.0 \
+  clean build | tail -n 20
+
+for component in "$BUILT_APP" "$APPEX"; do
+  plist="$component/Contents/Info.plist"
+  test -f "$plist"
+  plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$plist"
+  plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$plist"
+  test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+  test "$(plutil -extract CFBundleVersion raw "$plist")" = "$BUILD_NUMBER"
+done
+
+# -- 验证实际内嵌的脚本和分块，排除只更新网页产物的情况。 --
+RESOURCES="$APPEX/Contents/Resources"
+node scripts/check-manifest.mjs safari "$RESOURCES"
+while IFS= read -r -d '' file; do
+  cmp "$file" "$RESOURCES/${file#.output/safari-mv2/}"
+done < <(find .output/safari-mv2 -type f ! -name .DS_Store -print0)
+
+if [[ "$MODE" = --build-only ]]; then
+  echo "已生成未签名测试包：$BUILT_APP"
+  exit 0
+fi
+
+codesign --force --options runtime --timestamp --entitlements scripts/sip-ext-appex.entitlements \
+  --sign "$SIGN_IDENTITY" "$APPEX"
+codesign --force --options runtime --timestamp --entitlements scripts/sip-ext-app.entitlements \
+  --sign "$SIGN_IDENTITY" "$BUILT_APP"
+codesign --verify --deep --strict "$BUILT_APP"
+
+SUBMISSION="$BUILD_DIR/SipExtension-notary.zip"
+FINAL="$BUILD_DIR/SipExtension.zip"
+ditto -c -k --keepParent "$BUILT_APP" "$SUBMISSION"
+xcrun notarytool submit "$SUBMISSION" --keychain-profile "$NOTARY_PROFILE" \
+  --wait --output-format json > "$BUILD_DIR/notary.json"
+test "$(plutil -extract status raw "$BUILD_DIR/notary.json")" = Accepted
+xcrun stapler staple "$BUILT_APP"
+xcrun stapler validate "$BUILT_APP"
+spctl -a -t exec -vv "$BUILT_APP"
+ditto -c -k --keepParent "$BUILT_APP" "$FINAL"
+echo "已生成公证包：$FINAL"
+
+if [[ "$MODE" = --install ]]; then
+  APP_DEST="/Applications/Sip Extension.app"
+  STAGING="$(mktemp -d "/Applications/.sip-extension.XXXXXX")"
+  BACKUP="$BUILD_DIR/Sip Extension-$(date +%s).app"
+  ditto "$BUILT_APP" "$STAGING/Sip Extension.app"
+  codesign --verify --deep --strict "$STAGING/Sip Extension.app"
+  if [[ -e "$APP_DEST" ]]; then
+    test "$(plutil -extract CFBundleIdentifier raw "$APP_DEST/Contents/Info.plist")" = ai.qiaomu.sip.browser
+    mv "$APP_DEST" "$BACKUP"
+  fi
+  if ! mv "$STAGING/Sip Extension.app" "$APP_DEST"; then
+    if [[ -d "$BACKUP" ]]; then mv "$BACKUP" "$APP_DEST"; fi
+    exit 1
+  fi
+  rmdir "$STAGING"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DEST"
+  echo "已安装：$APP_DEST"
+fi

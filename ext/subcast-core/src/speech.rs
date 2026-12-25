@@ -627,6 +627,7 @@ async fn system_tts(voice: &str, text: &str, rate: f64) -> Result<Vec<u8>> {
 const NOVELTY_VOICES: &[&str] = &[
     "Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News",
     "Jester", "Junior", "Kathy", "Organ", "Ralph", "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox",
+    "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley",
 ];
 
 #[cfg(target_os = "macos")]
@@ -750,7 +751,13 @@ pub fn list_system_voices() -> Vec<SystemVoice> {
             let Some(pos) = trimmed.rfind(|c: char| c.is_whitespace()) else { continue };
             let lang = trimmed[pos..].trim();
             let name = trimmed[..pos].trim();
-            if name.is_empty() || lang.is_empty() || NOVELTY_VOICES.iter().any(|n| name == *n) { continue; }
+            if name.is_empty() || lang.is_empty() { continue; }
+            let lower = name.to_lowercase();
+            if lower.contains("eloquence") || lower.contains("super-compact") { continue; }
+            if NOVELTY_VOICES.iter().any(|n| {
+                let nl = n.to_lowercase();
+                lower == nl || lower.starts_with(&format!("{nl} ("))
+            }) { continue; }
             if lang.starts_with("zh") || lang.starts_with("en") || lang.starts_with("ja") {
                 voices.push(SystemVoice { id: name.to_string(), name: name.to_string(), lang: lang.to_string() });
             }

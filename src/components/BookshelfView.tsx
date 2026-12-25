@@ -1,14 +1,15 @@
 /**
  * [INPUT]: 拖放传入完整事件。入库成功后定位本地书籍。desktopFiles 提供本机文件操作文案。ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
- * [OUTPUT]: BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
+ * [OUTPUT]: 同步窗口的可滚动内容填满标题和底栏之间的空间。BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
  * [POS]: Dedicated Studio View rendered inside SipShell when activeChannel().mode === "books"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { desktopFiles } from "../utils/desktopFiles";
+import { isNetBookSourcesEnabled } from "../utils/labs";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
-import { ShelfSync, ShelfSearch, ShelfSearchButton, ShelfTabs, createShelfFinder } from "./ShelfFields";
+import { ShelfSearch, ShelfSearchButton, ShelfTabs, createShelfFinder } from "./ShelfFields";
 import { localFormat as formatFilter, localView as viewMode, shelfSource, shelves, showImportedBook, updateQuery, type ShelfFinder } from "./shelfSession";
 import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { WeReadSettings } from "./WeReadSettings";
@@ -22,9 +23,8 @@ import {
   sidebarVisible,
 } from "../store/appStore";
 import {
-  bookAppearance,
   books,
-  calibreModalOpen,
+  bookSourceSummary,
   downloadWebDavBookNow,
   importBooksViaPicker,
   importLocalBookFolder,
@@ -33,12 +33,13 @@ import {
   kindleModalBookId,
   metaScraperBookId,
   openBookReader,
+  openSourceManager,
   releaseLocalBookCache,
   reloadBooks,
   reloadWebDavStatus,
   reloadWeReadStatus,
   removeBookFromLibrary,
-  updateBookAppearance,
+  shelfDiscoverOpen,
   updateBookStatusOrMeta,
   webDavBrowserOpen,
   webDavModalOpen,
@@ -50,19 +51,17 @@ import {
 import type { BookItem } from "../types";
 import {
   ArrowLeft,
-  ArrowLeftRight,
   BookMarked,
   Check,
   ChevronDown,
   Cloud,
   Compass,
   FolderOpen,
-  FolderSync,
   Ico,
+  Layers,
   PanelLeftClose,
   PanelLeftOpen,
   Upload,
-  X,
 } from "./Icons";
 import { SIP_BACKDROP, SIP_LAYOUT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
@@ -75,7 +74,7 @@ import { DiscoverBooksPanel } from "./DiscoverBooksPanel";
 import { LocalShelfPanel } from "./LocalShelfPanel";
 
 export function BookshelfView(p: { register?: (finder: ShelfFinder | null) => void } = {}) {
-  const discovering = signal(false);
+  const discovering = shelfDiscoverOpen;
   let finder: ShelfFinder | null = null;
   p.register?.({
     focus: () => { if (!discovering()) finder?.focus(); },
@@ -131,7 +130,6 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
       lastClose=tick;
       options.set(false);
       importMenuOpen.set(false);
-      pathImportOpen.set(false);
       editingBook.set(null);
       confirmDeleteBook.set(null);
     }
@@ -142,9 +140,6 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
   const dragOver = signal(false);
   const importMenuOpenAnchor = popupAnchor();
   const importMenuOpen = signal(false);
-  const pathImportOpen = signal(false);
-  const localPathInput = signal("");
-  const pathBusy = signal(false);
 
   if (!weReadStatus()) {
     void reloadWeReadStatus();
@@ -164,8 +159,8 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
   const inline = () => width() >= (sidebarVisible() ? 940 : 1010);
   const finder = createShelfFinder(shelfTab);
   props.register({
-    focus: () => { if (!editingBook() && !confirmDeleteBook() && !pathImportOpen()) finder.focus(); },
-    cancel: () => !editingBook() && !confirmDeleteBook() && !pathImportOpen() && finder.cancel(),
+    focus: () => { if (!editingBook() && !confirmDeleteBook()) finder.focus(); },
+    cancel: () => !editingBook() && !confirmDeleteBook() && finder.cancel(),
   });
 
   // Inline custom dialogs (strictly no native alert/confirm/prompt)
@@ -208,24 +203,6 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
         importing.set(false);
       }
     }).catch((e) => notify(`导入失败：${String(e)}`, "error"));
-  }
-
-  async function handleImportLocalPath() {
-    const p = localPathInput().trim();
-    if (!p || pathBusy()) return;
-    pathBusy.set(true);
-    try {
-      const linkOnly = bookAppearance().importMode === "link";
-      const res = await sipApi.importBookPath(p, linkOnly);
-      await reloadBooks();
-      localPathInput.set("");
-      pathImportOpen.set(false);
-      notify(`已加入 Sip 本地书架：《${res.book.title}》`);
-    } catch (e) {
-      notify(`导入失败：${String(e)}`, "error");
-    } finally {
-      pathBusy.set(false);
-    }
   }
 
   async function handleExportNote(book: BookItem) {
@@ -351,7 +328,6 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
         </View>
 
         <View class="flex-row items-center gap-1.5">
-          <If when={hasWebDav()}><ShelfSync /></If>
           <If when={inline() && finder.visible()} else={<ShelfSearchButton finder={finder} />}>
             <View style={{ width: 248 }}>
               <ShelfSearch finder={finder} />
@@ -372,7 +348,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
           {/* 本地导入与批量操作 */}
           <View class="flex-row items-center">
             <SipButton
-              label="导入本地书架"
+              label="导入书籍"
               loadingLabel="导入中…"
               size="sm"
               loading={() => importing()}
@@ -408,12 +384,12 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
         </View>
       </If>
 
-      {/* Secondary Import Popover (Native macOS Popover Vibrancy) */}
+      {/* Simplified Import & Sync Popover (2 groups, single-line rows) */}
       <If when={importMenuOpen()}>
-        <Popup anchor={importMenuOpenAnchor} close={()=>importMenuOpen.set(false)}>
+        <Popup anchor={importMenuOpenAnchor} close={() => importMenuOpen.set(false)}>
           <View
             class="rounded-xl border border-border bg-card p-1.5 gap-0.5 shadow-xl"
-            style={{ width: 264 }}
+            style={{ width: 224 }}
           >
             <View
               testID="shelf-import-folder"
@@ -423,88 +399,33 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
               }}
               role="button"
               style={{ cursor: "pointer" }}
-              class="flex-row items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07]"
-            >
-              <Ico icon={FolderOpen} size={14} class="text-muted-foreground" />
-              <View class="flex-1 gap-1">
-                <Text class="text-[12px] text-foreground">从文件夹批量导入本地书架…</Text>
-                <Text class="text-[11px] leading-[16px] text-muted-foreground">
-                  按书名匹配微信读书划线，不上传文件。
-                </Text>
-              </View>
-            </View>
-            <View
-              onPress={() => {
-                importMenuOpen.set(false);
-                pathImportOpen.update((v) => !v);
-              }}
-              role="button"
-              style={{ cursor: "pointer" }}
               class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
             >
               <Ico icon={FolderOpen} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">粘贴本地路径 / 仅引用</Text>
+              <Text class="text-[12.5px] text-foreground">导入文件夹…</Text>
             </View>
-            <View
-              onPress={() => {
-                importMenuOpen.set(false);
-                calibreModalOpen.set(true);
-              }}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
-            >
-              <Ico icon={BookMarked} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">从 Calibre 书库导入…</Text>
-            </View>
-            <View
-              onPress={async () => {
-                importMenuOpen.set(false);
-                try {
-                  const res = await sipApi.scanWatchFolder();
-                  if (!res.configured) {
-                    notify("请先在「书籍与同步」添加文件夹");
-                  } else {
-                    await reloadBooks();
-                    notify(
-                      res.imported > 0
-                        ? `已导入 ${res.imported} 本书${res.scraped > 0 ? `（已补全 ${res.scraped} 本书的信息）` : ""}`
-                        : `已扫描 ${res.scanned} 本，暂无新书`
-                    );
-                  }
-                } catch (e) {
-                  notify(`检查文件夹失败：${String(e)}`, "error");
-                }
-              }}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
-            >
-              <Ico icon={FolderSync} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">检查自动导入文件夹</Text>
-            </View>
-            <View
-              onPress={() => {
-                importMenuOpen.set(false);
-                kindleModalBookId.set(books()[0]?.id ?? "__sync__");
-              }}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
-            >
-              <Ico icon={ArrowLeftRight} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">Kindle / KOReader 双向同步…</Text>
-            </View>
-            <View
-              testID="shelf-discover-menu"
-              onPress={discover}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
-            >
-              <Ico icon={Compass} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">发现免费经典图书</Text>
-            </View>
+            <If when={isNetBookSourcesEnabled()}>
+              <View
+                testID="shelf-import-book-sources"
+                onPress={() => {
+                  importMenuOpen.set(false);
+                  openSourceManager();
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="flex-row items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
+              >
+                <View class="flex-row items-center gap-2">
+                  <Ico icon={Layers} size={13.5} class="text-sip-accent" />
+                  <Text class="text-[12.5px] text-foreground">网络书源…</Text>
+                </View>
+                <If when={bookSourceSummary().total > 0}>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {bookSourceSummary().total} 个
+                  </Text>
+                </If>
+              </View>
+            </If>
             <If when={hasWebDav()}>
               <View
                 testID="shelf-webdav-browse"
@@ -517,11 +438,10 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
                 class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
               >
                 <Ico icon={FolderOpen} size={13.5} class={SIP_ACCENT.icon} />
-                <Text class="text-[12px] text-foreground">
-                  浏览云端目录挑书…
-                </Text>
+                <Text class="text-[12.5px] text-foreground">从云端挑书…</Text>
               </View>
             </If>
+            <View class="h-px bg-border my-1 mx-2" />
             <View
               testID="shelf-webdav-menu"
               onPress={() => {
@@ -533,8 +453,8 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
               class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
             >
               <Ico icon={Cloud} size={13.5} class="text-muted-foreground" />
-              <Text class="text-[12px] text-foreground">
-                {hasWebDav() ? "书籍云同步设置…" : "开启书籍云同步（iCloud / WebDAV）…"}
+              <Text class="text-[12.5px] text-foreground">
+                {hasWebDav() ? "云同步…" : "开启云同步…"}
               </Text>
             </View>
             <View
@@ -547,71 +467,10 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
               class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
             >
               <Ico icon={BookMarked} size={13.5} class={SIP_ACCENT.icon} />
-              <Text class="text-[12px] text-foreground">微信读书书架与同步…</Text>
+              <Text class="text-[12.5px] text-foreground">微信读书同步…</Text>
             </View>
           </View>
         </Popup>
-      </If>
-
-      {/* Optional Path / Link-Mode Import Strip */}
-      <If when={pathImportOpen()}>
-        <View class="px-6 py-3 bg-muted/45 border-b border-border flex-row items-center gap-3">
-          <SipButton
-            label="浏览文件…"
-            icon={FolderOpen}
-            size="sm"
-            variant="secondary"
-            loading={() => importing()}
-            onPress={() => void handleImportPicker()}
-          />
-          <View class="flex-1">
-            <Input
-              value={localPathInput()}
-              onChange={(e) => { const v = e.value; localPathInput.set(v) }}
-              onSubmit={() => void handleImportLocalPath()}
-              placeholder="粘贴本地电子书文件路径…"
-              class="h-8 rounded-lg bg-card border border-border px-3 text-[12.5px] text-foreground"
-            />
-          </View>
-          <View
-            onPress={() =>
-              void updateBookAppearance({
-                importMode: bookAppearance().importMode === "link" ? "copy" : "link",
-              })
-            }
-            role="button"
-            style={{ cursor: "pointer" }}
-            class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 h-8 hover:bg-accent active:opacity-75"
-          >
-            <View
-              class={
-                bookAppearance().importMode === "link"
-                  ? "w-3.5 h-3.5 rounded bg-sip-dot items-center justify-center"
-                  : "w-3.5 h-3.5 rounded border border-[#B5B1AA]"
-              }
-            >
-              <If when={bookAppearance().importMode === "link"}>
-                <Ico icon={Check} size={10} class="text-white" />
-              </If>
-            </View>
-            <Text class="text-[11.5px] text-muted-foreground">仅引用原路径（不拷贝）</Text>
-          </View>
-          <SipButton
-            label="加入书架"
-            loadingLabel="加入中…"
-            loading={() => pathBusy()}
-            variant="primary"
-            onPress={() => void handleImportLocalPath()}
-          />
-          <View
-            onPress={() => pathImportOpen.set(false)}
-            role="button"
-            style={{ cursor: "pointer" }}
-            class="p-1.5 rounded-md hover:bg-accent"
-          >
-            <Ico icon={X} size={14} class="text-muted-foreground" />
-          </View>
-        </View>
       </If>
 
       <If when={webDavModalOpen()}>
@@ -645,7 +504,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
           height={592}
           maxWidth="92%"
           title="微信读书同步与书架"
-          bodyClass="p-0"
+          bodyClass="flex-1 min-h-0 p-0"
           onClose={() => options.set(false)}
           footerRight={
             <SipButton
@@ -656,7 +515,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             />
           }
         >
-          <Scroll smoothWheel class="flex-1" contentClass="p-5">
+          <Scroll testID="shelf-sync-body" smoothWheel class="flex-1" contentClass="p-5">
             <WeReadSettings />
           </Scroll>
         </SipDialog>
@@ -684,7 +543,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             松开即可导入到 Sip 本地书架
           </Text>
           <Text class="text-[12.5px] text-muted-foreground">
-            可同时拖入多本 · EPUB、PDF、Kindle、FB2、CBZ、Markdown、TXT、HTML
+            可同时拖入多本 · EPUB、PDF、Kindle、FB2、CBZ、Markdown、TXT、HTML、DOCX、ODT、RTF
           </Text>
         </View>
       </If>

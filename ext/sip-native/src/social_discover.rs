@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on crate::social::{SocialSearchPerson, get_secret, KEY_REDDIT_COOKIE}, crate::http_client, crate::bilibili, crate::youtube, crate::wechat_mp, crate::state::SipState
+ * [INPUT]: depends on assets/bestblogs-social.json, crate::social::{SocialSearchPerson, get_secret, KEY_REDDIT_COOKIE}, crate::http_client, crate::bilibili, crate::youtube, crate::wechat_mp, crate::state::SipState
  * [OUTPUT]: provides curated_social_picks (full multi-platform popular accounts), list_starter_packs (cross-platform one-click bundles), live account searchers (GitHub/Reddit/Bilibili/YouTube), and unified platform content search (search_platform_content)
  * [POS]: Discovery & multi-platform search engine module called by social.rs and router.rs
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
 use anyhow::Result;
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -65,6 +66,38 @@ fn make_pick(
         subscribed: false,
     }
 }
+
+#[derive(Deserialize)]
+struct BestBlogsSocialRow {
+    platform: String,
+    name: String,
+    handle: String,
+    url: String,
+    #[serde(default)]
+    bio: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    followers: Option<String>,
+}
+
+static BESTBLOGS_SOCIAL_PICKS: Lazy<Vec<SocialSearchPerson>> = Lazy::new(|| {
+    let raw = include_str!("../assets/bestblogs-social.json");
+    let rows: Vec<BestBlogsSocialRow> = serde_json::from_str(raw).unwrap_or_default();
+    rows.into_iter()
+        .map(|r| {
+            make_pick(
+                &r.platform,
+                &r.name,
+                &r.handle,
+                &r.url,
+                &r.bio,
+                &r.category,
+                r.followers.as_deref(),
+            )
+        })
+        .collect()
+});
 
 /// 全平台高质量热门账号精选目录（保证每个平台都有开箱即用的丰富推荐）
 pub fn curated_social_picks() -> Vec<SocialSearchPerson> {
@@ -173,16 +206,25 @@ pub fn curated_social_picks() -> Vec<SocialSearchPerson> {
         ("bluesky", "Dan Abramov", "@danabra.mov", "https://bsky.app/profile/danabra.mov", "React 核心思想与 Bluesky 协议工程深度思考。", "前端架构", Some("免费直连")),
         ("bluesky", "Jay Graber", "@jay.bsky.team", "https://bsky.app/profile/jay.bsky.team", "Bluesky CEO，开放社交协议与产品演进观察。", "产品趋势", Some("免费直连")),
         ("bluesky", "MIT Tech Review", "@techreview.com", "https://bsky.app/profile/techreview.com", "麻省理工科技评论前沿报道。", "科技媒体", Some("免费直连")),
-
-        // ── 小红书（当开启入口时可见）─────────────────────────────────────────
-        ("xiaohongshu", "小红书探索提示", "xhs:search", "https://www.xiaohongshu.com/explore", "登录后可直接在顶部搜索框输入博主昵称实时检索并订阅。", "生活与灵感", None),
     ];
 
-    rows.iter()
+    let mut out: Vec<SocialSearchPerson> = rows
+        .iter()
         .map(|(platform, name, handle, url, bio, cat, followers)| {
             make_pick(platform, name, handle, url, bio, cat, *followers)
         })
-        .collect()
+        .collect();
+    let mut seen: HashSet<(String, String)> = out
+        .iter()
+        .map(|p| (p.platform.clone(), p.input_url.to_ascii_lowercase()))
+        .collect();
+    for extra in BESTBLOGS_SOCIAL_PICKS.iter() {
+        let key = (extra.platform.clone(), extra.input_url.to_ascii_lowercase());
+        if seen.insert(key) {
+            out.push(extra.clone());
+        }
+    }
+    out
 }
 
 /// 跨平台主题一键订阅包（Starter Packs）
@@ -748,16 +790,34 @@ pub async fn search_reddit_posts_with_notice(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let code = r.status().as_u16();
+            if (code == 403 || code == 429) && clean_sub.is_none() && crate::everyinfra::is_configured(state) {
+                match crate::everyinfra::search_platform_posts(state, "reddit", q, sort, cap).await {
+                    Ok(items) => return (items, None),
+                    Err(ei_err) => {
+                        return (
+                            Vec::new(),
+                            Some(format!("Reddit 返回 HTTP {code}，EveryInfra 兜底也失败：{ei_err}")),
+                        );
+                    }
+                }
+            }
             let note = if code == 403 || code == 429 {
                 format!(
-                    "Reddit 返回 HTTP {code}（限制匿名请求），请在 Sip「设置 → 社交平台 → Reddit」登录或填入 Cookie 后重试，或先用 --on hn,youtube,bluesky,github"
+                    "Reddit 返回 HTTP {code}（限制匿名请求），请在 Sip「设置 → 社交平台 → Reddit」登录或填入 Cookie，或配置 EveryInfra API Key 后重试"
                 )
             } else {
                 format!("Reddit 请求失败：HTTP {code}")
             };
             return (Vec::new(), Some(note));
         }
-        Err(e) => return (Vec::new(), Some(format!("Reddit 网络错误：{e}"))),
+        Err(e) => {
+            if clean_sub.is_none() && crate::everyinfra::is_configured(state) {
+                if let Ok(items) = crate::everyinfra::search_platform_posts(state, "reddit", q, sort, cap).await {
+                    return (items, None);
+                }
+            }
+            return (Vec::new(), Some(format!("Reddit 网络错误：{e}")));
+        }
     };
     let body: Value = match resp.json().await {
         Ok(v) => v,
@@ -1274,11 +1334,55 @@ pub async fn search_platform_content(
             let (its, n) = search_wechat_content(state, q).await;
             (its, n, true)
         }
-        "x" | "weibo" | "jike" | "zhihu" => (
+        "web" | "news" | "scholar" | "forum" | "semantic" => {
+            if crate::everyinfra::is_configured(state) {
+                match crate::everyinfra::search_web_tool(state, &plat, q, lim).await {
+                    Ok(its) => (its, None, true),
+                    Err(e) => (Vec::new(), Some(e.to_string()), true),
+                }
+            } else {
+                (
+                    Vec::new(),
+                    Some("该全网检索需先在「设置 › 社交平台 › EveryInfra」配置 API Key。".to_string()),
+                    true,
+                )
+            }
+        }
+        "telegram" | "threads" | "substack" | "medium" | "douyin" | "sspai" | "arxiv"
+        | "google_news" => {
+            if crate::everyinfra::is_configured(state) {
+                match crate::everyinfra::search_platform_posts(state, &plat, q, "relevance", lim).await {
+                    Ok(its) => (its, None, true),
+                    Err(e) => (Vec::new(), Some(e.to_string()), true),
+                }
+            } else {
+                (
+                    Vec::new(),
+                    Some("该平台内容检索需先在「设置 › 社交平台 › EveryInfra」配置 API Key。".to_string()),
+                    true,
+                )
+            }
+        }
+        "x" | "weibo" | "zhihu" | "xiaohongshu" => {
+            if crate::everyinfra::is_configured(state) {
+                match crate::everyinfra::search_platform_posts(state, &plat, q, "relevance", lim).await {
+                    Ok(its) => (its, None, true),
+                    Err(e) => (Vec::new(), Some(e.to_string()), true),
+                }
+            } else {
+                (
+                    Vec::new(),
+                    Some("当前平台优先支持搜「账号与圈子」订阅；在「设置 › 社交平台 › EveryInfra」配置 API Key 后可直接检索实时帖子。".to_string()),
+                    false,
+                )
+            }
+        }
+        "jike" => (
             Vec::new(),
-            Some(format!(
+            Some(
                 "当前平台优先支持按昵称/关键词实时搜「账号与圈子」订阅；如需精读单篇内容，可直接将帖子链接粘贴到上方搜索框。"
-            )),
+                    .to_string(),
+            ),
             false,
         ),
         _ => (

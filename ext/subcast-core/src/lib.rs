@@ -1,5 +1,5 @@
 //! [INPUT]: 引入媒体下载、离线缓存、转写与学习模块。
-//! [OUTPUT]: 向宿主公开媒体核心与 video_download 的逐轨进度。
+//! [OUTPUT]: 向宿主公开跟读和语音输入共用的独占录音。向宿主公开媒体核心与 video_download 的逐轨进度。
 //! [POS]: subcast-core 的库入口。宿主共享同一份媒体实现。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 pub mod agents;
@@ -25,6 +25,7 @@ pub mod import;
 pub mod llm;
 pub mod mcp_targets;
 pub mod local_tts;
+pub mod microphone;
 pub mod model;
 pub mod net;
 pub mod netcheck;

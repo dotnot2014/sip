@@ -21,6 +21,7 @@ TRACKED_ASSETS = [
     "hackerbooks.bin",
     "independent-blogs.json.gz",
     "bestblogs-wechat.json",
+    "bestblogs-social.json",
     "qiaomu-source-descriptions.json",
     "infographic.min.js.gz",
     "sip-defuddle.js.gz",

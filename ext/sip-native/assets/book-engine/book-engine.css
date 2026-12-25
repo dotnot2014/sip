@@ -579,3 +579,163 @@ html, body {
   margin: auto;
   line-height: 1.6;
 }
+
+/* Double-page center spine rule */
+.sip-spread-spine {
+  position: absolute;
+  top: 28px;
+  bottom: 28px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: rgba(128, 128, 128, 0.16);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Highlight styles & inline note bubble badge */
+.sip-pdf-hl-underline {
+  background: transparent !important;
+  border-radius: 0 !important;
+  border-bottom: 2px solid var(--sip-hl-stroke, #2563EB);
+}
+
+.sip-pdf-hl-wavy {
+  background-color: transparent !important;
+  background-repeat: repeat-x !important;
+  background-position: 0 100% !important;
+  background-size: 12px 6px !important;
+  border-radius: 0 !important;
+}
+
+.sip-note-badge {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sip-hl-stroke, #D97706);
+  color: #FFFFFF;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: auto;
+  z-index: 6;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  opacity: 0.92;
+  transition: opacity 0.14s ease;
+}
+
+.sip-note-badge:hover {
+  opacity: 1;
+}
+
+/* Floating opaque note tooltip (no left vertical accent bar) */
+#sip-note-tooltip {
+  position: fixed;
+  z-index: 2147483640;
+  max-width: 280px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--sip-text);
+  color: var(--sip-bg);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+#sip-note-tooltip::after {
+  content: "";
+  position: absolute;
+  left: var(--sip-tip-tail, 22px);
+  width: 10px;
+  height: 10px;
+  background: var(--sip-text);
+  transform: translateX(-50%) rotate(45deg);
+  border-radius: 2px;
+}
+
+#sip-note-tooltip.sip-tip-above::after {
+  bottom: -4px;
+}
+
+#sip-note-tooltip.sip-tip-below::after {
+  top: -4px;
+}
+
+/* Scroll-mode chapter boundary confirmation pill */
+#sip-boundary-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.86);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  z-index: 2147483645;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+/* Image Lightbox */
+#sip-lightbox {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(0, 0, 0, 0.90);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  cursor: zoom-out;
+}
+
+#sip-lightbox img {
+  max-width: 94vw;
+  max-height: 86vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease;
+  cursor: grab;
+}
+
+#sip-lightbox .sip-lightbox-save {
+  position: fixed;
+  right: 28px;
+  bottom: 28px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(30, 30, 34, 0.88);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  z-index: 2147483647;
+}
+
+#sip-lightbox .sip-lightbox-save:hover {
+  background: rgba(50, 50, 56, 0.95);
+}

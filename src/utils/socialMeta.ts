@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 由 desktopPlatform 提供系统判断。依赖 SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
- * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
+ * [OUTPUT]: Pinterest 使用图片平台标记。提供缩略图回退。exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
  * [POS]: Single source of truth for parsing structured social envelopes, normalizing/re-signing proxy media URLs, inferring auth prompts, cleaning legacy quote pollution, and deduplicating social headlines across StreamList, ArticleReader, SocialStreamView, Sidebar, PreviewDrawer, DiscoverView, and SocialLoginDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -49,6 +49,18 @@ export const SOCIAL_PLATFORM_REGISTRY: Record<string, PlatformBadgeSpec> = {
     displayHint: "microblog",
     pillClass: "bg-[#FFF3E6] dark:bg-[#322315]",
     textClass: "text-[#AF490C] dark:text-[#FFA45C]",
+  },
+  pinterest: {
+    id: "pinterest",
+    label: "Pinterest",
+    glyph: "P",
+    badgeBg: "#E60023",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#E60023]",
+    badgeGlyphClass: "text-white",
+    displayHint: "visual",
+    pillClass: "bg-[#FFF0F2] dark:bg-[#3B1D22]",
+    textClass: "text-[#BD0020] dark:text-[#FF929F]",
   },
   bluesky: {
     id: "bluesky",
@@ -265,6 +277,114 @@ export const SOCIAL_PLATFORM_REGISTRY: Record<string, PlatformBadgeSpec> = {
     displayHint: "longform",
     pillClass: "bg-[#EFECE6] dark:bg-[#252420]",
     textClass: "text-[#5C5952] dark:text-[#B5B0A6]",
+  },
+  telegram: {
+    id: "telegram",
+    label: "Telegram",
+    glyph: "T",
+    badgeBg: "#229ED9",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#229ED9]",
+    badgeGlyphClass: "text-white",
+    displayHint: "microblog",
+    pillClass: "bg-[#E9F6FC] dark:bg-[#142A36]",
+    textClass: "text-[#1778A8] dark:text-[#74C8F2]",
+  },
+  medium: {
+    id: "medium",
+    label: "Medium",
+    glyph: "M",
+    badgeBg: "#181715",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#181715] dark:bg-[#F5F4F0]",
+    badgeGlyphClass: "text-white dark:text-[#181715]",
+    displayHint: "longform",
+    pillClass: "bg-[#EFECE6] dark:bg-[#252420]",
+    textClass: "text-[#3D3A34] dark:text-[#D5D0C7]",
+  },
+  google_news: {
+    id: "google_news",
+    label: "Google News",
+    glyph: "G",
+    badgeBg: "#1A73E8",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#1A73E8]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#EAF2FE] dark:bg-[#17263D]",
+    textClass: "text-[#1A5CC2] dark:text-[#7BB0FF]",
+  },
+  news: {
+    id: "news",
+    label: "全球新闻",
+    glyph: "新",
+    badgeBg: "#1A73E8",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#1A73E8]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#EAF2FE] dark:bg-[#17263D]",
+    textClass: "text-[#1A5CC2] dark:text-[#7BB0FF]",
+  },
+  scholar: {
+    id: "scholar",
+    label: "学术论文",
+    glyph: "学",
+    badgeBg: "#4F46E5",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#4F46E5]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#EEF0FF] dark:bg-[#202040]",
+    textClass: "text-[#4338CA] dark:text-[#A5B4FC]",
+  },
+  arxiv: {
+    id: "arxiv",
+    label: "arXiv",
+    glyph: "A",
+    badgeBg: "#B31B1B",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#B31B1B]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#FCEEEE] dark:bg-[#361A1A]",
+    textClass: "text-[#9A1B1B] dark:text-[#F29191]",
+  },
+  sspai: {
+    id: "sspai",
+    label: "少数派",
+    glyph: "派",
+    badgeBg: "#D71A1B",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#D71A1B]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#FDEEEE] dark:bg-[#381A1A]",
+    textClass: "text-[#B8191A] dark:text-[#F78D8E]",
+  },
+  douyin: {
+    id: "douyin",
+    label: "抖音",
+    glyph: "抖",
+    badgeBg: "#181715",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#181715] dark:bg-[#F5F4F0]",
+    badgeGlyphClass: "text-white dark:text-[#181715]",
+    displayHint: "visual",
+    pillClass: "bg-[#EFECE6] dark:bg-[#252420]",
+    textClass: "text-[#3D3A34] dark:text-[#D5D0C7]",
+  },
+  everyinfra: {
+    id: "everyinfra",
+    label: "EveryInfra",
+    glyph: "E",
+    badgeBg: "#2563EB",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#2563EB]",
+    badgeGlyphClass: "text-white",
+    displayHint: "longform",
+    pillClass: "bg-[#EAF1FE] dark:bg-[#162442]",
+    textClass: "text-[#1D4ED8] dark:text-[#93C5FD]",
   },
 };
 
@@ -673,6 +793,12 @@ export function unwrapSocialProxyUrl(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+// -- 只回退 Pinterest 公开源中使用的尺寸。 --
+export function pinterestThumbnail(src: string): string | null {
+  const prefix = "https://i.pinimg.com/736x/";
+  return src.startsWith(prefix) ? "https://i.pinimg.com/236x/" + src.slice(prefix.length) : null;
 }
 
 function normalizeCanonicalSocialUrl(raw: string): string {

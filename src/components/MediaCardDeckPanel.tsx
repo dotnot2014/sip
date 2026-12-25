@@ -562,7 +562,7 @@ export function MediaCardDeckPanel(props: {
   return (
     <View class="flex-1 flex-col overflow-hidden bg-muted/60">
       {/* Ultra-Clean Single-Row Style Bar (All templates, fonts & ratios tucked into one crisp Popup) */}
-      <View class="px-3.5 py-2 border-b border-border/80 bg-background flex-row items-center justify-between gap-2">
+      <View class="px-3.5 py-2 border-b border-border/80 bg-sip-companion flex-row items-center justify-between gap-2">
         <View class="relative flex-row items-center gap-1.5 min-w-0">
           <View
             ref={moreStylesOpenAnchor.ref}

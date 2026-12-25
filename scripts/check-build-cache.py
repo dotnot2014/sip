@@ -1,24 +1,48 @@
 #!/usr/bin/env python3
 """
-[INPUT]: Git 原生源码、NSH 配置、Rust 版本、target 和 NSH 的 .built 构建记录。
-[OUTPUT]: 为 CI 计算原生缓存键。核对两个程序的 SHA-256 并记录实际复用量。
+[INPUT]: sip-native 的 Cargo.lock、SIP_CANDIDATE 目标版本、Git 原生源码、NSH 配置、Rust 版本、target 和 NSH 的 .built 构建记录。
+[OUTPUT]: 首次解析时让两个 NSH 工作区共用原生库锁定的 nsh-core。为 CI 计算原生缓存键。核对两个程序的 SHA-256 并记录实际复用量。
 [POS]: NSH 仍逐次校验输入指纹。缓存缺失走 Cargo。校验失败拒绝复用。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 
+def seed_nsh_locks():
+    # 图标库接受 >=0.7。空工作区会选到与宿主并存、Registry 类型不同的 0.11。
+    # 从原生库锁文件开始解析，Cargo 会补齐 NSH 的其他依赖。已有同版锁保留。
+    versions = re.compile(r'^name = "nsh-core"\r?\nversion = "([^"]+)"', re.MULTILINE)
+    source = Path("ext/sip-native/Cargo.lock").read_text(encoding="utf-8")
+    expected = versions.findall(source)
+    if len(expected) != 1:
+        raise ValueError("sip-native 的 Cargo.lock 应只锁定一个 nsh-core 版本")
+    for workspace in ("rust", "rust-describe"):
+        lock = Path(".nsh", workspace, "Cargo.lock")
+        if lock.is_file() and versions.findall(lock.read_text(encoding="utf-8")) == expected:
+            continue
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        temp = lock.with_name(f"Cargo.lock.{os.getpid()}.tmp")
+        try:
+            temp.write_bytes(source.encode("utf-8"))
+            temp.replace(lock)
+        finally:
+            temp.unlink(missing_ok=True)
+        print(f"{lock} 从 sip-native 解析 nsh-core {expected[0]}")
+
+
 def native_key():
-    # 版本写入每个安装包。原生特性由 NSH 随本次 TSX 打包重新判定。
+    # build.rs 把版本编入 MCP。Windows 恢复缓存时还没改写 nsh.json。
     config = json.loads(Path("nsh.json").read_text(encoding="utf-8"))
-    for key in ("version", "build"):
-        config.pop(key, None)
+    config.pop("build", None)
+    if candidate := os.environ.get("SIP_CANDIDATE"):
+        config["version"] = candidate.split("+", 1)[0]
     source = subprocess.check_output([
         "git", "ls-tree", "-r", "HEAD", "--", "ext/sip-native", "ext/subcast-core", "nsh.lock",
         "rust-toolchain.toml", ".cargo", "scripts/pack-hackerbooks.py", "scripts/sample-books.json",
@@ -65,7 +89,9 @@ def report(message):
         print(message, file=output)
 
 
-def main(phase, task):
+def main(phase, task=None):
+    if phase == "seed":
+        return seed_nsh_locks()
     if phase == "key":
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             print("key=" + native_key(), file=output)

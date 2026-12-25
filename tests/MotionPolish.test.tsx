@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on expect, open, test from "nsh/test", KubaiIcon resolveKubaiTones, SIP_THEMES, and motion helpers from ../src/utils/motion
- * [OUTPUT]: verifies reduceMotion-safe transition/press builders, KubaiIcon duotone contrast separation across all 5 themes, and interactive behavior of SipSwitch, SipSegmentedControl, SipCopyButton, SipChevron, SipCountingNumber, KubaiIcon, and SipWorkingDot via ./MotionPolish.tsx
- * [POS]: Automated regression suite for Animate-UI inspired native motion tokens, KubaiIcon choreography, and shared micro-interaction primitives
+ * [INPUT]: MotionPolish 挂载独立开关与整行开关。SIP_THEMES 提供明暗两套颜色。
+ * [OUTPUT]: 核对五套主题的轨道和滑块颜色、控件交互、双彩图标与减少动态效果。
+ * [POS]: Windows 原生测试保留深色开关截图。无界面测试直接读取解析后的控件颜色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
@@ -115,4 +115,44 @@ test("resolveKubaiTones preserves clear duotone separation across all 5 themes i
   // Secondary layer stays light silver on hover instead of collapsing into dark charcoal.
   expect(srgbLuma(pureInkLight.hoverSecondary)).toBeGreaterThan(0.65);
   expect(srgbLuma(pureInkLight.hoverPrimary)).toBeLessThan(0.35);
+});
+
+test("Windows switch contrast · 纯墨深色下整行和独立开关均能切换", async () => {
+  using app = await open("./MotionPolish.tsx", { platform: "windows", locale: "zh-CN", width: 500, height: 350 });
+  await app.press("id:show-switches");
+  await app.waitFor("text:深色");
+  await app.press("id:cards");
+  expect(app.accessibility("id:cards")?.checked).toBe("true");
+  await app.wait(400);
+  try {
+    await app.screenshot(".nsh/switch-contrast.png");
+  } catch (error) {
+    if (!String(error).includes("a screenshot needs a real platform")) throw error;
+  }
+  await app.press("id:prefetch");
+  expect(app.accessibility("id:prefetch")?.checked).toBe("false");
+  await app.press("id:timer");
+  expect(app.accessibility("id:timer")?.checked).toBe("true");
+}, 30000);
+
+test("五套主题分别校验开启和关闭的滑块与轨道颜色", async () => {
+  using app = await open("./MotionPolish.tsx", { platform: "windows", locale: "zh-CN", width: 500, height: 350 });
+  await app.press("id:show-switches");
+  const color = (id: string) => app.viewStyle("id:" + id)?.backgroundColor?.toUpperCase();
+  for (const mode of ["dark", "light"] as const) {
+    if (mode === "light") await app.press("id:mode");
+    for (const theme of SIP_THEMES) {
+      await app.press("id:" + theme.id);
+      const palette = theme[mode];
+      const thumb = mode === "dark" ? palette.btnFg + "FF" : "#FFFFFFFF";
+      expect(color("cards")).toBe(palette.border + "FF");
+      expect(color("cards-thumb")).toBe("#FFFFFFFF");
+      expect(color("timer-thumb")).toBe("#FFFFFFFF");
+      expect(color("prefetch-thumb")).toBe(thumb);
+      await app.press("id:cards");
+      expect(color("cards")).toBe(palette.accentDot + "FF");
+      expect(color("cards-thumb")).toBe(thumb);
+      await app.press("id:cards");
+    }
+  }
 });

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 导入成功时按书籍下标定位。两个书架提供完整书目、筛选后的行和打开动作。NSH List 提供偏移。
- * [OUTPUT]: 各书源分别记住搜索、书摘与首行。筛选只在首次输入后生成检索文本。
+ * [OUTPUT]: 各书源分别记住搜索、书摘与首行。首帧按书籍下标定位。重排列时保留首行的相对偏移。
  * [POS]: 同一窗口中的书架往返。只记录标识与位置，不持有虚拟列表或书籍详情。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,7 +9,7 @@ import { cleanup, computed, effect, signal, type ListRef } from "nsh";
 export type ShelfSource = "local" | "weread";
 export interface ShelfFinder { focus: () => void; cancel: () => boolean }
 export const shelfSource = signal<ShelfSource>("local");
-export const localFormat = signal<"all" | "epub" | "pdf" | "kindle" | "text">("all");
+export const localFormat = signal<"all" | "epub" | "pdf" | "legado" | "kindle" | "text">("all");
 export const localView = signal<"grid" | "list">("grid");
 export const cloudFilter = signal<"annotated" | "all" | "reading" | "finished">("annotated");
 export const cloudPopular = signal(false);
@@ -92,6 +92,7 @@ export function exposeShelfResults<T>(items: () => T[], open: (book: T) => void)
 export function shelfViewport<T>(
   shelf: Shelf, items: () => readonly T[], key: (item: T) => string,
   layout: () => { columns: number; height: number },
+  leadingPadding = 0,
 ) {
   let host: ListRef | null = null;
   let frame: number | undefined;
@@ -101,12 +102,30 @@ export function shelfViewport<T>(
 
   function store(position: number) {
     y = Math.max(0, position);
+    if (y <= leadingPadding) {
+      shelf.first = "";
+      shelf.offset = 0;
+      return;
+    }
     const { columns, height: row } = layout();
-    const index = Math.floor(y / row) * columns;
+    const contentY = Math.max(0, y - leadingPadding);
+    const index = Math.floor(contentY / row) * columns;
     const item = items()[index];
     if (!item) return;
     shelf.first = key(item);
-    shelf.offset = (y % row) / row;
+    shelf.offset = (contentY % row) / row;
+  }
+
+  function savedIndex(list: readonly T[]) {
+    return shelf.first ? list.findIndex((item) => key(item) === shelf.first) : -1;
+  }
+
+  function initialIndex() {
+    const list = items();
+    const cursor = shelf.cursor();
+    if (cursor >= 0 && list[cursor]) return cursor;
+    const first = savedIndex(list);
+    return first >= 0 ? first : undefined;
   }
 
   function align() {
@@ -115,19 +134,27 @@ export function shelfViewport<T>(
     const index = shelf.cursor();
     const { columns, height: row } = layout();
     if (index >= 0 && list[index]) {
-      const top = Math.floor(index / columns) * row;
+      const top = leadingPadding + Math.floor(index / columns) * row;
       const end = top + row + 4;
       if (top < y || end > y + height) y = top < y ? top : Math.max(0, end - height);
+      host.scrollTo({ y, animated: false });
     } else {
-      const first = shelf.first ? list.findIndex(book => key(book) === shelf.first) : -1;
-      y = first >= 0 ? (Math.floor(first / columns) + shelf.offset) * row : 0;
+      const first = savedIndex(list);
+      if (first >= 0) {
+        y = leadingPadding + (Math.floor(first / columns) + shelf.offset) * row;
+        // NSH 将书籍下标映射到当前行，纳入顶部内边距与实测行高。
+        host.scrollToIndex({ index: first, viewOffset: -shelf.offset * row, animated: false });
+      } else {
+        y = 0;
+        host.scrollTo({ y, animated: false });
+      }
     }
-    host.scrollTo({ y, animated: false });
     moving = false;
   }
 
   function schedule() {
-    if (!host) return;
+    // 顶部没有待恢复的位置，让刚挂载的列表直接响应用户滚动。
+    if (!host || (y === 0 && !shelf.first && shelf.cursor() < 0)) return;
     moving = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
@@ -145,7 +172,15 @@ export function shelfViewport<T>(
   cleanup(() => { if (frame !== undefined) cancelAnimationFrame(frame); });
 
   return {
-    attach: (ref: ListRef | null) => { host = ref; if (ref) schedule(); },
+    initialIndex,
+    attach: (ref: ListRef | null) => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      host = ref;
+      moving = false;
+      y = 0;
+      if (ref) schedule();
+    },
     resized: (size: number) => { if (height !== size) { height = size; schedule(); } },
     scrolled: (position: number) => { if (!moving && host) store(position); },
   };

@@ -344,7 +344,7 @@ export function SipDialog(props: SipDialogProps) {
             ...(props.height ? { height: props.height } : {}),
           },
         ]}
-        class="bg-popover border border-border rounded-2xl shadow-2xl overflow-hidden"
+        class="bg-popover text-foreground border border-border rounded-2xl shadow-2xl overflow-hidden"
       >
         <If when={hasHeader()}>
           <View

@@ -1,0 +1,41 @@
+/*
+[INPUT]: macOS 系统颜色与 Safari 启用状态。
+[OUTPUT]: 双主题引导页与主操作焦点。
+[POS]: 只用于 Safari 宿主。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+*/
+:root {
+  color-scheme: light dark;
+  --surface: #fcfbf8;
+  --ink: #262523;
+  --muted: #68635d;
+  --rule: #dedbd5;
+  --accent: #b43f0a;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --surface: #1b1b1d; --ink: #f1eee9; --muted: #b9b7b3; --rule: #414144; --accent: #ffad77; }
+}
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-user-select: none;
+}
+main { margin: 24px 28px; }
+header, footer, section div { display: flex; align-items: center; gap: 12px; }
+header span { font: 600 12px -apple-system, sans-serif; color: var(--accent); }
+h1 { font-size: 20px; letter-spacing: -.35px; margin: 1px 0 0; line-height: 1.25; }
+p { color: var(--muted); margin: 15px 0 16px; min-height: 40px; }
+section { border-block: 1px solid var(--rule); padding: 8px 0; }
+section div { justify-content: space-between; min-height: 29px; }
+kbd { color: var(--muted); font: 500 12px -apple-system, sans-serif; }
+footer { margin-top: 20px; gap: 8px; }
+button {
+  appearance: none; border-radius: 8px; padding: 8px 14px; font: 500 13px -apple-system, sans-serif;
+  border: 1px solid var(--rule); background: transparent; color: var(--ink); cursor: pointer;
+}
+button.primary { order: -1; border-color: var(--ink); background: var(--ink); color: var(--surface); }
+button:hover { filter: brightness(.89); }
+button:active { opacity: .65; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

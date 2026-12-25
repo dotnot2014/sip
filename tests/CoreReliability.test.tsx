@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", TextView from "nsh/base", sipApi from ../src/api/client, appStore, bookStore, and applyHighlightsToDocument
- * [OUTPUT]: 搜索保留当前文章，筛选内标已读不越界。验证预取不写已读，键盘到边界不重开原文。verifies Batch 1-3 core reliability guarantees: book exit progress flush serialization, universal channel/lifecycle reading heartbeats without background inflation, non-blocking singleflight fulltext enrichment, stream pagination beyond 120/200 items + zero-bootstrap feed refresh, and pure sub-10ms highlight AST injection
+ * [OUTPUT]: 验证视频预取迟到按原篇回填并保留原封面。搜索保留当前文章，筛选内标已读不越界。验证预取不写已读，键盘到边界不重开原文。verifies Batch 1-3 core reliability guarantees: book exit progress flush serialization, universal channel/lifecycle reading heartbeats without background inflation, non-blocking singleflight fulltext enrichment, stream pagination beyond 120/200 items + zero-bootstrap feed refresh, and pure sub-10ms highlight AST injection
  * [POS]: Automated regression guard preventing silent data loss, stale progress overwrites, synchronous click stalls, and deep-archive truncation
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,7 @@ import {
   activeChatProviderId,
   articles,
   handleAppLifecycleChange,
+  hydrateArticleFulltext,
   isProviderReadyInSettings,
   loadCurrentStream,
   loadOlderArticles,
@@ -226,7 +227,11 @@ test("B3: 短摘要个人 RSS 打开不阻塞且同会话后台全文补抓只�
     sipApi.fetchArticleFulltext = async () => {
       fulltextCalls += 1;
       // Simulate a genuinely short microblog post whose webpage is still < 260 chars
-      return { contentHtml: "<p>Brief excerpt with full sentence.</p>" };
+      return {
+        contentHtml: "<p>Brief excerpt with full sentence.</p>",
+        videoUrl: "https://fixture.invalid/new.mp4",
+        image: "https://fixture.invalid/new.png",
+      };
     };
 
     activeChannel.set({ mode: "personal", label: "全部个人订阅" });
@@ -236,6 +241,8 @@ test("B3: 短摘要个人 RSS 打开不阻塞且同会话后台全文补抓只�
     await new Promise((r) => setTimeout(r, 15));
     expect(fulltextCalls).toBe(1);
     expect(activeArticle()?.contentHtml).toBe("<p>Brief excerpt with full sentence.</p>");
+    expect(activeArticle()?.videoUrl).toBe("https://fixture.invalid/new.mp4");
+    expect(getPrefetchedArticle(shortPersonal.id)?.article.image).toBe("https://fixture.invalid/new.png");
     expect(articles()[0]?.contentHtml).toBe("<p>Brief excerpt with full sentence.</p>");
 
     // Re-opening the same genuinely short post must NOT re-trigger network fulltext fetch
@@ -243,6 +250,52 @@ test("B3: 短摘要个人 RSS 打开不阻塞且同会话后台全文补抓只�
     await new Promise((r) => setTimeout(r, 15));
     expect(fulltextCalls).toBe(1);
   } finally {
+    sipApi.getArticle = origGetArticle;
+    sipApi.fetchArticleFulltext = origFulltext;
+  }
+});
+
+test("仅视频的预取迟到仍回填原篇，返回时保留现有封面", async () => {
+  const origGetArticle = sipApi.getArticle;
+  const origFulltext = sipApi.fetchArticleFulltext;
+  const videoUrl = "https://fixture.invalid/enrichment.mp4";
+  const cover = "https://fixture.invalid/feed-cover.png";
+  const rows: RssArticle[] = ["a", "b", "c"].map((id) => ({
+    id: `prefetch-video-${id}`, sourceId: "video-feed", sourceName: "影片订阅", origin: "personal",
+    title: id, summary: "", link: `https://fixture.invalid/${id}`, publishedTs: 1,
+    isRead: true, isBookmarked: false, hasRewrite: id !== "b", hasTranslation: false,
+    ...(id === "b" ? { contentHtml: "", image: cover } : { rewriteBody: "本地正文" }),
+  }));
+  let resolveFulltext!: (result: Awaited<ReturnType<typeof sipApi.fetchArticleFulltext>>) => void;
+  const fetched = new Promise<Awaited<ReturnType<typeof sipApi.fetchArticleFulltext>>>((resolve) => {
+    resolveFulltext = resolve;
+  });
+  const requests: string[] = [];
+  try {
+    clearPrefetchCache();
+    activeChannel.set({ mode: "personal", label: "全部个人订阅" });
+    articles.set(rows);
+    sipApi.getArticle = async (id) => ({ article: rows.find((row) => row.id === id)!, chat: [] });
+    sipApi.fetchArticleFulltext = async (link) => { requests.push(link); return fetched; };
+    await openArticle(rows[0].id);
+    await new Promise((resolve) => setTimeout(resolve, 950));
+    expect(requests).toEqual([rows[1].link]);
+
+    await openArticle(rows[2].id);
+    resolveFulltext({ contentHtml: "", videoUrl, image: "https://fixture.invalid/fetched-cover.png" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(activeArticle()?.id).toBe(rows[2].id);
+    expect(activeArticle()?.videoUrl).toBeUndefined();
+    expect(articles().find((row) => row.id === rows[1].id)?.videoUrl).toBe(videoUrl);
+
+    await openArticle(rows[1].id);
+    expect(activeArticle()).toMatchObject({ id: rows[1].id, videoUrl, image: cover, contentHtml: "" });
+    expect(requests).toEqual([rows[1].link]);
+    expect(await hydrateArticleFulltext({ ...rows[2], socialMetaJson: '{"platform":"hn"}' })).toBe(false);
+    expect(requests).toEqual([rows[1].link]);
+  } finally {
+    resolveFulltext({ contentHtml: "" });
+    clearPrefetchCache();
     sipApi.getArticle = origGetArticle;
     sipApi.fetchArticleFulltext = origFulltext;
   }

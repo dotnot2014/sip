@@ -353,6 +353,8 @@ struct SubscriptionsPayload {
     qiaomu_overrides: BTreeMap<String, SyncedQiaomuOverride>,
     #[serde(default)]
     feed_folders: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    folder_parents: BTreeMap<String, String>,
     #[serde(default)]
     deleted_folders: BTreeMap<String, i64>,
     #[serde(default)]
@@ -413,6 +415,7 @@ fn collect_local_subscriptions(state: &SipState) -> Result<SubscriptionsPayload>
         .map(|o| (o.id.clone(), o))
         .collect();
     let feed_folders = db.list_feed_folders();
+    let folder_parents = db.get_feed_folder_parents();
     let deleted_folders: BTreeMap<String, i64> = db
         .list_sync_tombstones("folder")
         .into_iter()
@@ -439,6 +442,7 @@ fn collect_local_subscriptions(state: &SipState) -> Result<SubscriptionsPayload>
         deleted_feed_urls,
         qiaomu_overrides,
         feed_folders,
+        folder_parents,
         deleted_folders,
         media_show_groups,
         media_show_names,
@@ -623,6 +627,26 @@ async fn sync_subscriptions(
         }
     }
     let remote_org_newer = remote.org_updated_at > local.org_updated_at;
+    let (mut merged_folder_parents, loser_parents, winner_folders) = if remote_org_newer {
+        (
+            remote.folder_parents.clone(),
+            &local.folder_parents,
+            &remote.feed_folders,
+        )
+    } else {
+        (
+            local.folder_parents.clone(),
+            &remote.folder_parents,
+            &local.feed_folders,
+        )
+    };
+    for (child, parent) in loser_parents {
+        if !merged_folder_parents.contains_key(child) && !winner_folders.contains(child) {
+            merged_folder_parents.insert(child.clone(), parent.clone());
+        }
+    }
+    merged_folder_parents =
+        crate::rss_db::sanitize_folder_parents(&merged_folders, merged_folder_parents);
     let mut merged_show_groups = local.media_show_groups.clone();
     for (k, v) in &remote.media_show_groups {
         if remote_org_newer || !merged_show_groups.contains_key(k) {
@@ -651,6 +675,7 @@ async fn sync_subscriptions(
         deleted_feed_urls: del_urls.clone(),
         qiaomu_overrides: merged_qm,
         feed_folders: merged_folders.clone(),
+        folder_parents: merged_folder_parents.clone(),
         deleted_folders: del_folders.clone(),
         media_show_groups: merged_show_groups.clone(),
         media_show_names: merged_show_names.clone(),
@@ -683,6 +708,13 @@ async fn sync_subscriptions(
         }
         if merged_folders != local.feed_folders {
             let _ = db.set_kv("feed_folders", &serde_json::to_string(&merged_folders)?);
+            local_changes += 1;
+        }
+        if merged_folder_parents != local.folder_parents {
+            let _ = db.set_kv(
+                "feed_folder_parents",
+                &serde_json::to_string(&merged_folder_parents)?,
+            );
             local_changes += 1;
         }
         if merged_show_groups != local.media_show_groups {
@@ -1387,8 +1419,11 @@ async fn sync_highlights(
                         m.tags.push(tag.clone());
                     }
                 }
-                if rh.created_at > m.created_at {
+                if rh.color_updated_at > m.color_updated_at
+                    || (rh.color_updated_at == m.color_updated_at && rh.created_at > m.created_at)
+                {
                     m.color = rh.color.clone();
+                    m.color_updated_at = rh.color_updated_at;
                 }
                 m
             }
@@ -1409,6 +1444,7 @@ async fn sync_highlights(
             Some(lh) => {
                 lh.note != winner.note
                     || lh.color != winner.color
+                    || lh.color_updated_at != winner.color_updated_at
                     || lh.tags != winner.tags
                     || lh.quote_zh != winner.quote_zh
             }
@@ -1521,6 +1557,43 @@ fn merge_two_words(a: &vocab::Word, b: &vocab::Word) -> vocab::Word {
     }
     if out.sentence_zh.is_none() && other.sentence_zh.is_some() {
         out.sentence_zh = other.sentence_zh.clone();
+    }
+    if out.source_url.is_none() && other.source_url.is_some() {
+        out.source_url = other.source_url.clone();
+    }
+    if out.familiarity == 0 && other.familiarity > 0 {
+        out.familiarity = other.familiarity;
+    } else if other.familiarity > out.familiarity && b_wins_card {
+        out.familiarity = other.familiarity;
+    }
+    for f in &other.forms {
+        vocab::record_form(&mut out, f);
+    }
+    if !other.contexts.is_empty() {
+        for c in other.contexts.iter().rev() {
+            vocab::append_context(&mut out, c.clone());
+        }
+    } else if !other.sentence.trim().is_empty() {
+        vocab::append_context(
+            &mut out,
+            vocab::WordContext {
+                sentence: other.sentence.clone(),
+                sentence_zh: other.sentence_zh.clone(),
+                source_kind: vocab::infer_source_kind(
+                    &other.episode_id,
+                    other.show_title.as_deref(),
+                    other.source_url.as_deref(),
+                ),
+                episode_id: other.episode_id.clone(),
+                episode_title: other.episode_title.clone(),
+                show_title: other.show_title.clone(),
+                source_url: other.source_url.clone(),
+                start: other.start,
+                end: other.end,
+                added: other.added,
+                thumbnail: None,
+            },
+        );
     }
     out
 }
