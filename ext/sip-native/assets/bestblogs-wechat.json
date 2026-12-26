@@ -3368,5 +3368,281 @@
     "name": "第四维的梦想",
     "url": "https://wechat2rss.bestblogs.dev/feed/b9376612a0466a1a2c5149e05da39730ddf61224.xml",
     "description": "(wechat feed made by @ttttmr https://wechat2rss.xlab.app)"
+  },
+  {
+    "name": "中国信息安全",
+    "url": "https://wechat2rss.xlab.app/feed/567cb1a8cf49f3e2c141d9d8085712f42ffc2fef.xml",
+    "description": "信息安全领域的政策解读、行业观察与学术交流。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "数世咨询",
+    "url": "https://wechat2rss.xlab.app/feed/9da87fba8130d0c2dc52cc45b844f045227e06a7.xml",
+    "description": "数字安全行业的市场研究、产品观察与企业动态。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "虚拟框架",
+    "url": "https://wechat2rss.xlab.app/feed/c0f0ee37039f7da55ed6ed4ae160d11af1915007.xml",
+    "description": "记录 Android 手机功能、应用和数码设备体验。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "新京报",
+    "url": "https://wechat2rss.bestblogs.dev/feed/19549573119e06cfd0e558fd5adc0e1e3c0bea26.xml",
+    "description": "追踪公共事件、城市新闻与社会议题。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "墉笙视界",
+    "url": "https://wechat2rss.bestblogs.dev/feed/042a08df7c767b7d34475d1ebac382a27276f873.xml",
+    "description": "生活随笔、阅读摘录和日常见闻。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "Android 开发者",
+    "url": "https://wechat2rss.xlab.app/feed/c2e44fa977abf95e4aabdd7059bbb8d1075a4720.xml",
+    "description": "Android 平台更新、应用开发工具和实践指南。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "睡前消息编辑部",
+    "url": "https://wechat2rss.xlab.app/feed/d585e7872bbd41021e5042b4cac039082cc7ab50.xml",
+    "description": "通过时事评论与背景材料讨论公共议题。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "信息安全国家工程研究中心",
+    "url": "https://wechat2rss.xlab.app/feed/7caad9bdb6b168fe174bc815a9b44b7f52d7198b.xml",
+    "description": "发布信息安全领域的研究动态与工程交流。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "物流技术与应用融媒",
+    "url": "https://wechat2rss.bestblogs.dev/feed/794625a20f1bbdfa5c0d8a3df03ed6feebbee249.xml",
+    "description": "物流装备、仓储自动化和供应链案例。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "CodeWisdom",
+    "url": "https://wechat2rss.xlab.app/feed/4e361ed9f2258098a35e02a6b738d6e53107f8bb.xml",
+    "description": "关注软件工程研究、程序分析和智能开发工具。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "运筹优化与智慧物流",
+    "url": "https://wechat2rss.bestblogs.dev/feed/2c4b3db304dc3daaafa7dea25768b2f56695cf8d.xml",
+    "description": "讨论运筹学模型在物流调度和供应链中的应用。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "上海发布",
+    "url": "https://wechat2rss.bestblogs.dev/feed/f31efd214864ee2d8530d6c95fca231fc0cae1c6.xml",
+    "description": "上海市政信息、公共服务与本地生活提醒。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "奇安信威胁情报中心",
+    "url": "https://wechat2rss.xlab.app/feed/b93962f981247c0091dad08df5b7a6864ab888e9.xml",
+    "description": "发布网络安全风险通告与防护建议。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "旅游攻略必去景点",
+    "url": "https://wechat2rss.bestblogs.dev/feed/e454da8a302b1871d783f7066fd000b3c5a70cb7.xml",
+    "description": "介绍旅行目的地、景点和线路安排。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "安全学术圈",
+    "url": "https://wechat2rss.xlab.app/feed/8c5d5f0004e7231abeb01dac49cac5da4ec6933d.xml",
+    "description": "汇集网络安全研究论文、会议和学术活动。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "高工人形机器人",
+    "url": "https://wechat2rss.bestblogs.dev/feed/a4edf800faa798345e192b1634d93313ad0271f6.xml",
+    "description": "追踪人形机器人的零部件、整机和应用市场。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "国家互联网应急中心 CNCERT",
+    "url": "https://wechat2rss.xlab.app/feed/c6662e88d278561b8293a607dcdcbe26aea98e04.xml",
+    "description": "国家互联网应急中心发布的网络安全通报。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "第一财经YiMagazine",
+    "url": "https://wechat2rss.bestblogs.dev/feed/fa27abf2943fe7bd10d283a78d22ef7b0e68de0c.xml",
+    "description": "从公司、消费与城市生活观察商业变化。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "mark体育",
+    "url": "https://wechat2rss.bestblogs.dev/feed/4fa2a7407f9b6ae400b21cda5c2aeced16206ece.xml",
+    "description": "体育赛事报道与行业观察。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "娜璋AI安全之家",
+    "url": "https://wechat2rss.xlab.app/feed/ac86a71f04b6d10cc5a87ec9ecc8c94fff5d80d1.xml",
+    "description": "记录人工智能、数据分析与安全领域的学习实践。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "AI工程化",
+    "url": "https://wechat2rss.bestblogs.dev/feed/9843d9caf61cc21fb86ea7bfbd732f3c404be003.xml",
+    "description": "关注 AI 模型与应用从开发到部署的工程实践。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "逻辑与现实经济",
+    "url": "https://wechat2rss.xlab.app/feed/07cd3971227a35b5c35cd94d1961790dad9a87c7.xml",
+    "description": "从经济学视角分析现实问题与政策变化。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "中国神经科学学会",
+    "url": "https://wechat2rss.bestblogs.dev/feed/cd4d9479ca634da7b14f973acc9e3156fc1fb840.xml",
+    "description": "神经科学学术会议、研究成果与科普活动。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "威胁棱镜",
+    "url": "https://wechat2rss.xlab.app/feed/63688861efb2362716368e36b7f8b8b61d0394a9.xml",
+    "description": "网络安全事件观察、风险研判与行业动态。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "阿里云设计中心",
+    "url": "https://wechat2rss.xlab.app/feed/31e04606d37f684059e23a8fd3e05f1db0186495.xml",
+    "description": "云产品的用户研究、交互设计与设计系统案例。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "北京大学心理与认知科学学院",
+    "url": "https://wechat2rss.bestblogs.dev/feed/4a7e28f56d60e3c6e5128c07fe3226c7d582e530.xml",
+    "description": "心理学与认知科学研究、学术报告和院系动态。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "差评X.PIN",
+    "url": "https://wechat2rss.bestblogs.dev/feed/4d7f6a52a54a59a374c6710652d74aa15ee261ea.xml",
+    "description": "面向普通读者的科技产品体验和互联网观察。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "深焦DeepFocus",
+    "url": "https://wechat2rss.bestblogs.dev/feed/0da707a0dd006fea2a795d252f6acb73a780682c.xml",
+    "description": "影展报道、电影评论与创作者访谈。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "360漏洞云",
+    "url": "https://wechat2rss.xlab.app/feed/ca1fddd8505a3473feed12c0bee898e97d4d5eae.xml",
+    "description": "分享软件安全治理与漏洞响应动态。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "墨菲安全",
+    "url": "https://wechat2rss.xlab.app/feed/e7d4a6f783d2e42b91a70a9f802e590444d62952.xml",
+    "description": "软件供应链风险、开源依赖与企业安全治理。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "梦里研言",
+    "url": "https://wechat2rss.bestblogs.dev/feed/22a0e3fea89faede1099a22e6eaf1e6b8e2fd1c2.xml",
+    "description": "分享消费行业研究、数据整理与个人观察。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "腾讯安全威胁情报中心",
+    "url": "https://wechat2rss.xlab.app/feed/034265b14906a59ef7cf1fcbd56699b54a696094.xml",
+    "description": "发布安全风险预警、事件分析和防护建议。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "阿尔法工场研究院",
+    "url": "https://wechat2rss.bestblogs.dev/feed/abadb90a0ca497003389b81cf1d99845c7f57f57.xml",
+    "description": "公司研究、行业趋势与资本市场分析。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "中国银行保险资产管理业协会",
+    "url": "https://wechat2rss.bestblogs.dev/feed/5b0d9baebed41d4a65f4920b054d54feda3dd6e3.xml",
+    "description": "银行保险资管领域的行业动态与研究交流。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "京东零售技术",
+    "url": "https://wechat2rss.bestblogs.dev/feed/2be75d878b31f2f209d87e570c9e344092760d59.xml",
+    "description": "京东零售的系统架构、算法和研发实践。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "奇赞",
+    "url": "https://wechat2rss.bestblogs.dev/feed/d0349da2cceb9af94b4cc64bfb1c31a33669d616.xml",
+    "description": "海外市场、品牌出海与跨境电商案例。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "36氪Pro",
+    "url": "https://wechat2rss.bestblogs.dev/feed/ba644d4b9fa2d3482735b9e2f838183760545a4b.xml",
+    "description": "创业公司、投融资与新兴行业的深度报道。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "3DM游戏网",
+    "url": "https://wechat2rss.bestblogs.dev/feed/eed962ff11539a93a480c7e5412b958d5f59ae8b.xml",
+    "description": "游戏资讯、玩家社区动态与作品介绍。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "77的技术美术实战",
+    "url": "https://wechat2rss.bestblogs.dev/feed/54661edab38120131a96cbf57c3ce74b74d71ec7.xml",
+    "description": "游戏渲染、着色器与技术美术制作经验。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "RUC数字人文研究院",
+    "url": "https://wechat2rss.bestblogs.dev/feed/1212d320f5703224d245ecb467c2173bd616a946.xml",
+    "description": "数字人文研究、文化资料整理与学术活动。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "Sir电影",
+    "url": "https://wechat2rss.bestblogs.dev/feed/abd7896231015bd213500f15061b9a2af905df9c.xml",
+    "description": "电影、剧集评论和影视行业观察。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "Spread Trading",
+    "url": "https://wechat2rss.bestblogs.dev/feed/c26a2534ce5ce5cd9e9023612b47546cbbbe8aa6.xml",
+    "description": "讨论宏观经济、组合投资与政治哲学。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "宋钊的小站",
+    "url": "https://wechat2rss.xlab.app/feed/667c03c3823e7c2c9da0c197b7b40f5b3ee94f8e.xml",
+    "description": "宋钊的原创随笔、读书心得与年度书单。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "脑人言",
+    "url": "https://wechat2rss.bestblogs.dev/feed/80237d7ffc7ece20e7a3cac7185d74893c9703bc.xml",
+    "description": "神经科学研究、脑科学论文与科普解读。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "远川科技评论",
+    "url": "https://wechat2rss.bestblogs.dev/feed/6f55c12a2f2a7c29b7fcf29f39a1015e67084a1f.xml",
+    "description": "从产业链和公司案例分析科技行业变迁。",
+    "skipLegacyMigration": true
+  },
+  {
+    "name": "追问nextquestion",
+    "url": "https://wechat2rss.bestblogs.dev/feed/e42f37aa4b627930b2d81f12594b4fd291571adb.xml",
+    "description": "以科学家访谈与研究报道讨论前沿科学问题。",
+    "skipLegacyMigration": true
   }
 ]
