@@ -4,7 +4,7 @@
 
 ## 使用规则
 
-- **动手前先查**：修改本机回环 HTTP、流式对话状态、SQLite FTS5 索引、NSH 打包缓存或学习助理连续性前，先查阅对应编号报告。
+- **动手前先查**：修改本机回环 HTTP、流式对话状态、SQLite FTS5 索引、NSH 打包缓存、学习助理连续性或跨平台应用图标前，先查阅对应编号报告。
 - **同类问题二次出现时必须升级**：补齐专项围栏测试，避免只修表象。
 
 ## 严重级别定义
@@ -25,3 +25,4 @@
 | [PM-003](./003-fts5-unindexed-rowid-and-vacuum-drift.md) | SQLite FTS5 文本主键在 VACUUM 后的隐式 rowid 漂移与全表扫描 | P1 | `rss_fts.rs`, `rss_db.rs` | `article_search_keys` + `perf_baseline::sqlite_explain_query_plan_guards` |
 | [PM-004](./004-nsh-runner-cache-and-dual-target-drift.md) | NSH `.built` 缓存复用旧 Rust 二进制导致前新后旧 | P1 | `scripts/install-local.sh`, `target/runner/` | `--verify-symbol` + SHA-256 一致性校验 |
 | [PM-005](./005-assistant-continuity-and-citation-grounding.md) | 学习助理混淆作品内容与读者经历、丢失学习轮次回执 | P1 | `learning_assistant/` | `continuity/tests.rs` + `study_turn_tests.rs` |
+| [PM-006](./006-cross-platform-app-icon-padding.md) | Windows / Linux 复用 macOS 留白图标导致任务栏缩水 | P2 | `nsh.json`, `assets/app-icon*.png` | `scripts/check-sip-guards.mjs` + `scripts/release.sh` |

@@ -1,9 +1,10 @@
 /**
  * [INPUT]: SubscriptionManagement 的离线账户、播客与频道检索。
- * [OUTPUT]: 覆盖长清单末项、切换焦点、范围和回车提示。校验按需加载书目。校验仅本地模式的请求边界。验证导出失败提示。验证四种语言的命令、卡片和链接。验证手动刷新、面板高度、分类、平台、空状态、增量结果、失败重试、键盘目标与视口滚动。
+ * [OUTPUT]: 核对三种搜索入口、结果上限和同址首项。覆盖长清单末项、切换焦点、范围和回车提示。校验按需加载书目。校验仅本地模式的请求边界。验证导出失败提示。验证四种语言的命令、卡片和链接。验证手动刷新、面板高度、分类、平台、空状态、增量结果、失败重试、键盘目标与视口滚动。
  * [POS]: Cmd+K 的跨来源回归。用测试时钟控制各来源的返回顺序。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { indexSubscriptions, matchQiaomuSources } from "../src/utils/discoverSearch";
 import { expect, open, test } from "nsh/test";
 
 const input = "id:command-input";
@@ -343,4 +344,20 @@ test("输入法组字不会改变命令选择，预览返回后能继续输入",
   await app.waitFor(input);
   await app.keyboard.press("x");
   expect(app.value(input)).toBe("karpathyx");
+});
+
+test("按原顺序查找订阅，搜索入口保留各自的匹配字段", () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => ({
+    id: String(i), enabled: true, name: "Sip", originalName: "原名", divider: "博客",
+    description: "描述", category: "科技", url: "https://example.org/" + i,
+  }));
+  const found = matchQiaomuSources(rows, "sip", "command", 24);
+  expect(found.length).toBe(24);
+  expect(found[23]).toBe(rows[23]);
+  expect(matchQiaomuSources(rows, "原名", "discover", 12).length).toBe(0);
+  expect(matchQiaomuSources(rows, "描述", "command", 24).length).toBe(0);
+  expect(matchQiaomuSources(rows, "描述", "browse").length).toBe(2000);
+  const urls = indexSubscriptions([...rows, { ...rows[1]!, url: "HTTP://EXAMPLE.ORG/0/" }], r => r.url);
+  expect(urls.size).toBe(2000);
+  expect(urls.get("example.org/0")).toBe(rows[0]);
 });

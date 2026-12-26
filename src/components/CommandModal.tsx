@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SipShell 提供窗口操作。CommandList 推荐常用命令。commandSearch 分开调度本地和在线结果。
- * [OUTPUT]: CommandModal 固定查找框与面板宽度。dismissCommandStep 先退出预览并恢复输入焦点。
+ * [INPUT]: matchQiaomuSources 在前 24 个匹配项后停止。SipShell 提供窗口操作。CommandList 推荐常用命令。commandSearch 分开调度本地和在线结果。
+ * [OUTPUT]: 只在真正关闭后重置命令状态。CommandModal 固定查找框与面板宽度。dismissCommandStep 先退出预览并恢复输入焦点。
  * [POS]: 全局命令与搜索入口。优先读取本地库。结果按键值跟随选择，失效时取消选择。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -34,7 +34,7 @@ import type {
   HackerBookEntry,
   QiaomuSource,
 } from "../types";
-import { buildLinkDirectSpec, normDiscoverUrl } from "../utils/discoverSearch";
+import { buildLinkDirectSpec, matchQiaomuSources, normDiscoverUrl } from "../utils/discoverSearch";
 import { looksLikeLink } from "../utils/format";
 import { SIP_ACCENT } from "../utils/tokens";
 import type { CommandAction, WorkspaceCommands } from "./commandCatalog";
@@ -142,8 +142,12 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
     if (activeCommandStepDismisser === dismissStep) activeCommandStepDismisser = null;
   });
 
+  let wasOpen = false;
   effect(() => {
-    if (!commandOpen()) {
+    const open = commandOpen();
+    if (open === wasOpen) return;
+    wasOpen = open;
+    if (!open) {
       composing = false;
       search.holdQuery.set(false);
       clearSearchResults();
@@ -204,9 +208,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
   const qiaomuMatches = computed<QiaomuSource[]>(() => {
     const q = localCatalogQuery().trim().toLowerCase();
     if (!q || isCommandOnlyMode() || isLinkMode()) return [];
-    return qiaomuSources()
-      .filter((s) => `${s.name} ${s.originalName ?? ""} ${s.divider} ${s.category}`.toLowerCase().includes(q))
-      .slice(0, 24);
+    return matchQiaomuSources(qiaomuSources(), q, "command", 24);
   });
 
   const bookMatches = computed<HackerBookEntry[]>(() => {

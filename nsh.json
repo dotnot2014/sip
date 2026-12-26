@@ -1,7 +1,11 @@
 {
   "name": "Sip",
   "id": "ai.qiaomu.sip",
-  "icon": "assets/app-icon.png",
+  "icon": {
+    "macos": "assets/app-icon.png",
+    "windows": "assets/app-icon-desktop.png",
+    "linux": "assets/app-icon-desktop.png"
+  },
   "version": "0.5.6",
   "build": 37,
   "window": {

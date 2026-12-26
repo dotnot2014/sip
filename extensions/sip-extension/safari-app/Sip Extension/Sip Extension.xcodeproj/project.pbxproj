@@ -26,6 +26,13 @@
 		D81C463A30DAF96600F4B97E /* sidepanel.html in Resources */ = {isa = PBXBuildFile; fileRef = D81C463130DAF96600F4B97E /* sidepanel.html */; };
 		D81C463B30DAF96600F4B97E /* icon in Resources */ = {isa = PBXBuildFile; fileRef = D81C463230DAF96600F4B97E /* icon */; };
 		D81C463C30DAF96600F4B97E /* assets in Resources */ = {isa = PBXBuildFile; fileRef = D81C463330DAF96600F4B97E /* assets */; };
+		C068F6201578424F8B784522 /* about in Resources */ = {isa = PBXBuildFile; fileRef = 8F75C36617AE4938838FA906 /* about */; };
+		3C6A2FE0B095417E9EA3E617 /* avatars in Resources */ = {isa = PBXBuildFile; fileRef = 57397734F9414AD2B1891C91 /* avatars */; };
+		B3D9466E878740DC864B1F37 /* mic-permission.html in Resources */ = {isa = PBXBuildFile; fileRef = 119219593E5C45278BCEE0E6 /* mic-permission.html */; };
+		813BAF9ED7A44AA981F75090 /* options.html in Resources */ = {isa = PBXBuildFile; fileRef = 8772861D5EDD40F19CB25E8A /* options.html */; };
+		8D10282174094245A6003738 /* reading-licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = 716177DB25304ED1A312F5F4 /* reading-licenses.txt */; };
+		F0E31599FF9F4773996BF0BE /* wenkai-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = C8E9E5D05FE9498A83769112 /* wenkai-OFL.txt */; };
+		70E5460A2D1349909E69A876 /* wenkai.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 82F662F95BE946D083216FBF /* wenkai.woff2 */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +80,13 @@
 		D81C463130DAF96600F4B97E /* sidepanel.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = sidepanel.html; path = "../../../.output/safari-mv2/sidepanel.html"; sourceTree = "<group>"; };
 		D81C463230DAF96600F4B97E /* icon */ = {isa = PBXFileReference; lastKnownFileType = folder; name = icon; path = "../../../.output/safari-mv2/icon"; sourceTree = "<group>"; };
 		D81C463330DAF96600F4B97E /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = "../../../.output/safari-mv2/assets"; sourceTree = "<group>"; };
+		8F75C36617AE4938838FA906 /* about */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "about"; path = "../../../.output/safari-mv2/about"; sourceTree = "<group>"; };
+		57397734F9414AD2B1891C91 /* avatars */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "avatars"; path = "../../../.output/safari-mv2/avatars"; sourceTree = "<group>"; };
+		119219593E5C45278BCEE0E6 /* mic-permission.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = "mic-permission.html"; path = "../../../.output/safari-mv2/mic-permission.html"; sourceTree = "<group>"; };
+		8772861D5EDD40F19CB25E8A /* options.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = "options.html"; path = "../../../.output/safari-mv2/options.html"; sourceTree = "<group>"; };
+		716177DB25304ED1A312F5F4 /* reading-licenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "reading-licenses.txt"; path = "../../../.output/safari-mv2/reading-licenses.txt"; sourceTree = "<group>"; };
+		C8E9E5D05FE9498A83769112 /* wenkai-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "wenkai-OFL.txt"; path = "../../../.output/safari-mv2/wenkai-OFL.txt"; sourceTree = "<group>"; };
+		82F662F95BE946D083216FBF /* wenkai.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "wenkai.woff2"; path = "../../../.output/safari-mv2/wenkai.woff2"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -153,6 +167,13 @@
 				D81C463130DAF96600F4B97E /* sidepanel.html */,
 				D81C463230DAF96600F4B97E /* icon */,
 				D81C463330DAF96600F4B97E /* assets */,
+				8F75C36617AE4938838FA906 /* about */,
+				57397734F9414AD2B1891C91 /* avatars */,
+				119219593E5C45278BCEE0E6 /* mic-permission.html */,
+				8772861D5EDD40F19CB25E8A /* options.html */,
+				716177DB25304ED1A312F5F4 /* reading-licenses.txt */,
+				C8E9E5D05FE9498A83769112 /* wenkai-OFL.txt */,
+				82F662F95BE946D083216FBF /* wenkai.woff2 */,
 			);
 			name = Resources;
 			path = "Sip Extension Extension";
@@ -252,6 +273,13 @@
 				D81C463630DAF96600F4B97E /* chunks in Resources */,
 				D81C463430DAF96600F4B97E /* background.js in Resources */,
 				D81C463C30DAF96600F4B97E /* assets in Resources */,
+				C068F6201578424F8B784522 /* about in Resources */,
+				3C6A2FE0B095417E9EA3E617 /* avatars in Resources */,
+				B3D9466E878740DC864B1F37 /* mic-permission.html in Resources */,
+				813BAF9ED7A44AA981F75090 /* options.html in Resources */,
+				8D10282174094245A6003738 /* reading-licenses.txt in Resources */,
+				F0E31599FF9F4773996BF0BE /* wenkai-OFL.txt in Resources */,
+				70E5460A2D1349909E69A876 /* wenkai.woff2 in Resources */,
 				D81C463530DAF96600F4B97E /* popup.html in Resources */,
 				D81C463930DAF96600F4B97E /* manifest.json in Resources */,
 				D81C463B30DAF96600F4B97E /* icon in Resources */,

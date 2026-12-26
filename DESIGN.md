@@ -146,6 +146,7 @@ MCP 首页展示安装说明和可复制的提问示例。手动配置和连接�
 立即换上复用图鉴的选择操作。失败保留卡片并允许重试。
 选择保存在本机。各端应用内标志跟随选择。macOS 同步更新运行中的 Dock 图标。
 图标底板占 Dock 画布的 824/1024。应用包始终展示默认猫。
+打包图标按平台分离（`nsh.json` 的 `icon` 对象，禁止使用 `icon.default`）：macOS 使用保留 100px 透明边距的 `assets/app-icon.png`（824/1024）；Windows 与 Linux 使用从 `assets/AppIcon.icon` 导出的 1024×1024 满画布圆角图 `assets/app-icon-desktop.png`（四角透明），避免任务栏显小（见 PM-006）。
 
 ## 浏览器扩展图标
 

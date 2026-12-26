@@ -1,9 +1,11 @@
 /**
  * [INPUT]: depends on effect, signal from "nsh"; expect, test from "nsh/test"; commonPrefixLength, createStreamingReveal from ../src/utils/streamingReveal; assistantReplyPreview from ../src/utils/assistantNextStep
- * [OUTPUT]: verifies streaming reveal preserves shared leading prefixes across URL rewriting and directive stripping (never replaying from char 0), transitions cleanly on full text replacement, and holds back partial prefixes of all [SIP_*] directives while keeping [SIP](url) Markdown links intact
+ * [OUTPUT]: 验证短追加、突发文本、截尾与取消后的回执隔离。verifies streaming reveal preserves shared leading prefixes across URL rewriting and directive stripping (never replaying from char 0), transitions cleanly on full text replacement, and holds back partial prefixes of all [SIP_*] directives while keeping [SIP](url) Markdown links intact
  * [POS]: Regression suite for AI streaming stability and directive prefix holdback
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipApi } from "../src/api/client";
+import { startAiStreamPoll } from "../src/store/appStore";
 import { effect, signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { assistantReplyPreview } from "../src/utils/assistantNextStep";
@@ -106,4 +108,56 @@ test("createStreamingReveal emits first chunk immediately without waiting for ti
   expect(revealed.text().length).toBeGreaterThan(0);
   expect(longFirstBurst.startsWith(revealed.text())).toBe(true);
   revealed.dispose();
+});
+
+test("小分片即时追加，长回复有界追赶，取消后不再重放", async () => {
+  const src = signal("刚开始");
+  const live = signal(true);
+  const view = createStreamingReveal(src, live);
+  const frames: string[] = [];
+  effect(() => { frames.push(view.text()); });
+  src.set("刚开始读📚");
+  await new Promise(r => setTimeout(r, 0));
+  expect(view.text()).toBe(src());
+  const before = frames.length;
+  src.set(src() + "这是一段长回复。📚".repeat(100));
+  await new Promise(r => setTimeout(r, 450));
+  expect(view.text()).toBe(src());
+  expect(frames.length - before <= 4).toBe(true);
+  expect(frames.some(text => /[\uD800-\uDBFF]$/.test(text))).toBe(false);
+  src.set("另一个回答".repeat(100));
+  live.set(false);
+  await new Promise(r => setTimeout(r, 0));
+  expect(view.text()).toBe(src());
+  view.dispose();
+  src.set("取消后的内容");
+  await new Promise(r => setTimeout(r, 55));
+  expect(view.text()).not.toBe(src());
+});
+
+test("等长整段纠正、工具清屏和停止后的迟到回包", async () => {
+  const original = sipApi.readAiStream;
+  let count = 0;
+  const texts: string[] = [];
+  let stop = () => {};
+  try {
+    let finish!: (value: { text: string }) => void;
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    sipApi.readAiStream = async () => {
+      if (++count === 1) return { text: "原文" };
+      if (count === 2) return { text: "纠正" };
+      if (count === 3) return { delta: "", reset: true, status: "查找" };
+      return new Promise(resolve => { finish = resolve; started(); });
+    };
+    stop = startAiStreamPoll("synthetic", text => texts.push(text), undefined, 1);
+    await waiting;
+    stop();
+    finish({ text: "已停止" });
+    await new Promise(r => setTimeout(r, 10));
+    expect(texts).toEqual(["原文", "纠正", ""]);
+  } finally {
+    stop();
+    sipApi.readAiStream = original;
+  }
 });

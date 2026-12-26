@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Pure string arrays and Record<string, string> child->parent maps (strictly 2 levels max).
- * [OUTPUT]: exports FlatFolderEntry, getFolderParent, getChildFolders, getTopLevelFolders, hasChildFolders, getFolderScopeNames, formatFolderPathLabel, flattenFoldersHierarchical, parseSlashFolderInput.
+ * [OUTPUT]: indexFolders 单次按原顺序建立父子索引。exports FlatFolderEntry, getFolderParent, getChildFolders, getTopLevelFolders, hasChildFolders, getFolderScopeNames, formatFolderPathLabel, flattenFoldersHierarchical, parseSlashFolderInput.
  * [POS]: Zero-dependency pure helper module for 2-level subscription folder hierarchy shared by appStore, sidebar, dialogs, and tests.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,12 +15,30 @@ export interface FlatFolderEntry {
 export function getFolderParent(name: string, parents: Record<string, string>): string {
   const clean = name.trim();
   if (!clean) return "";
-  const p = (parents[clean] ?? "").trim();
+  const p = typeof parents[clean] === "string" ? parents[clean]!.trim() : "";
   if (!p || p === clean) return "";
   // Enforce 2-level cap: if parent itself has a parent, ignore link
-  const grandParent = (parents[p] ?? "").trim();
+  const grandParent = typeof parents[p] === "string" ? parents[p]!.trim() : "";
   if (grandParent && grandParent !== p) return "";
   return p;
+}
+
+// 子分组可先于父分组出现。只按完整名单判断父分组是否存在。
+export function indexFolders(folders: string[], parents: Record<string, string>) {
+  const known = new Set(folders);
+  const tops: string[] = [];
+  const children = new Map<string, string[]>();
+  for (const name of folders) {
+    const parent = getFolderParent(name, parents);
+    if (!parent || !known.has(parent)) {
+      tops.push(name);
+      continue;
+    }
+    const group = children.get(parent);
+    if (group) group.push(name);
+    else children.set(parent, [name]);
+  }
+  return { tops, children };
 }
 
 /** Returns direct child folder names for a given top-level parent, preserving `folders` order. */
@@ -31,9 +49,8 @@ export function getChildFolders(
 ): string[] {
   const p = parent.trim();
   if (!p) return [];
-  const validSet = new Set(folders);
-  if (!validSet.has(p)) return [];
-  return folders.filter((f) => f !== p && getFolderParent(f, parents) === p && validSet.has(getFolderParent(f, parents)));
+  if (!folders.includes(p)) return [];
+  return folders.filter((f) => f !== p && getFolderParent(f, parents) === p);
 }
 
 /** Returns top-level folders (folders without an existing valid parent), preserving `folders` order. */
@@ -84,21 +101,17 @@ export function flattenFoldersHierarchical(
   folders: string[],
   parents: Record<string, string>
 ): FlatFolderEntry[] {
-  const validSet = new Set(folders);
-  const tops = getTopLevelFolders(folders, parents);
+  const { tops, children } = indexFolders(folders, parents);
   const out: FlatFolderEntry[] = [];
   const visited = new Set<string>();
   for (const top of tops) {
     if (visited.has(top)) continue;
     visited.add(top);
     out.push({ name: top, parent: "", depth: 0 });
-    for (const child of folders) {
+    for (const child of children.get(top) ?? []) {
       if (visited.has(child)) continue;
-      const p = getFolderParent(child, parents);
-      if (p === top && validSet.has(p)) {
-        visited.add(child);
-        out.push({ name: child, parent: top, depth: 1 });
-      }
+      visited.add(child);
+      out.push({ name: child, parent: top, depth: 1 });
     }
   }
   // Safety net: ensure no folder is ever dropped even if input map is malformed

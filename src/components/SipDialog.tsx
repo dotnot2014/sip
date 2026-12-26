@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Dialog.autoFocus 控制首个按钮是否取得焦点。tokens 提供主题色。nsh 提供弹窗栈信号与过渡。nsh (Text, View) 与 nsh/base (Dialog)、Icons (Ico, X)
+ * [INPUT]: sipEnterSpec 统一对话框与提示动效。Dialog.autoFocus 控制首个按钮是否取得焦点。tokens 提供主题色。nsh 提供弹窗栈信号与过渡。nsh (Text, View) 与 nsh/base (Dialog)、Icons (Ico, X)
  * [OUTPUT]: 导出 SipToastLayer 和 activeDialogToastSlot。最上层弹窗承接提示与撤销。SipDialog、SipDialogCloseButton、SipDialogFooter、SipDialogSize、openSipDialogCount 与 dismissTopSipDialog
  * [POS]: 全局统一弹窗容器。收敛遮罩点击关闭、Esc 退出、顶部图标关闭和底栏左辅右主动作层级。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -7,7 +7,7 @@
 import { colorScheme, createMotion, effect, reduceMotion, signal, Text, View, type ViewStyle } from "nsh";
 import { Dialog } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
-import { SIP_EASE_BEZIER, SIP_EASE_SNAPPY, sipButtonTransition, sipIconPressStyle } from "../utils/motion";
+import { sipEnterSpec, sipEnterMotion, SIP_EASE_SNAPPY, sipButtonTransition, sipIconPressStyle } from "../utils/motion";
 import { activeThemePalette } from "../utils/tokens";
 import { Ico, X } from "./Icons";
 
@@ -28,7 +28,7 @@ export function SipToastLayer(props: {
   return (
     <If when={props.toast()}>
       {(toast) => {
-        const motion = createMotion({ enter: "fadeInUp", duration: 220 });
+        const motion = sipEnterMotion({ y: 5, scale: 1, duration: 160 });
         const isError = () => toast().tone === "error";
         const pal = () => activeThemePalette(colorScheme());
         const fgColor = () => (isError() ? "#FFFFFF" : pal().btnFg);
@@ -263,30 +263,14 @@ export function SipDialog(props: SipDialogProps) {
     };
   });
 
-  const cardMotion = createMotion({
-    initial: reduceMotion()
-      ? { opacity: 1, translateY: 0, scale: 1 }
-      : { opacity: 0, translateY: 8, scale: 0.968 },
-  });
+  const cardMotion = createMotion({ initial: { opacity: 1, translateY: 0, scale: 1 } });
   let wasOpen = false;
   effect(() => {
     const open = isOpen();
     if (open && !wasOpen) {
-      if (reduceMotion()) {
-        cardMotion.reset();
-      } else {
-        cardMotion.opacity.set(0);
-        cardMotion.translateY.set(8);
-        cardMotion.scale.set(0.968);
-        void cardMotion.play({
-          keyframes: {
-            opacity: [0, 1],
-            translateY: [8, 0],
-            scale: [0.968, 1],
-          },
-          duration: 185,
-          easing: SIP_EASE_BEZIER,
-        });
+      cardMotion.reset();
+      if (!reduceMotion()) {
+        void cardMotion.play(sipEnterSpec({ y: 6, scale: 0.985, duration: 165 }));
       }
     }
     wasOpen = open;
