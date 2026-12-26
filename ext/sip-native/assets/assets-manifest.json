@@ -13,13 +13,13 @@
     },
     {
       "path": "independent-blogs.json.gz",
-      "sha256": "5deb2cab8ba7e671b6ca0dfb0422e2471ae3cd3ca36c7ee36c1cc4d2b2349d19",
-      "bytes": 229260
+      "sha256": "82bec881a0c78364552e3ef2372068164a0c5e612291054ccc601d992e77be6d",
+      "bytes": 235852
     },
     {
       "path": "bestblogs-wechat.json",
-      "sha256": "db8151ae74ccf5245571c612a9080c561d234e63d35661ba9ff3475a05bb6f36",
-      "bytes": 199069
+      "sha256": "38c0c5a5ad0887ae2146a0120324e5fbaf09bf0c5c4511a9d919409ac06a62b2",
+      "bytes": 210517
     },
     {
       "path": "bestblogs-social.json",

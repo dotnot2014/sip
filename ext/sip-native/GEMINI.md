@@ -20,8 +20,8 @@ build.rs: 编译 Dock 图标桥接。会话检索链接 NaturalLanguage。macOS 
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
 assets/starter-books/covers/catalog.json: 记录六张封面的来源、许可与哈希。
 src/hackerbooks.rs: 离线读取精简目录与榜单；单本详情（`fetch_detail`）与封面（`fetch_cover`）首次浏览按需拉取并永久缓存本地磁盘。
-assets/independent-blogs.json.gz: Gzip-compressed offline catalog of 2,010 independent blogs, newsletters, and engineering blogs (Chinese + Global, merged from chinese-independent-blogs, TelaRead Discover, HN Popular Blogs 2025, BestBlogs, engineering-blogs, awesome-tech-rss, awesome-rss-feeds) with RSS URLs, descriptions, and tags.
-assets/bestblogs-wechat.json: 375 BestBlogs free WeChat Official Account RSS feeds with curated 1-sentence Chinese introductions.
+assets/independent-blogs.json.gz: 压缩博客、通讯与工程团队目录。保留稳定编号、RSS、站点、主题和简介。BestBlogs 补录批次记录上游提交。
+assets/bestblogs-wechat.json: 公众号名称、公开 RSS 和中文简介。按原顺序追加，保留按位置生成的编号。skipLegacyMigration 禁止按标题迁移旧地址。
 assets/qiaomu-source-descriptions.json: 201 Qiaomu Featured source descriptions (132 WeChat, 35 Podcasts, 19 Newsletters, 15 Blogs & News) embedded for instant offline lookup.
 src/font_assets.rs: 内嵌压缩默认霞鹜文楷（`wenkai.ttf.gz`），并提供四套可选内置字体的按需镜像下载、SHA-256 校验与本地缓存，供原生界面与阅读器共用单副本。
 src/font_catalog.rs: 固定三款 ButTaiwan 字体的版本、大小和 SHA-256。单款预览只存一份已验字节。添加成功释放预览。
@@ -141,13 +141,13 @@ src/mcp_http.rs: 剪藏正文转换交给 web_clipper。本机语音只允许写
 src/mcp_server.rs: 日用版优先监听 41937。NSH 测试宿主与独立测试环境使用动态端口。向浏览器提供本机连接。提供本次启动的外部请求摘要。只在本机监听。交给 mcp_http 读取请求。保留本机令牌、工具声明和 JSON-RPC 分派。Embedded local MCP 2025-03-26 JSON-RPC 2.0 Streamable HTTP server (`127.0.0.1:41937/mcp`) backed by `capabilities.rs`, persistent read/write Bearer token separation (`mcp-tokens.json`), and `/api/x-bookmarks/*` Clipper gateway.
 src/rss_xml.rs: 复用 subcast-core 的尾部网页识别。按解压后字节设限。读满 50 篇后校验直接子项和 XML，再提前结束网络读取。仅在 XML 报错后修复裸 &、排版实体、控制字符和尾部脚本。保留 CDATA 与合法引用。不展开自定义实体。
 src/rss_api.rs: RSS 和 Atom 在截取摘要前解码 HTML 实体。专用视频优先于附件和正文直链。视频封面与音频独立保存。RSS 与 Atom 统一公众号链接。预览、订阅、刷新和简报通过 read_feed_response 共用 10 MiB 上限。刷新失败保留原文并记录错误。XML 首次解析失败才向 rss_xml 请求重试。RSS 预览按原文编号回填站内收藏。正文补全保留原有媒体。路由决定是否写入已读。Qiaomu RSS public API client (https://rss.qiaomu.ai), priority-ordered full-text RSS 2.0/Atom 1.0 XML parser (content before summary + multi-node CDATA/XHTML), non-mutating RSS feed preview, and OPML 2.0 import/export.
-src/discovery.rs: 筛选后按偏移返回当前页和匹配总数。博客只复制当前页。Offline/online discovery catalog unifying Qiaomu featured feeds (with `lookup_qiaomu_source_description` over 201 curated intros), BestBlogs-backed WeChat RSS (375 accounts with curated intros and `lookup_bestblogs_wechat_for_legacy_t5t6` migration resolver), 2,010 independent blogs/newsletters/engineering blogs (Chinese + Global) with descriptions, and 184 SubCast video/podcast picks.
+src/discovery.rs: 聚合乔木精选、公众号、博客与音视频。按匹配偏移分页。按原账号编号和旧目录查找迁移地址。搜索与预览不创建订阅。
 src/english_study.rs: 英语学习后端引擎（`/study/scan-words` 100% 离线 SQLite 词典 8 级考试标签+词频+FSRS 生词本回显扫描、`/study/known-words/*` 已认识词表维护、`/study/analyze-sentence` 长难句主干/意群/从句/阅读难点结构化剖析、`/study/word-tips` 去幻觉 AI 词根/辨析/CEFR 记忆技巧）。
 src/knowledge.rs: 按网址核实后返回本页最新 80 条划线。按原句、前后文和来源关联网页划线。汇总文章、书籍和媒体划线。内嵌预编译 SQLite 只读词典索引 `assets/dict/en.sqlite.gz`（零 JSON 启动解析、mmap 亚毫秒查词）。生词与原句出处一起保存。
 src/card_ai.rs: 小红书知识卡片统一 AI 提炼引擎（`cardsProvider`/`cardsModel` 场景路由、固定系统提示词复用 Claude 温进程、本机 CLI Agent 180s 协作式超时取消、容错流式 JSON 解析与历史机械切片缓存自动识别自愈）。
 src/cards.rs: 允许从音色面板打开 macOS 朗读设置。复用系统下载目录。清理保留文件名。防止覆盖同名导出。将文章、社交动态、预览剪藏、电子书和播客分页绘制为小红书 3:4 知识卡片（委托 `card_ai` 执行 AI 提炼并杜绝机械回退切片污染持久化缓存，支持结构化社交引用/外链/多图提取与防盗链 Referer 下载）。复用 card_art 字体与绘图函数。
 src/models_catalog.rs: Remote LLM catalog fetcher (`/settings/fetch-models`) querying Google Gemini native `/v1beta/models` (with `models/` normalization, pagination, filtering & Gemini 4 newest-first ranking), OpenRouter, OpenAI-compatible gateways, Anthropic, and Ollama `/api/tags`.
-src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/WeChat/2,010 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books rankings) backing infinite "换一批" rotation.
+src/recommend_pool.rs: 从未订阅的精选源、公众号、博客、音视频与 Hacker Books 排行中选出换一批的候选项。
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
 src/briefing_catalog.rs: 为 48 个公开 HTTPS 来源标注中英主题。每日轮换三席。跳过已降权来源。
 src/briefing_pool.rs: 复用 RSS 容量上限。每个来源按日期取近两周内的四篇。缓存保留往期原文入口。手动联网测试核验目录。

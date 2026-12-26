@@ -4489,5 +4489,993 @@
       "科技评论"
     ],
     "video": true
+  },
+  {
+    "id": "yt-94792078380777c5",
+    "title": "GitHub",
+    "zh": "",
+    "by": "GitHub",
+    "intro": "GitHub 团队演示开发工具、开源协作与 AI 编程。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC7c3Kb6jYCRj4JOHHZTxKsQ",
+    "cover": "https://i1.ytimg.com/vi/8guZ2QbuBA8/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "软件工程",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-6300d32d706d3084",
+    "title": "Open Compute Project",
+    "zh": "",
+    "by": "Open Compute Project",
+    "intro": "开放计算项目的硬件、数据中心和基础设施技术分享。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXtmeGWbySLShhGV8ooyMzA",
+    "cover": "https://i3.ytimg.com/vi/nq1dIqniT-Q/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科技",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-b8d0024b620e1536",
+    "title": "Traversy Media",
+    "zh": "",
+    "by": "Traversy Media",
+    "intro": "用完整项目示范前端、后端与网站开发。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC29ju8bIPH5as8OGnQzwJyA",
+    "cover": "https://i4.ytimg.com/vi/ciaK4u1QF8o/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "软件工程",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-2fd4f6ec338f489d",
+    "title": "NNgroup",
+    "zh": "",
+    "by": "NNgroup",
+    "intro": "Nielsen Norman Group 的用户研究与交互设计课程。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC2oCugzU6W8-h95W7eBTUEg",
+    "cover": "https://i1.ytimg.com/vi/T-ad-Znh-9s/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "设计",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-87bd15730dd14ad8",
+    "title": "Thoughtworks",
+    "zh": "",
+    "by": "Thoughtworks",
+    "intro": "Thoughtworks 的软件架构与团队实践分享。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCQvdU25Eqk3YS9-QnILhKKQ",
+    "cover": "https://i3.ytimg.com/vi/6efqBoPWvpw/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "软件工程",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-dfad09d6b7d15178",
+    "title": "Michael Levin's Academic Content",
+    "zh": "",
+    "by": "Michael Levin's Academic Content",
+    "intro": "Stripe 团队演示支付接口和开发工具。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC3pVafx6EZqXVI2V_Efu2uw",
+    "cover": "https://i3.ytimg.com/vi/ryoaE7RAkrc/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "软件工程",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-17b8a8b4a05c0b22",
+    "title": "Stanford University School of Engineering",
+    "zh": "",
+    "by": "Stanford University School of Engineering",
+    "intro": "斯坦福工程学院的研究访谈、工程讲座和实验室故事。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCdKG2JnvPu6mY1NDXYFfN0g",
+    "cover": "https://i3.ytimg.com/vi/z-ajL204QY8/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科技",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-c3eee1675b7ea772",
+    "title": "World Science Festival",
+    "zh": "",
+    "by": "World Science Festival",
+    "intro": "科学家对谈物理、生命和宇宙中的开放问题。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCShHFwKyhcDo3g7hr4f1R8A",
+    "cover": "https://i3.ytimg.com/vi/ZhjXsX1IJRA/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-d0fc3f3235dd4b38",
+    "title": "PBS Space Time",
+    "zh": "",
+    "by": "PBS Space Time",
+    "intro": "用可视化和推导讲述宇宙学与理论物理。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC7_gcs09iThXybpVgjHZ_7g",
+    "cover": "https://i1.ytimg.com/vi/lTlqnlOp7Zk/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-87424f383dec559a",
+    "title": "AI Systems Decoded",
+    "zh": "",
+    "by": "AI Systems Decoded",
+    "intro": "拆解 AI 系统设计、基础设施与性能问题。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoX2uxEyTbxF9G4K29qoHBA",
+    "cover": "https://i4.ytimg.com/vi/7ysxN3_vVKs/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "AI 工程",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ca4272138c302041",
+    "title": "National Geographic",
+    "zh": "",
+    "by": "National Geographic",
+    "intro": "国家地理的自然、探险与人类文化纪录影像。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCpVm7bg6pXKo1Pr6k5kxG9A",
+    "cover": "https://i2.ytimg.com/vi/QRZKSq9j8ys/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ac0f793d49f0e682",
+    "title": "PBS NewsHour",
+    "zh": "",
+    "by": "PBS NewsHour",
+    "intro": "PBS 的时事报道、新闻访谈和专题分析。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC6ZFN9Tx6xh-skXCuRHCDpQ",
+    "cover": "https://i3.ytimg.com/vi/RMViH75PhCI/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-27d9990ae7503b45",
+    "title": "The School of Life (YouTube)",
+    "zh": "",
+    "by": "The School of Life",
+    "intro": "从心理、哲学和艺术讨论日常生活中的难题。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC7IcJI8PUf5Z3zKxnZvTBog",
+    "cover": "https://i4.ytimg.com/vi/KxEOz3s6jEs/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-0a94aa047fcca39e",
+    "title": "The Criterion Collection YouTube",
+    "zh": "",
+    "by": "CRITERION",
+    "intro": "电影人访谈、经典影片导读与影像修复故事。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCAP57cF-FSjJKzzXg7ntPlQ",
+    "cover": "https://i2.ytimg.com/vi/m_iuQGgWqcY/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-76530aeeea64af85",
+    "title": "AlphaPhoenix",
+    "zh": "",
+    "by": "AlphaPhoenix",
+    "intro": "借助自制装置和高速摄影观察物理现象。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCCWeRTgd79JL0ilH0ZywSJA",
+    "cover": "https://i3.ytimg.com/vi/FR6z3y3d8Ag/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-3c32e12e5cf3ff9d",
+    "title": "Applied Science",
+    "zh": "",
+    "by": "Applied Science",
+    "intro": "通过实验和仪器制作解释材料与应用物理。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCivA7_KLKWo43tFcCkFvydw",
+    "cover": "https://i4.ytimg.com/vi/wWyB3UKfO0c/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-f74b8e482947c5be",
+    "title": "Art21",
+    "zh": "",
+    "by": "Art21",
+    "intro": "走进当代艺术家的工作室，了解作品的创作过程。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC6Z_Gbfo7xwSMs6Ahkv-m3Q",
+    "cover": "https://i2.ytimg.com/vi/I3K8WzHzU-I/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-e293c26e46eb843f",
+    "title": "Be Smart",
+    "zh": "",
+    "by": "Be Smart",
+    "intro": "用生活问题引出自然科学知识与研究方法。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCH4BNI0-FOK2dMXoFtViWHw",
+    "cover": "https://i1.ytimg.com/vi/08qlns-fS5o/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-f95a8dff757d9b42",
+    "title": "Blender Studio",
+    "zh": "",
+    "by": "Blender Studio",
+    "intro": "Blender 工作室展示动画短片与三维制作过程。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCz75RVbH8q2jdBJ4SnwuZZQ",
+    "cover": "https://i4.ytimg.com/vi/S9K0c4mFcq8/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "设计",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-d6e66c6a8730998a",
+    "title": "Bloomberg Originals",
+    "zh": "",
+    "by": "Bloomberg Originals",
+    "intro": "彭博的商业纪录片、行业调查和人物专访。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCUMZ7gohGI9HcU9VNsr2FJQ",
+    "cover": "https://i2.ytimg.com/vi/YaMt-5XAgF0/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "商业",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-f18837e18f9e1a5a",
+    "title": "Cool Worlds",
+    "zh": "",
+    "by": "Cool Worlds",
+    "intro": "从系外行星研究谈宇宙、生命和天文学。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCGHZpIpAWJQ-Jy_CeCdXhMA",
+    "cover": "https://i2.ytimg.com/vi/U-RBNbr5TYA/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-016779e9d36da3fc",
+    "title": "Dr. Becky",
+    "zh": "",
+    "by": "Dr. Becky",
+    "intro": "天体物理学者讲解天文发现和观测方法。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCYNbYGl89UUowy8oXkipC-Q",
+    "cover": "https://i1.ytimg.com/vi/4d6i20O-b1A/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-32d94c85a0162135",
+    "title": "Fermilab",
+    "zh": "",
+    "by": "Fermilab",
+    "intro": "费米国家加速器实验室介绍粒子物理与实验装置。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCD5B6VoXv41fJ-IW8Wrhz9A",
+    "cover": "https://i2.ytimg.com/vi/yar8p6xY5O0/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-f1c0a138859ae62a",
+    "title": "Google Search Central 视频",
+    "zh": "",
+    "by": "Google Search Central",
+    "intro": "Google 搜索团队解答站点抓取、索引与展示问题。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCWf2ZlNsCGDS89VBF_awNvA",
+    "cover": "https://i1.ytimg.com/vi/8Cu03wkFZ2o/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科技",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-5b295dd9bbe215df",
+    "title": "Louisiana Channel",
+    "zh": "",
+    "by": "Louisiana Channel",
+    "intro": "与艺术家、作家和建筑师谈作品与创作经历。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCY2mhw-XNZSxrUynsI5K8Zw",
+    "cover": "https://i3.ytimg.com/vi/ZtsgAwEH2Rw/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-d0f15513a00e434e",
+    "title": "Mark Rober",
+    "zh": "",
+    "by": "Mark Rober",
+    "intro": "Mark Rober 用自制装置演示工程设计与科学实验。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCY1kMZp36IQSyNx_9h4mpCg",
+    "cover": "https://i3.ytimg.com/vi/Vd0ZKnoib7A/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-6cf9d43b7cdd2abd",
+    "title": "MLCommons 视频",
+    "zh": "",
+    "by": "MLCommons",
+    "intro": "机器学习基准测试、系统性能和研究交流。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5NIxMcPJin241ZZKxQwGkQ",
+    "cover": "https://i2.ytimg.com/vi/I8y-8Bl39cA/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "AI 评测",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-e32c62978430ec14",
+    "title": "MoMA YouTube",
+    "zh": "",
+    "by": "The Museum of Modern Art",
+    "intro": "纽约现代艺术博物馆的藏品解读和展览幕后。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UC9CswYtb5rL31CHwyVoyJvQ",
+    "cover": "https://i2.ytimg.com/vi/YRJsBWPWTwI/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-572668426b2358fb",
+    "title": "NASA Goddard",
+    "zh": "",
+    "by": "NASA Goddard",
+    "intro": "NASA 戈达德中心的卫星观测与科学可视化。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCAY-SMFNfynqz1bdoaV8BeQ",
+    "cover": "https://i3.ytimg.com/vi/6vhZ5zIcEKU/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-40d11d339c087b0b",
+    "title": "PBS Eons",
+    "zh": "",
+    "by": "PBS Eons",
+    "intro": "从化石和地质证据追溯地球生命史。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCzR-rom72PHN9Zg7RML9EbA",
+    "cover": "https://i4.ytimg.com/vi/O32UbLK1Zug/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-9216c5c6cd90beea",
+    "title": "PBS Terra",
+    "zh": "",
+    "by": "PBS Terra",
+    "intro": "用纪录短片讲述地球科学、自然与环境。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCpxYSWgxVt3Pyn1ovXsGQ0g",
+    "cover": "https://i2.ytimg.com/vi/-kvDLQfyHxM/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-7eb2d2dc64156c1c",
+    "title": "Sixty Symbols",
+    "zh": "",
+    "by": "Sixty Symbols",
+    "intro": "物理学家用符号和日常问题讲解物理原理。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCvBqzzvUBLCs8Y7Axb-jZew",
+    "cover": "https://i1.ytimg.com/vi/4Lo9LTOTZUA/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-7e0837cdbb489090",
+    "title": "Steve Mould",
+    "zh": "",
+    "by": "Steve Mould",
+    "intro": "用实验解答日常生活中的物理问题。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCEIwxahdLz7bap-VDs9h35A",
+    "cover": "https://i2.ytimg.com/vi/Qltb4iDnizw/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-22c6c9fd1d2fed88",
+    "title": "Stuff Made Here",
+    "zh": "",
+    "by": "Stuff Made Here",
+    "intro": "从原型到实测，记录机械与软件结合的发明过程。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCj1VqrHhDte54oLgPG4xpuQ",
+    "cover": "https://i4.ytimg.com/vi/Om5BiG1LgKI/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科技",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-47dd6239c3356b90",
+    "title": "The Met",
+    "zh": "",
+    "by": "The Met",
+    "intro": "大都会艺术博物馆的藏品、策展和文物修复故事。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCDlz9C2bhSW6dcVn_PO5mYw",
+    "cover": "https://i2.ytimg.com/vi/MtvVY9FKvj4/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "人文",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-4406e62e3d16a934",
+    "title": "The Royal Institution",
+    "zh": "",
+    "by": "The Royal Institution",
+    "intro": "英国皇家科学研究所的公开讲座与实验演示。",
+    "input": "https://www.youtube.com/feeds/videos.xml?channel_id=UCYeF244yNGuFefuFKqxIAXw",
+    "cover": "https://i3.ytimg.com/vi/N4XRvLVGlvo/hqdefault.jpg",
+    "topics": [
+      "硬核视频",
+      "科学",
+      "BestBlogs"
+    ],
+    "video": true
+  },
+  {
+    "id": "pod-880b987a93329bea",
+    "title": "日谈公园",
+    "zh": "",
+    "by": "日谈公园",
+    "intro": "从电影音乐、城市见闻聊到普通人的生活。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e280faa418a84a0461f9ad8",
+    "cover": "https://image.xyzcdn.net/Fjn4EEd3_QJXu3Qf8MdNHXdRzbF4.jpg@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-22206012468928d8",
+    "title": "Fresh Air",
+    "zh": "",
+    "by": "NPR",
+    "intro": "NPR 访谈作家、艺术家和新闻人物。",
+    "input": "https://feeds.npr.org/381444908/podcast.xml",
+    "cover": "https://media.npr.org/assets/img/2022/09/23/fresh-air_tile_npr-network-01_sq-9b42f217746df08ce5a26c500024dd979ff94178.jpg?s=1400&c=66&f=jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-cd664c99d958b2c4",
+    "title": "Articles of Interest",
+    "zh": "",
+    "by": "Articles Of Interest",
+    "intro": "从衣物设计与穿着习惯追溯社会文化史。",
+    "input": "https://articlesofinterest.substack.com/feed",
+    "cover": "https://substackcdn.com/image/fetch/$s_!BxDo!,w_256,c_limit,f_auto,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2F8c1172f5-cc07-4f22-9822-f4b8ac5bf43b_1280x1280.png",
+    "topics": [
+      "英文播客",
+      "设计",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-7744bd48154462ef",
+    "title": "Bookworm",
+    "zh": "",
+    "by": "Mike Schmitz and Cory Hixson",
+    "intro": "两位主播共读非虚构作品，交流如何实践书中方法。",
+    "input": "https://feeds.transistor.fm/bookworm",
+    "cover": "https://img.transistorcdn.com/kYmcO8g4u8KRq858LvwepraKAbJmsk5c47Yx1fNK-9s/rs:fill:0:0:1/w:1400/h:1400/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS8xNTc2/NGQzMGNmOTAxYWRj/NDBlMWY5ZjQ5ZmY2/ODU2My5wbmc.jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-13fa0782a6a87f16",
+    "title": "Business of Fashion Podcast",
+    "zh": "",
+    "by": "The Business of Fashion",
+    "intro": "讨论时装品牌、消费与产业变化。",
+    "input": "https://feeds.acast.com/public/shows/6355d904dd5e0e0012da88d1",
+    "cover": "https://assets.pippa.io/shows/6355d904dd5e0e0012da88d1/show-cover.png",
+    "topics": [
+      "英文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-ae8b07fe9231bb86",
+    "title": "Decoder Ring (Slate)",
+    "zh": "",
+    "by": "Slate Podcasts",
+    "intro": "追查流行文化现象的来历和演变。",
+    "input": "https://feeds.acast.com/public/shows/696572d375c092ac4e159c27",
+    "cover": "https://assets.pippa.io/shows/696572d375c092ac4e159c27/show-cover.jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-5088fce98f4d7f10",
+    "title": "Design Matters with Debbie Millman",
+    "zh": "",
+    "by": "Design Matters Media",
+    "intro": "Debbie Millman 访谈设计师、艺术家和作家。",
+    "input": "https://feeds.acast.com/public/shows/design-matters",
+    "cover": "https://assets.pippa.io/shows/67572f5f7205a5bc68e9792a/show-cover.jpg",
+    "topics": [
+      "英文播客",
+      "设计",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-f5a82056f7b951e8",
+    "title": "Hanselminutes",
+    "zh": "",
+    "by": "Scott Hanselman",
+    "intro": "Scott Hanselman 与开发者讨论技术和工程文化。",
+    "input": "https://feeds.simplecast.com/gvtxUiIf",
+    "cover": "https://image.simplecastcdn.com/images/24832310-78fe-4898-91be-6db33696c4ba/5f3d9920-d9ed-4f6a-ba5d-77feba765649/3000x3000/1519419781artwork.jpg?aid=rss_feed",
+    "topics": [
+      "英文播客",
+      "软件工程",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-2875eeb6af350702",
+    "title": "Imaginary Worlds",
+    "zh": "",
+    "by": "Eric Molinsky | Realm",
+    "intro": "从小说、电影与游戏探讨虚构世界的构建。",
+    "input": "https://feeds.megaphone.fm/ADV7475920787",
+    "cover": "https://image.simplecastcdn.com/images/2a5b2793-8836-4839-a6db-63f4ba9ac5e7/cbf159a0-ae8a-40bd-920b-ca3b7db5a962/3000x3000/596858425a08319de0ae020c489ea1f7.png?aid=rss_feed",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-0745e2df6485416d",
+    "title": "Marketplace",
+    "zh": "",
+    "by": "Marketplace",
+    "intro": "从日常生活和公司故事解读经济新闻。",
+    "input": "https://feeds.publicradio.org/public_feeds/marketplace",
+    "cover": "https://img.apmcdn.org/2cdc31dad47bb9956cb2728a8329beaab1035ea0/square/b9d891-20220203-marketplace-logo-2000.jpg",
+    "topics": [
+      "英文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-8d6c57962b94eaa4",
+    "title": "Morgan Housel Podcast",
+    "zh": "",
+    "by": "Morgan Housel",
+    "intro": "Morgan Housel 谈金钱心理、行为和长期决策。",
+    "input": "https://anchor.fm/s/104219ecc/podcast/rss",
+    "cover": "https://d3t3ozftmdmh3i.cloudfront.net/staging/podcast_uploaded_nologo/43542795/43542795-1782838951661-11b2f7dd55e21.jpg",
+    "topics": [
+      "英文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-e74aebb360e76e95",
+    "title": "Pop Culture Happy Hour",
+    "zh": "",
+    "by": "NPR",
+    "intro": "NPR 主播讨论电影、音乐和流行文化。",
+    "input": "https://feeds.npr.org/510282/podcast.xml",
+    "cover": "https://media.npr.org/assets/img/2022/09/23/popculture-happyhour_tile_npr-network-01_sq-8f7dd7b8b06bf1f4d5c063f3752b7b60979624b4.jpg?s=1400&c=66&f=jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-47aa52575e824f45",
+    "title": "Revisionist History",
+    "zh": "",
+    "by": "Pushkin Industries",
+    "intro": "Malcolm Gladwell 重新审视历史事件和常见解释。",
+    "input": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/0e563f45-9d14-4ce8-8ef0-ae32006cd7e7/0d4cc74d-fff7-4b89-8818-ae32006cd7f0/podcast.rss",
+    "cover": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/0e563f45-9d14-4ce8-8ef0-ae32006cd7e7/0d4cc74d-fff7-4b89-8818-ae32006cd7f0/image.jpg?t=1790020110&size=Large",
+    "topics": [
+      "英文播客",
+      "历史",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-ca689c4c17f0734a",
+    "title": "Search Off the Record",
+    "zh": "",
+    "by": "Google",
+    "intro": "Google 搜索团队聊搜索引擎的工作方式。",
+    "input": "https://search-off-the-record.libsyn.com/rss",
+    "cover": "https://static.libsyn.com/p/assets/d/c/6/3/dc636c32224ee76088c4a68c3ddbc4f2/sotr-logo.png",
+    "topics": [
+      "英文播客",
+      "科技",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-1e9f30583d5997e8",
+    "title": "The Great Women Artists",
+    "zh": "",
+    "by": "Katy Hessel",
+    "intro": "以访谈和传记介绍女性艺术家的作品与人生。",
+    "input": "https://feeds.soundcloud.com/users/soundcloud:users:698800785/sounds.rss",
+    "cover": "https://i1.sndcdn.com/avatars-000691753466-006ani-original.jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-c3e70045ae697e06",
+    "title": "The Long View (Morningstar)",
+    "zh": "",
+    "by": "Morningstar",
+    "intro": "晨星访谈投资研究者，讨论长期投资理念。",
+    "input": "https://feeds.simplecast.com/5SEwkJYi",
+    "cover": "https://image.simplecastcdn.com/images/2e41411f-d2e8-4f87-bd9d-3183b3f88aa4/49fc6f3c-045b-45da-80f7-e903e7409ca8/3000x3000/the-20long-20view-intrinsic.jpg?aid=rss_feed",
+    "topics": [
+      "英文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-0a96ad3455707e59",
+    "title": "The Side Hustle Show",
+    "zh": "",
+    "by": "Nick Loper of Side Hustle Nation | YAP Media",
+    "intro": "以访谈还原副业项目的启动和经营过程。",
+    "input": "https://www.sidehustlenation.com/feed/podcast/",
+    "cover": "https://megaphone-images.spotifycdn.com/podcasts/71378710-614b-11ee-81b5-63f558249214/image/bcd8e7bdeda7187bab6576c10696bd27.jpg?max-w=3000&max-h=3000&fit=crop&auto=format,compress",
+    "topics": [
+      "英文播客",
+      "创业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-a69933ab3013ab2c",
+    "title": "Wait Wait Don't Tell Me",
+    "zh": "",
+    "by": "NPR",
+    "intro": "NPR 以问答和喜剧回顾一周新闻。",
+    "input": "https://feeds.npr.org/344098539/podcast.xml",
+    "cover": "https://media.npr.org/assets/img/2022/09/23/waitwait-don-t-tell-me_tile_npr-network-01_sq-c912ab84bb59df0c4eb2af72886c763ce97f3e3d.jpg?s=1400&c=66&f=jpg",
+    "topics": [
+      "英文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-ee6c37de6ce4da08",
+    "title": "三个火呛手",
+    "zh": "",
+    "by": "思宇_XgEd",
+    "intro": "喜剧演员从生活琐事聊到舞台创作。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/642ea4a1f54371d8b2d75168",
+    "cover": "https://image.xyzcdn.net/FgKvazfIkwvbE3G5d_g7uT9-lPwn.png@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-679d1680fbb814d7",
+    "title": "不开玩笑JokesAside",
+    "zh": "",
+    "by": "不开玩笑小助手",
+    "intro": "单口喜剧演员以聊天和游戏讨论生活话题。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/61791d921989541784257779",
+    "cover": "https://image.xyzcdn.net/Fob6Jspoxyx0H8W2sdKeQ7E4u93z.png@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-960e78ae216f873f",
+    "title": "出海合伙人",
+    "zh": "",
+    "by": "出海合伙人",
+    "intro": "访谈创业者，复盘海外市场的产品与经营选择。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/64006ad1cdb4839f633e14fe",
+    "cover": "https://image.xyzcdn.net/FtCn30LnKQrDxYFEn0oBToYEn8pB.jpg@small",
+    "topics": [
+      "中文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-3a9cbc76e8e7916a",
+    "title": "展开讲讲",
+    "zh": "",
+    "by": "展开讲讲编辑部",
+    "intro": "围绕影视作品、文化现象与生活经验展开讨论。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e280faa418a84a0461f9bfb",
+    "cover": "https://image.xyzcdn.net/Fk8lehZtal-T7givFC4rcV457KqO@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-a6b1857ac467cc0f",
+    "title": "巴黎能源人",
+    "zh": "",
+    "by": "施闻如Wendy",
+    "intro": "从能源行业从业者的视角理解能源转型。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/64e11ce678dbd2e1bf35b502",
+    "cover": "https://image.xyzcdn.net/Fstojd0rmTQVcj22J2ZeWfWfhXNv.jpg@small",
+    "topics": [
+      "中文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-ccfe72e6b5a5b2d0",
+    "title": "技术有下文",
+    "zh": "",
+    "by": "技术有下文",
+    "intro": "从技术话题出发追问应用和行业变化。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/6adaced9892538bc3826cc39",
+    "cover": "https://image.xyzcdn.net/Fpb4r4irzzmphXzuAwuipZEawYaY.png@small",
+    "topics": [
+      "中文播客",
+      "科技",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-ade4a3b26ffc8b0b",
+    "title": "无聊斋",
+    "zh": "",
+    "by": "教主_单口喜剧",
+    "intro": "喜剧演员和嘉宾讲述生活故事与职业见闻。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e280fac418a84a0461fb129",
+    "cover": "https://image.xyzcdn.net/FtKC0bGtqnMRdHf-1OK5hmMs4c-q@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-a7cadbba7648cba8",
+    "title": "沈奕斐的播客",
+    "zh": "",
+    "by": "沈奕斐",
+    "intro": "从社会学角度讨论家庭、婚恋和代际关系。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5f4e170c9504bbdb77566a19",
+    "cover": "https://bts-image.xyzcdn.net/aHR0cHM6Ly9pbWFnZS54eXpjZG4ubmV0L0ZzRUg1enZXa0hnZ3k3ZXFIUDZsQzdramNvZTUuanBn.jpg@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-83e3714f29e0b6eb",
+    "title": "没理想编辑部",
+    "zh": "",
+    "by": "看理想新媒体部",
+    "intro": "看理想编辑们谈阅读、文化与日常生活。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e2aaf28418a84a046542eb7",
+    "cover": "https://image.xyzcdn.net/FgiysXP-CBpZFdf4IDCrctHSp5tK@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-62ffe9e795178fa8",
+    "title": "给女孩的商业第一课",
+    "zh": "",
+    "by": "闪光少女斯斯",
+    "intro": "围绕职业发展和商业决策展开女性访谈。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/6423e930179eec5331a2cd9b",
+    "cover": "https://image.xyzcdn.net/FnA1hA8qTLc4fjnDrQuRG6uocXC8.jpg@small",
+    "topics": [
+      "中文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-13041321fa55e827",
+    "title": "虫虫说电力改革",
+    "zh": "",
+    "by": "电力市场行者",
+    "intro": "从行业案例讲解电力市场与改革。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/61cb01e6f2bb50cf01cf2af5",
+    "cover": "https://image.xyzcdn.net/FnJHCE4zhgVQFwEo0vRv9nAATk0c.png@small",
+    "topics": [
+      "中文播客",
+      "商业",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-819f714374fdc3e4",
+    "title": "谐星聊天会",
+    "zh": "",
+    "by": "单立人喜剧",
+    "intro": "单立人喜剧演员围绕生活主题讲故事。",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e280fa7418a84a0461f912b",
+    "cover": "https://image.xyzcdn.net/FqdDLo5y_DGgCmQ4mAHVVgAeHF-i@small",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-d79b7cd502fb2920",
+    "title": "跑题大会",
+    "zh": "",
+    "by": "跑题大会",
+    "intro": "以轻松对谈聊书、电影和社会文化。",
+    "input": "https://www.ximalaya.com/album/14641355.xml",
+    "cover": "https://imagev2.xmcdn.com/storages/4374-audiofreehighqps/6B/72/CMCoOSIDcCRNAAHFqwBhqSvp.jpeg!op_type=3&columns=3000&rows=3000",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
+  },
+  {
+    "id": "pod-86dccd99b7612775",
+    "title": "黑水公园",
+    "zh": "",
+    "by": "赵艾文",
+    "intro": "从电影、剧集、动漫和科幻作品聊到日常生活。",
+    "input": "https://www.ximalaya.com/album/3558668.xml",
+    "cover": "https://imagev2.xmcdn.com/storages/2e29-audiofreehighqps/36/40/GKwRIW4H_rnAAAPy2AIJ6MR9.jpeg!op_type=3&columns=3000&rows=3000",
+    "topics": [
+      "中文播客",
+      "人文",
+      "BestBlogs"
+    ]
   }
 ]

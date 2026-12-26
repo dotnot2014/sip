@@ -177,6 +177,11 @@
     "story_straw": "Three flavors, one perfect blend. Take a sip?",
     "story_blocks": "Seven pieces light up the S at night."
   },
+  "release057": {
+    "blogs": "Preview the BestBlogs AI Daily Brief, Cursor Blog and Obsidian Blog in Discover before subscribing.",
+    "wechat": "Find 京东零售技术 (JD Retail Tech) and 深焦DeepFocus in the WeChat directory. Your subscriptions stay unchanged.",
+    "media": "Search for Fresh Air or GitHub in Podcasts & Video to preview recent episodes."
+  },
   "release056": {
     "icons": "Meet Tangerine, the new default icon. Switch back to Classic S in Appearance or unlock four more icons by saving, highlighting and playing media.",
     "chat": "Keep topics in separate chats. Search past conversations, trace a memory to its source and correct it.",

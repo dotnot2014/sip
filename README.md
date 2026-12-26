@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/sip-logo.png" width="88" alt="Sip 橙色折带标志">
+  <img src="assets/sip-logo.png" width="88" alt="Sip 细品">
 </p>
 <h1 align="center">Sip · 细品</h1>
 <p align="center">
@@ -12,11 +12,14 @@
 <p align="center">
   <a href="https://sip.qiaomu.ai/"><strong>官网 · Website</strong></a>　·　
   <!-- sip:version --><a href="https://github.com/joeseesun/sip/releases/tag/v0.5.6">v0.5.6</a><!-- /sip:version -->　·　
+  <a href="#feeds">订阅源</a>　·　
   <a href="#features">核心能力</a>　·　
   <a href="#tour">功能导览</a>　·　
   <a href="#english">English</a>　·　
   <a href="#从源码运行">从源码运行</a>　·　
-  <a href="https://github.com/joeseesun/sip/issues">反馈</a>
+  <a href="https://github.com/joeseesun/sip/issues">反馈</a>　·　
+  <a href="#support">关注与打赏</a>　·　
+  <a href="#thanks">致谢</a>
 </p>
 <p align="center">
   <strong>下载 · Download</strong>　
@@ -37,7 +40,24 @@
 
 <!-- /sip:notes -->
 
-### 用学习助理回到原句练习，顺着兴趣继续读
+<a id="feeds"></a>
+<details>
+<summary><strong>按需订阅 RSS</strong> · 展开查看几个例子</summary>
+
+打开 **探索发现**，搜索刊名，或复制下方链接地址粘贴到搜索框。先预览最近几篇，喜欢再订阅。浏览目录不会改变你的订阅列表。
+
+| 想读什么 | 可单独订阅的 RSS |
+| --- | --- |
+| 每天看看 AI 动态 | [BestBlogs AI 早报](https://bestblogs.dev/zh/feeds/rss/daily-brief) |
+| 周末回顾技术长文 | [BestBlogs 精选周刊](https://bestblogs.dev/zh/feeds/rss/newsletter) |
+| 看工程团队怎么做 AI 产品 | [Anthropic Engineering](https://api.bestblogs.dev/feed/anthropic-engineering) · [Cursor Blog](https://api.bestblogs.dev/feed/cursor-blog) |
+| 整理阅读笔记 | [Obsidian Blog](https://obsidian.md/feed.xml) · [Forte Labs](https://fortelabs.com/feed/) |
+
+还想找别的主题，可以浏览 [BestBlogs 的公开目录](https://github.com/ginobefun/BestBlogs/tree/main/opml)，挑一条感兴趣的地址即可。
+
+</details>
+
+## 用学习助理回到原句练习，顺着兴趣继续读
 
 - **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，复习时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
 - **复习原句**。在学习助理的「今日建议」里遇到复习卡时，可以回顾之前保存的划线。题卡出现在最新的对话下方。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。填错百分比时能看到相差几个百分点，点「再试一次」不改变复习时间。
@@ -52,7 +72,7 @@
 - **慢慢读长回答**。电子书伴读里上翻可暂停跟随。点会话栏右边的向上箭头看问题，向下箭头回到最新回答。
 - **顺着兴趣读下一篇**。在今日建议或五分钟选读里，点文章的心形「多看这类」。如果书库里有另一篇未读文章也写到了这段话的主题，原卡下方会直接显示原句和出处。比如读到候鸟，点「接着读『沿海湿地』」就能跳到另一篇讲潮水和觅食的段落。已连接模型时，点「对读两段」看看第二篇补充了什么。两篇都能单独看前后文、回原文。点「少推这类」减少相似推荐。在「偏好与提醒」里也可以写下主题、设置安静时段。
 
-### 用乔木剪藏保存网页和 X 书签
+## 用乔木剪藏保存网页和 X 书签
 
 1. 在同一台电脑上打开 Sip 0.4.1 或更高版本，安装或更新 [乔木剪藏](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 至 1.20.0 或更高版本。若商店仍显示旧版，请等待新版上线。
 2. 在扩展设置中找到「Sip · 细品」，确认已配对，开启 X 书签同步。
@@ -66,7 +86,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 | 板块 | 核心能力 |
 | --- | --- |
-| **今日细品与探索发现** | 每日 3+10 杂志简报（3 篇必精读 + 10 条事件聚类速览 + 旧知回温）、往期合订本、播客化自然口播早报与常驻迷你播控条；书店式探索发现内置 201 个精选栏目、375+ 免费公众号、2,010 个博客与通讯源、184 档播客和视频节目、15,362 本 Hacker Books 与主题订阅包。 |
+| **今日细品与探索发现** | 每日 3+10 杂志简报（3 篇必精读 + 10 条事件聚类速览 + 旧知回温）、往期合订本、播客化自然口播早报与常驻迷你播控条；在「探索发现」按作者、节目或主题搜索，或[按需订阅 RSS](#feeds)。 |
 | **全模态订阅与剪藏** | RSS / Atom / OPML、14+ 社交连接器（X 含书签与长文 / 微博 / 即刻 / 知乎 / Bluesky / Reddit / GitHub / Substack / Mastodon / V2EX / Threads / B 站 / YouTube）、Hacker News 双核精读、Obsidian 本地 Markdown 仓库、三层网页正文抽取与 Jot 风格 `⌥⌘O` 全局静默剪藏。 |
 | **播客与视频精听** | Apple Podcasts / YouTube / B 站 / TED / 本地音视频直拖转写；本机离线（Qwen3-ASR / Cohere，可暂停续转）+ 云端转写 + 社区共享字幕；画面内可点词双语字幕、行内跟读教练条（Shadowing 声纹逐词评分）、自选伴读标签与原生 A4 PDF 导出。 |
 | **电子书与 PDF 精读** | 支持 EPUB / PDF / MOBI / AZW3 / CBZ / TXT / MD；内置 6 本公版书离线可读；PDF「原文 · 对照 · 重排 · 译文」四视图、对象级深色配色（保留原色图片）、无损批注 PDF 增量导出与本地版面模型；EPUB 整章内联双语、声文同步、微信读书、Calibre 与 Kindle / KOReader 无线双向同步。 |
@@ -112,7 +132,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 把分散在网页、社群、博客、播客和本地笔记库的信息，汇总到同一套可检索、可分组的订阅整理台。
 
-- **书店式探索发现**：内置 **201 个乔木精选栏目**、**375+ BestBlogs 免费公众号目录**、**2,010 个博客与通讯源**、**184 档播客和视频节目**、**TED 最新演讲**、**15,362 本 Hacker Books 书目**（离线目录 + 封面详情按需缓存）、**Project Gutenberg** 与 **主题一键订阅包**。
+- **探索发现** 支持按主题浏览乔木精选、微信公众号、独立博客与通讯、播客和视频频道。也可以从 TED 演讲、Hacker Books 和 Project Gutenberg 选下一篇阅读材料。
 - **Pinterest 图库** 打开「探索发现 → Pinterest 图库」，或在「设置 → 社交平台 → Pinterest」点「精选图库」。在搜索框左侧选择 Pinterest，可搜图片、作者或画板。输入 `@用户名` 直接搜作者。清空关键词返回图库。粘贴公开主页或画板链接即可预览和订阅。点击图片放大，左右键翻页。登录后，图库和账号设置会自动读取画板列表。点「导入我的画板」，筛选并勾选，再点「同步所选」。已订阅画板自动跳过。失败项保留勾选。仅公开画板通过订阅源更新。若列表不全，可刷新或粘贴公开链接。退出会清除本机会话和候选列表，保留已订阅的公开源。
 - **14+ 社交连接器与双视图**：支持 X（Cookie 直连 + 官方 API v2、X Article 长文、书签同步与外链归档）、微博、即刻、知乎、Bluesky、Reddit、GitHub、Substack、Mastodon、V2EX、Threads 等；提供三栏精读与纸感卡片流双视图切换，以及防盗链图片/Range 视频代理。
 - **Hacker News 双核精读**：默认自动抽取原文正文，平级切换「讨论速读」（要点/分歧/观点与本机 AI 总结）和「评论区」（进入双语/中文模式自动批量翻译评论）。
@@ -292,7 +312,7 @@ sha256sum -c Sip-*-linux-x86_64.tar.gz.sha256 &&
 
 ### Windows（x86_64）
 
-感谢 [@power3000](https://github.com/power3000) 贡献 Windows 适配与多引擎翻译增强。除直接下载 [GitHub Releases](https://github.com/joeseesun/sip/releases/latest) 中的 `Sip-*-windows-x86_64.zip` 外，也可本地源码构建：
+除直接下载 [GitHub Releases](https://github.com/joeseesun/sip/releases/latest) 中的 `Sip-*-windows-x86_64.zip` 外，也可本地源码构建：
 
 1. **环境要求**：Visual Studio MSVC C++ 构建工具、CMake、Python 3、Rust、`LLVM 18`（设置 `LIBCLANG_PATH` 指向 LLVM 18 `bin` 目录以兼容 `bindgen 0.71.1`），以及 Native Shell（`irm https://nsh.dev/install.ps1 | iex`）。
 2. **准备资源与构建**：
@@ -320,6 +340,25 @@ sha256sum -c Sip-*-linux-x86_64.tar.gz.sha256 &&
 普通构建直接使用仓库内提交的离线资源。如需重建离线引擎或海报样张，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [NOTICE.md](NOTICE.md)。
 
 </details>
+
+<a id="support"></a>
+## 关注与打赏
+
+我是向阳乔木。我在公众号「向阳乔木推荐看」分享 Sip 的用法、AI 工具实测和独立开发笔记。如果 Sip 帮你读完了一篇收藏很久的文章，欢迎给项目点个 Star，或请我喝杯咖啡。
+
+| 关注公众号 | 微信赞赏 |
+| :---: | :---: |
+| <img src="assets/about-wechat-qr.jpg" width="172" alt="微信公众号「向阳乔木推荐看」二维码"> | <img src="assets/about-reward-qr.png" width="172" alt="向阳乔木的微信赞赏码"> |
+| 向阳乔木推荐看 | 支持 Sip 持续开发 |
+
+[博客](https://blog.qiaomu.ai/) · [乔木推荐](https://tuijian.qiaomu.ai/) · [X @vista8](https://x.com/vista8) · [GitHub @joeseesun](https://github.com/joeseesun) · [个人主页](https://qiaomu.ai/)
+
+<a id="thanks"></a>
+## 致谢
+
+- 感谢 [@power3000](https://github.com/power3000) 贡献 Windows 适配和多引擎翻译改进，也感谢[所有贡献者](https://github.com/joeseesun/sip/graphs/contributors)和提交复现步骤、订阅样本的读者。
+- 感谢 [BestBlogs](https://github.com/ginobefun/BestBlogs) 公开维护 OPML 订阅包，感谢 [中文独立博客列表](https://github.com/timqian/chinese-independent-blogs)、[TelaRead](https://telaread.com/discover/blogs) 和持续提供 RSS 的作者们。Sip 从这些目录中筛选订阅地址，文章由各站点提供。
+- [Native Shell](https://github.com/longbridge/nsh) 提供桌面窗口与原生控件，[Foliate.js](https://github.com/johnfactotum/foliate-js) 和 [PDF.js](https://github.com/mozilla/pdf.js) 负责书页渲染，[SubCast](https://github.com/joeseesun/subcast) 提供音视频和转写能力。更多项目与许可见[第三方声明](NOTICE.md)。
 
 ## 参与项目
 
@@ -366,7 +405,7 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 - **Daily Briefing & Speculative Prefetch.** Wake up to a 3+10 magazine briefing with past issues, a podcast-style spoken audio briefing with a persistent mini-player, real-time pictorial playback, optional video briefing export, and 800ms background prefetch so pressing `J` opens the next article and its bilingual preview instantaneously.
 - **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and choose companion tabs for reading and Q&A.
 - **Pinterest** Open Discover → Pinterest gallery or the Featured gallery button in Pinterest settings. Choose Pinterest in the search menu to find Pins, profiles or boards. Enter `@username` to find a creator. Clear the query to return to the gallery. Paste a public profile or board link to preview and subscribe. Sign in from the gallery or social settings to browse personal recommendations and saved boards in a separate Pinterest window. After sign-in, Sip loads the board list. Choose Import my boards in the gallery or settings, select boards, then choose Sync selected. Existing subscriptions are skipped. Failed items stay selected for retry. Only public feeds sync. If boards are missing, refresh or paste a public link. Signing out clears the session and candidates, keeping existing subscriptions.
-- **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 2,010 blogs and newsletters, 184 podcasts and video channels, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⌘O`).
+- **Omnichannel Feeds, Social & Clipper.** Browse blogs, newsletters, WeChat publications, podcasts and video channels in Discover. Paste an [RSS link](#feeds) to preview recent posts. You choose which sources to follow. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⌘O`).
 - **Ebooks & Academic PDFs.** Read EPUB, PDF, MOBI, AZW3, CBZ, TXT, and Markdown offline. PDFs offer four views (Original / Side-by-Side / Reflow / Translated), object-level dark mode preserving RGB images, hover citation previews, lossless annotated PDF export, and an optional 67MB local layout model. EPUBs add chapter-level inline bilingual reading, anchored lookup popovers, Read-Along audio sync, WeRead highlights, Calibre import, and bidirectional Kindle / KOReader sync.
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
@@ -398,9 +437,4 @@ Current and past issues show available Chinese text first. Sip translates missin
 
 **Build from source.** Follow the [commands above](#从源码运行) with **NSH 0.10**, **Rust 1.99.1**, CMake, Python 3, and Xcode Command Line Tools (or MSVC + LLVM 18 on Windows). `subcast-core` and the compressed offline dictionary are bundled directly inside `ext/subcast-core/` and `ext/sip-native/assets/dict/en.sqlite.gz`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [NOTICE.md](NOTICE.md). Sip’s own code is licensed under [AGPL-3.0-only](LICENSE).
 
----
-
-<p align="center">
-  <strong>向阳乔木 · Joe</strong>　微信公众号「向阳乔木推荐看」<br>
-  <a href="https://qiaomu.ai/">个人主页</a> · <a href="https://blog.qiaomu.ai/">博客</a> · <a href="https://tuijian.qiaomu.ai/">乔木推荐</a> · <a href="https://x.com/vista8">X @vista8</a> · <a href="https://github.com/joeseesun">GitHub @joeseesun</a>
-</p>
+[Follow or support Sip](#support) · [Acknowledgments](#thanks) · [Report an issue](https://github.com/joeseesun/sip/issues)
