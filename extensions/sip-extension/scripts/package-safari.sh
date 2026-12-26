@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# [INPUT]: WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
+# [INPUT]: 桌面 ICNS、浏览器图标、WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
 # [OUTPUT]: 宿主和扩展使用同一版本与递增构建号。默认生成未签名测试包。显式公证后重新压缩已装订的应用。
-# [POS]: 仅封装 Safari 宿主和扩展。安装需要单独选择。
+# [POS]: 核对图标后封装 Safari 宿主和扩展。安装需要单独选择。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 
@@ -19,6 +19,19 @@ case "$MODE" in
     ;;
   *) echo "用法：$0 [--build-only|--notarize|--install]" >&2; exit 2 ;;
 esac
+
+# -- 访达使用桌面图标的系统留白，引导窗口使用工具栏原图。 --
+HOST="safari-app/Sip Extension/Sip Extension"
+APP_ICONS="$HOST/Assets.xcassets/AppIcon.appiconset"
+cmp public/icon/128.png "$HOST/Resources/Icon.png"
+ICON_TMP="$(mktemp -d)"
+trap 'rm -rf "$ICON_TMP"' EXIT
+iconutil -c iconset ../../assets/app-icon.icns -o "$ICON_TMP/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+  source_icon="$ICON_TMP/AppIcon.iconset/icon_${size}x${size}"
+  cmp "$source_icon.png" "$APP_ICONS/mac-icon-${size}@1x.png"
+  cmp "$source_icon@2x.png" "$APP_ICONS/mac-icon-${size}@2x.png"
+done
 
 npm run build:safari
 VERSION="$(node -p "require('./package.json').version")"
@@ -47,6 +60,8 @@ for component in "$BUILT_APP" "$APPEX"; do
 done
 
 # -- 验证实际内嵌的脚本和分块，排除只更新网页产物的情况。 --
+cmp public/icon/128.png "$BUILT_APP/Contents/Resources/Icon.png"
+test -s "$BUILT_APP/Contents/Resources/AppIcon.icns"
 RESOURCES="$APPEX/Contents/Resources"
 node scripts/check-manifest.mjs safari "$RESOURCES"
 while IFS= read -r -d '' file; do

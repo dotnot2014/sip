@@ -13,11 +13,11 @@ public/wenkai.woff2: 伴读按需加载桌面同款霞鹜文楷。
 public/wenkai-OFL.txt: 声明文楷版权与再分发许可。
 public/reading-licenses.txt: 随包分发 Markdown 渲染与语法高亮依赖许可。
 public/icon/: 为浏览器提供 16 到 128 像素的橙底歪头猫。
-scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标。只在更新图标时需要 librsvg。
+scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标并同步 Safari 引导图。只在更新图标时需要 librsvg。
 public/yt-hook.js: 从网页播放器向隔离内容脚本转发字幕数据。
 scripts/check-manifest.mjs: 核对固定指南仅随 Chrome 打包。核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
 scripts/package-chrome.mjs: 按固定顺序和时间戳打包 Chrome ZIP。
-scripts/package-safari.sh: 构建 Safari 宿主，比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
+scripts/package-safari.sh: 核对桌面图标、引导图与 Safari 宿主。比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
 scripts/build-chrome-fast.mjs: 基于 esbuild 的 Chrome MV3 增量快构器（热重构 ~12ms），支持 --watch / --if-stale / --check。
 scripts/cdp-client.mjs: 零依赖 CDP WebSocket 客户端（Node 24 原生 WebSocket），供开发守护进程与控制 CLI 共用。
 scripts/chrome-dev.mjs: 常驻隔离 Chromium + 内置 Mock Sip 桥接/夹具服务 + 增量热重载守护进程。
