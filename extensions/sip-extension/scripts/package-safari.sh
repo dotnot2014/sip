@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: 桌面 ICNS、浏览器图标、package.json 的版本和重构建序号、WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
+# [INPUT]: 桌面 ICNS、浏览器图标、package.json 的版本和重构建序号、WXT 的 Safari MV2 产物与随库 Xcode 工程。macOS 15.4 起用 WKWebExtension 测试后台回执。公证模式读取签名环境变量。
 # [OUTPUT]: 宿主和扩展使用同一版本与递增构建号。默认生成未签名测试包。显式公证后重新压缩已装订的应用。
 # [POS]: 核对图标后封装 Safari 宿主和扩展。安装需要单独选择。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -71,6 +71,20 @@ node scripts/check-manifest.mjs safari "$RESOURCES"
 while IFS= read -r -d '' file; do
   cmp "$file" "$RESOURCES/${file#.output/safari-mv2/}"
 done < <(find .output/safari-mv2 -type f ! -name .DS_Store -print0)
+
+# -- 原生后台使用系统解码器。普通网页加载成功不能证明扩展后台已启动。 --
+supports_wk_extension() {
+  local major minor rest
+  IFS=. read -r major minor rest <<< "$1"
+  (( major > 15 || (major == 15 && minor >= 4) ))
+}
+if supports_wk_extension "$(sw_vers -productVersion)" && supports_wk_extension "$(xcrun --sdk macosx --show-sdk-version)"; then
+  xcrun clang -fobjc-arc -mmacosx-version-min=15.4 -framework Cocoa -framework WebKit \
+    tests/safari_background_macos.m -o "$ICON_TMP/safari-background"
+  "$ICON_TMP/safari-background" "$RESOURCES"
+else
+  echo "系统或 SDK 低于 macOS 15.4，跳过 WKWebExtension 通信验证"
+fi
 
 if [[ "$MODE" = --build-only ]]; then
   echo "已生成未签名测试包：$BUILT_APP"

@@ -182,6 +182,8 @@ SIP_EXT_EVIDENCE="$(mktemp -d)" SIP_MV3_E2E_PYTHON="$(command -v python3)" \
 
 ## Safari 宿主
 
+Safari 构建给后台和内容脚本加上 UTF-8 编码标记。macOS 与 SDK 均为 15.4 或更新版本时，打包脚本会在隔离的 WKWebExtension 中加载内嵌资源，检查扩展页能收到后台的设置回执。
+
 同一扩展版本需要重新公证时，递增 `package.json` 中的 `safariBuildRevision`。宿主和插件共用构建号，例如 0.4.1 的第 1 次修订为 401.1。
 
 在装有完整 Xcode 的 Mac 上运行 `npm run package:safari`。默认仅生成未签名的通用应用，路径为 `safari-app/build/Build/Products/Release/Sip Extension.app`。
