@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantStudy 提供两段对话、绘图请求和延迟麦克风回执。
- * [OUTPUT]: 覆盖语义检索、来源回跳和图库菜单。验证上文绘图、历史切回、拒绝跨会话取材和首次允许后自动录音。
+ * [OUTPUT]: 在 macOS 和 Windows 验证原生窗口并截图。覆盖语义检索、来源回跳和图库菜单。验证上文绘图、历史切回、拒绝跨会话取材和首次允许后自动录音。
  * [POS]: 覆盖学习助理的原生输入和请求边界。测试不调用外部模型。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -44,28 +44,30 @@ test("原句进入生图接口，气泡沿用用户短句", async () => {
   expect(app.storage()["assistant.questionCount"]).toBeUndefined();
 });
 
-test("新对话不继承旧主题，恢复历史时找回原草稿", async () => {
-  using app = await open("./AssistantStudy.tsx", options);
-  await app.waitFor("id:ai-composer-input");
-  await app.type("id:ai-composer-input", "先保留");
-  await app.press("id:assistant-new-chat");
-  await app.waitUntil(() => app.storage()["session.switch"] === "main/" && !app.value("id:ai-composer-input"));
-  await app.setViewport(366, 740);
-  fits(app, "new-chat", 366);
-  fits(app, "chat-history", 366);
-  await requestStudy(app, text);
-  await app.wait(100);
-  expect(app.storage()["session.image"]).toBeUndefined();
-  expect(app.value("id:ai-composer-input")).toBe(text);
-  await app.clear("id:ai-composer-input");
-  expect(app.value("id:ai-composer-input")).toBe("");
-  await app.press("id:assistant-chat-history");
-  await app.waitFor("id:assistant-session-main");
-  await shot(app, "session-history");
-  await app.press("id:assistant-session-main");
-  await app.waitUntil(() => app.value("id:ai-composer-input") === "先保留");
-  expect(app.texts().join("")).toContain("算法筛选了极端样本");
-});
+for (const platform of ["macos", "windows"] as const) {
+  test(platform + " 新对话不继承旧主题，恢复历史时找回原草稿", async () => {
+    using app = await open("./AssistantStudy.tsx", { ...options, platform });
+    await app.waitFor("id:ai-composer-input");
+    await app.type("id:ai-composer-input", "先保留");
+    await app.press("id:assistant-new-chat");
+    await app.waitUntil(() => app.storage()["session.switch"] === "main/" && !app.value("id:ai-composer-input"));
+    await app.setViewport(366, 740);
+    fits(app, "new-chat", 366);
+    fits(app, "chat-history", 366);
+    await requestStudy(app, text);
+    await app.wait(100);
+    expect(app.storage()["session.image"]).toBeUndefined();
+    expect(app.value("id:ai-composer-input")).toBe(text);
+    await app.clear("id:ai-composer-input");
+    expect(app.value("id:ai-composer-input")).toBe("");
+    await app.press("id:assistant-chat-history");
+    await app.waitFor("id:assistant-session-main");
+    await shot(app, "session-history-" + platform);
+    await app.press("id:assistant-session-main");
+    await app.waitUntil(() => app.value("id:ai-composer-input") === "先保留");
+    expect(app.texts().join("")).toContain("算法筛选了极端样本");
+  });
+}
 
 test("首次授权回执自动衔接录音，点击完成只转写到草稿", async () => {
   using app = await open("./AssistantStudy.tsx", { ...options, storage: { "voice.mode": "late-open" } });

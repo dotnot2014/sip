@@ -1,5 +1,5 @@
 //! [INPUT]: 独立书库、本地监听器和 HTTP 客户端。
-//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。核对已选正文和指定练习的能力与失效回执。
+//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。核对已选正文、离线同步、流式问答和快捷指令权限。
 //! [POS]: 只在测试构建中装载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;

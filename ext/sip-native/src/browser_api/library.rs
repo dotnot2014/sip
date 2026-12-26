@@ -1,5 +1,5 @@
 //! [INPUT]: 剪藏、笔记、媒体与本地检索。
-//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开剪藏或网页划线练习。转写启动失败返回错误。提供问答、文件导入与导出。
+//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开剪藏。转写启动失败返回错误。提供问答、文件导入与导出。
 //! [POS]: 浏览器的书库操作。复用桌面端的内容入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::query_param;

@@ -39,11 +39,11 @@
 
 ### 用学习助理回到原句练习，顺着兴趣继续读
 
-- **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，抽题时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
-- **抽一道题**。在「学习助理」输入「考考我」，从已有划线里抽题。题卡出现在最新的对话下方。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。填错百分比时能看到相差几个百分点，点「再试一次」不改变复习时间。
+- **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，复习时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
+- **复习原句**。在学习助理的「今日建议」里遇到复习卡时，可以回顾之前保存的划线。题卡出现在最新的对话下方。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。填错百分比时能看到相差几个百分点，点「再试一次」不改变复习时间。
 - **再想一步**。填对 60% 后，助理会追问它的基数。写下自己的理解，点「帮我看看」，也可以留空直接「换个场景」。原句在本地正文里能唯一定位时，点回答旁的「看前后文」核对依据。
 - **带着问题读**。输入「今日建议」，助理从文章、剪藏和 Markdown 笔记中挑一句原文。刚导入本地笔记时，即使还没填写偏好，也能从完整的句子开始读。遇到百分比、因果、限制、比较、适用条件或并列作用，会给一个具体问题。点「从这段读起」直达高亮处。只有摘要时可以打开全文。
-- **有五分钟就读一段**。输入「我只有五分钟」，从书库选一条内容。时间不够读完时，优先挑有原句、可续读或符合兴趣的内容。点「从这段读起」直接看到上下文。试读六本内置书时，助理也会给出开篇问题。限时选读和划线抽题都不要求配置模型。
+- **有五分钟就读一段**。输入「我只有五分钟」，从书库选一条内容。时间不够读完时，优先挑有原句、可续读或符合兴趣的内容。点「从这段读起」直接看到上下文。试读六本内置书时，助理也会给出开篇问题。限时选读无需配置模型。
 - **接着聊**。看到浅色的下一句建议，按 Tab 填入，改好再发送。直接输入会放弃建议。在助理头像旁可切换同伴、修改名字、选择本地头像，或单独调整每位助理的回复篇幅与语气。
 - **顺着原句追问**。已连接模型时，点「顺着聊聊」。提问时原句会留在问题上方。助理用界面语言简短回答，再留一个值得核对的问题。点回答下方的「回到原文」查看上下文。输入框里没发出的草稿会保留。
 - **中断后接着问**。停止回答或网络中断后，已显示的文字留在当前会话里。点「重新回答」带上原句或作答再问一次。普通问题可以放回输入框编辑。如果框里已有草稿，可直接复制原问题。
@@ -351,7 +351,7 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Follow an idea into another article.** Choose **More like this** on an article in your daily suggestion or five-minute pick. When another unread article shares a topic with that sentence, Sip shows the next passage and its source below the original card. Select the passage to read it in context.
 
-**Try a short study session.** Choose **Quiz me** on a saved highlight in your notebook to practise that exact passage. The card appears after the latest message. In Learning Assistant, type “Quiz me” for a random highlight, “I have five minutes” for one reading suggestion, or “Find a counterpoint” to compare two passages. Tab fills a suggested follow-up for editing before you send it. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
+**Try a short study session.** In Learning Assistant, type “I have five minutes” for one reading suggestion, or “Find a counterpoint” to compare two passages. Tab fills a suggested follow-up for editing before you send it. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. Both actions work without a chat model. On a daily review card, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
 
 **Go one step deeper.** If you miss a percentage, Sip shows the gap in percentage points. **Try again** keeps your review date. After a match, explain the baseline or choose **New example**. Where the original passage has an unambiguous match, choose **Show context** to read the nearby lines used in the answer.
 
