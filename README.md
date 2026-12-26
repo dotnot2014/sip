@@ -11,7 +11,7 @@
 </p>
 <p align="center">
   <a href="https://sip.qiaomu.ai/"><strong>官网 · Website</strong></a>　·　
-  <!-- sip:version --><a href="https://github.com/joeseesun/sip/releases/tag/v0.5.5">v0.5.5</a><!-- /sip:version -->　·　
+  <!-- sip:version --><a href="https://github.com/joeseesun/sip/releases/tag/v0.5.6">v0.5.6</a><!-- /sip:version -->　·　
   <a href="#features">核心能力</a>　·　
   <a href="#tour">功能导览</a>　·　
   <a href="#english">English</a>　·　
@@ -20,8 +20,8 @@
 </p>
 <p align="center">
   <strong>下载 · Download</strong>　
-  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-arm64.dmg"><strong>macOS Apple Silicon ↓</strong></a>　·　
-  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-x86_64.dmg"><strong>macOS Intel ↓</strong></a>　·　
+  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-arm64.dmg"><strong>macOS Apple Silicon ↓</strong></a>　·　
+  <a href="https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-x86_64.dmg"><strong>macOS Intel ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#windows"><strong>Windows x64 ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#linux"><strong>Linux x64 预览版 ↓</strong></a>　·　
   <a href="https://sip.qiaomu.ai/download/#homebrew"><strong>Homebrew</strong></a>
@@ -33,7 +33,7 @@
 
 <!-- sip:notes -->
 
-[更新记录 · Release notes · v0.5.5](https://github.com/joeseesun/sip/releases/tag/v0.5.5) · [安装包校验 · SHA-256](https://github.com/joeseesun/sip/releases/tag/v0.5.5)
+[更新记录 · Release notes · v0.5.6](https://github.com/joeseesun/sip/releases/tag/v0.5.6) · [安装包校验 · SHA-256](https://github.com/joeseesun/sip/releases/tag/v0.5.6)
 
 <!-- /sip:notes -->
 
@@ -190,12 +190,12 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 brew install --cask joeseesun/tap/sip
 ```
 
-- **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
+- **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
 - **Windows（x86_64）**：前往 [Windows 下载页](https://sip.qiaomu.ai/download/#windows) 核对 SHA-256 并下载 `Sip-*-windows-x86_64.zip`，退出旧版后将整个压缩包解压到新目录，打开 `Sip.exe`。自 0.4.7 起可在「设置 → 关于与更新」手动检查新版。
 - **Linux x64 预览版**　[下载 tar.gz 并核对 SHA-256](https://sip.qiaomu.ai/download/#linux)。在 Ubuntu 24.04 x64 上验证了启动和剪藏接口。需要 GTK 4 和 WebKitGTK 6.0。解压后进入 `Sip` 目录执行 `./Sip`。Windows 和 Linux 用户请手动下载新版本。macOS 专属的讲解视频渲染等功能在其他系统上不可用。
 <!-- sip:appimage -->
 
-- **Linux x64 AppImage** · [下载 · Download](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-0.5.5-linux-x86_64.AppImage) · [SHA-256](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-0.5.5-linux-x86_64.AppImage.sha256)
+- **Linux x64 AppImage** · [下载 · Download](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-0.5.6-linux-x86_64.AppImage) · [SHA-256](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-0.5.6-linux-x86_64.AppImage.sha256)
 
 <!-- /sip:appimage -->
 - **零配置上手**：首次打开即可在「今日细品」体验离线 **「初见细品」** 30 秒高光示例，或在「电子书架」离线阅读随附的 **6 本公版书**（无需配置 AI Key）。需要离线语音转写时再按需下载模型。
@@ -331,7 +331,7 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 ## English
 
-**Sip brings RSS, podcasts, videos, social feeds, local Markdown folders, and ebooks onto one native desktop reading desk.** [Visit the website](https://sip.qiaomu.ai/) or download the notarized macOS DMG for [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-arm64.dmg) (macOS 14+) or [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.5/Sip-macos-x86_64.dmg), or grab the latest **Windows x86_64** build from [GitHub Releases](https://github.com/joeseesun/sip/releases/latest). Drag Sip to Applications on Mac. All six bundled starter books work offline with no AI key required.
+**Sip brings RSS, podcasts, videos, social feeds, local Markdown folders, and ebooks onto one native desktop reading desk.** [Visit the website](https://sip.qiaomu.ai/) or download the notarized macOS DMG for [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-arm64.dmg) (macOS 14+) or [Intel](https://github.com/joeseesun/sip/releases/download/v0.5.6/Sip-macos-x86_64.dmg), or grab the latest **Windows x86_64** build from [GitHub Releases](https://github.com/joeseesun/sip/releases/latest). Drag Sip to Applications on Mac. All six bundled starter books work offline with no AI key required.
 
 **Install.** On macOS 14+, run `brew install --cask joeseesun/tap/sip`. For [Windows x64](https://sip.qiaomu.ai/en/download/#windows) and [Ubuntu 24.04 x64 preview](https://sip.qiaomu.ai/en/download/#linux), verify SHA-256 and extract the archive. Run `Sip.exe` or `./Sip`. Download updates manually on these platforms. Since v0.4.7, Windows users can check for a new ZIP in Settings. Quit Sip and extract the entire archive to a new folder before launching the updated executable.
 
