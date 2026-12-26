@@ -16,7 +16,10 @@ T=.claude/skills/merge-upstream/scripts/merge_tools.py
 ```
 
 - `git status --short` 有未提交改动时，先看清是什么，单独提交（说明是本地改动），不要和合并混在一起。
-- 确保有官方远程：`git remote add upstream https://github.com/joeseesun/sip.git 2>/dev/null; git fetch upstream --tags`。
+- 确保有官方远程：`git remote add upstream https://github.com/joeseesun/sip.git 2>/dev/null; git fetch origin; git fetch upstream --tags`。
+- 本地 `main` 落后 `origin/main` 时先 `git merge --ff-only origin/main`（用户可能在别的机器推过本地改动）。
+- **停掉正在运行的开发版**（`bash scripts/dev.sh` 起的 `nsh run`）：只停自己启动的后台任务；`/Applications/Sip.app` 由安装脚本负责退出。
+- **磁盘空间**：`df -h /System/Volumes/Data`。一次「check + 全量测试 + Release 打包」需要约 **25 GB**；可用不足 25 GB 时，先删可重建的编译缓存再开工：`target/debug`（开发/测试产物，10–15 GB）、`ext/sip-native/target`（check 产物，约 8 GB）、`ext/sip-cli/target`。不要删 `target/runner`、`target/describe`、`.nsh`（打包复用），也不要碰项目外的文件。测试跑完、打包前再看一次，空间紧就再删 `target/debug` 和 `ext/sip-native/target`。
 
 ## 1. 摸清两边各改了什么
 
@@ -35,13 +38,18 @@ git diff --stat $MB HEAD                             # 本地改了哪些文件
 ## 2. 合并
 
 ```bash
+C=<scratchpad>/sip-conflicts.txt                                  # 用会话 scratchpad，不用 /tmp
 git merge --no-ff --no-commit upstream/main
-git diff --name-only --diff-filter=U > /tmp/sip-conflicts.txt   # 或放到 scratchpad
-git checkout --conflict=diff3 $(cat /tmp/sip-conflicts.txt)    # 三方对比，看得到 base
-python3 $T headers $(cat /tmp/sip-conflicts.txt)                 # 自动合文件头冲突
+git diff --name-only --diff-filter=U > $C
+git checkout --conflict=diff3 $(cat $C)                          # 三方对比，看得到 base
+python3 $T headers $(cat $C)                                     # 自动合文件头冲突
 python3 $T maps GEMINI.md src/GEMINI.md src/components/AGENTS.md # 模块地图（有冲突时）
-python3 $T left $(cat /tmp/sip-conflicts.txt)                    # 剩余冲突
+python3 $T left $(cat $C)                                        # 剩余冲突
 ```
+
+`pick` 的 `{"text": ...}` 里换行必须是真换行。用 Python 生成命令时用 `shlex.quote(json.dumps(...))`，**不要用 `repr()`**，否则文件里会写进字面的 `\n`（上次 `updater.ts`、`web_clipper.rs` 文件头就出过这个错）。处理完用 `grep -n '\\n \* \[' 文件` 复查。
+
+文件头冲突（`[INPUT]/[OUTPUT]/[POS]`）的做法：以官方新文本为底，把本地新增的那句说明和 exports 名补进去。
 
 逐个看剩余冲突块（`awk '/^<<<<<<< /{p=1} p{print FNR": "$0} /^>>>>>>> /{p=0}' 文件`），用
 `python3 $T pick <文件> '["ot","theirs",{"text":"..."}]'` 按块处理。原则：
@@ -56,10 +64,24 @@ python3 $T left $(cat /tmp/sip-conflicts.txt)                    # 剩余冲突
 清完后：
 
 ```bash
-git grep -n -E "^(<<<<<<<|>>>>>>>) " -- .         # 必须为空
-python3 $T dupcheck $(cat /tmp/sip-conflicts.txt)   # 文件头不能有重复拼接
+git grep -n -E "^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|) " -- .   # 必须为空
+python3 $T dupcheck $(cat $C)                              # 文件头不能有重复拼接
 git add -A
 ```
+
+然后按文末「已知本地改动」表逐项 `grep` 关键符号，确认都还在；自动合并（无冲突）的文件也要核对。
+
+### NSH 版本
+
+官方可能升级 NSH。打包前 `install-local.sh` 会要求本机 `nsh --version` 与 `ext/sip-native/Cargo.toml` 里 `nsh-core = "=X.Y.Z"` 完全一致：
+
+```bash
+grep '^nsh-core' ext/sip-native/Cargo.toml; nsh --version
+# 不一致时用官方安装脚本升级到同一版本（装到 ~/.nsh，链接 ~/.local/bin/nsh）：
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=vX.Y.Z sh
+```
+
+用户第一次装 NSH 时同意过这个官方脚本；升级前在汇报里说明版本变化。NSH 升级后旧的 `target/debug` 全部作废，可直接删掉腾空间。
 
 ## 3. 检查与测试
 
@@ -70,7 +92,13 @@ SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test > 日志 2>
 
 （全量约 5 分钟，放后台跑；`nsh test` 只接受一个路径参数，单测逐个文件跑。）
 
-- 失败项要分清：官方原本就失败的（如 `cards::tests::rss_xhs_generate_isolates_cache_keys_by_target_count_and_inherits_setting`）可忽略，必要时用 `git stash` / 官方版本对照确认。
+- 先 `bash scripts/prepare.sh` 再跑 check/test。全量测试连编译约 10 分钟，必须后台跑。
+- 日志里出现 `No space left on device` 不是代码问题：按第 0 步删缓存后重跑。
+- 测试名里带 failed / denied 的（如 `AssistantVoice.test.tsx › 录音失败可直接继续打字 failed`）是用例名，前面是 ✓ 就是通过；只看 `✗` 开头的行和最后的 `N tests: … failed`。
+- 失败项要分清：对失败测试所在文件跑 `git diff --stat upstream/main -- 文件`，**与官方无差异**的视为官方原有问题，汇报时如实说明「没在官方原版上复跑」。已见过的官方原有失败：
+  - `cards::tests::rss_xhs_generate_isolates_cache_keys_by_target_count_and_inherits_setting`
+  - `http_client::tests::invalidation_clears_cached_client`（全局状态，并行测试时偶发）
+  - `web_clipper::images::tests::offline_original_or_thumbnail_does_not_reopen_the_network`（tokio 运行时在异步上下文释放）
 - 合并引入的失败要修。若官方测试与本地刻意的行为冲突（例如本地把短句合并成段朗读），保留本地行为，改测试预期并在测试里注明「本地改动」。
 
 ## 4. 提交并重装
@@ -83,6 +111,8 @@ defaults read /Applications/Sip.app/Contents/Info.plist CFBundleShortVersionStri
 
 `--verify-symbol` 用本地独有的路由，可证明装上的是带本地改动的新包。禁止手敲 `nsh package` + `ditto`。
 
+Release 打包约 10–15 分钟，放后台跑并把输出写进 scratchpad 日志；完成后核对日志里的「✓ 命中」「已安装并启动」、`CFBundleShortVersionString` / `CFBundleVersion`、`pgrep -fl /Applications/Sip.app/Contents/MacOS/Sip`，再看一眼 `df -h` 剩余空间。
+
 **不要自动推送**。汇报后问用户是否推送：`git push origin HEAD:main local/read-aloud-clip`。
 
 ## 5. 汇报（中文）
@@ -91,6 +121,7 @@ defaults read /Applications/Sip.app/Contents/Info.plist CFBundleShortVersionStri
 - 本地改动逐项确认仍在。
 - 与官方重叠处各自怎么取舍、对用户有什么可见影响。
 - 测试结果（通过/失败数，失败项是否原本就有），已装版本号。
+- 环境变化：NSH 是否升级、删了哪些编译缓存、当前磁盘剩余。
 - 建议用户手动试的点；最后问是否推送到 GitHub。
 
 ## 已知本地改动（合并后逐项核对，新增本地改动时更新此表）
