@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantStudyChecks 保存图鉴与奖励截图。用旧版自动检查偏好验证新版本只接受手动操作。depends on expect, open, test from "nsh/test"
- * [OUTPUT]: 在 macOS 和 Windows 验证原生窗口并截图。核对四种挑战进度、前后台切换、新图标提示队列、稍后、选用与重试。校验窄窗设置搜索和双击查词的键盘路径与落点。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
+ * [OUTPUT]: 区分前台补查与手动刷新。在 macOS 和 Windows 验证原生窗口并截图。核对四种挑战进度、前后台切换、新图标提示队列、稍后、选用与重试。校验窄窗设置搜索和双击查词的键盘路径与落点。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
  * [POS]: Regression suite for redesigned Sip Settings architecture & large model catalog UX
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -354,7 +354,7 @@ for (const platform of ["macos", "windows"] as const) {
 }
 
 test("图标图鉴 · 回到前台补查，切到后台保留提示，稍后不改图标", async () => {
-  using app = await open("./SettingsRedesign.tsx", { platform:"macos", locale:"zh-CN", width:1180, height:800 });
+  using app = await open("./SettingsRedesign.tsx", { platform:"macos", locale:"zh-CN", width:1180, height:800, storage: { "fixture.iconLifecycle": "1" } });
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-search-input");
   await app.type("id:settings-search-input", "图标");

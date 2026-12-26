@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 用合成多款图标解锁与首次切换失败回执和模拟持久化验证选图。记录本机工具调用次数，不运行任何 CLI。真实启动接口与内存中模拟的本机 Agent（Claude Code 3 档 / OpenCode 30 档）及设置持久化。
+ * [INPUT]: 固定简体中文。区分手动刷新和前台补查。用合成多款图标解锁与首次切换失败回执和模拟持久化验证选图。记录本机工具调用次数，不运行任何 CLI。真实启动接口与内存中模拟的本机 Agent（Claude Code 3 档 / OpenCode 30 档）及设置持久化。
  * [OUTPUT]: 为 SettingsRedesign.test.tsx 提供隔离的设置中心测试窗口。
  * [POS]: 验证大量模型折叠搜索、场景路由搜索与设置左栏全局搜索跳转。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -7,6 +7,8 @@
 import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi, type AppIconId } from "../src/api/client";
+import { setAppUiLanguage } from "../src/store/appStore";
+import { pendingIcon } from "../src/store/appIcons";
 import { SipShell } from "../src/components/SipShell";
 import type { LocalAgentInfo, UnifiedSettings } from "../src/types";
 
@@ -56,7 +58,15 @@ let chosenIcon: AppIconId = "orange";
 let iconChecks = 0;
 let strawAttempts = 0;
 sipApi.appIcons = async action => {
-  if (action === "collection") iconChecks++;
+  // 启动时也会静默读取图鉴。只让指定的刷新推进合成进度。
+  const previous = iconChecks;
+  if (action === "collection") {
+    if (await Storage.getItem("fixture.iconLifecycle")) iconChecks++;
+    else if (pendingIcon()) {
+      if (chosenIcon === "classic") iconChecks = 2;
+      else if (chosenIcon === "apricot") iconChecks = 3;
+    }
+  }
   if (action !== "collection" && action !== "restore") {
     if (action === "straw" && iconChecks >= 3) {
       if (++strawAttempts === 1) throw new Error("switch failed");
@@ -68,7 +78,7 @@ sipApi.appIcons = async action => {
   return {
     selected: chosenIcon,
     colors: ["rose"], tracks: [300, 129, 0], today: true,
-    newly: action !== "collection" ? [] : iconChecks === 2 ? ["apricot"] : iconChecks === 3 ? ["porcelain", "straw"] : [],
+    newly: previous === iconChecks ? [] : iconChecks === 2 ? ["apricot"] : iconChecks === 3 ? ["porcelain", "straw"] : [],
     items: [
       { id: "apricot", value: iconChecks >= 2 ? 3 : 2, goal: 3, unlocked: iconChecks >= 2 },
       { id: "porcelain", value: iconChecks >= 3 ? 5 : 1, goal: 5, unlocked: iconChecks >= 3 },
@@ -157,6 +167,7 @@ sipApi.runAgentUpdate = async (kind) => {
 };
 sipApi.getAgentPoolStatus = async () => ({ pools: [], maxConcurrency: 3 });
 
+void setAppUiLanguage("zh-CN");
 mount(() => (
   <Window id="main" title="Sip" defaultSize={{ width: 1380, height: 860 }} titleBar={{ style: "hidden", height: 36 }}>
     <SipShell />
