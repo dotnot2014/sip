@@ -1,9 +1,11 @@
 /**
  * [INPUT]: WXT 根据目标浏览器选取入口。package.json 提供扩展版本。
- * [OUTPUT]: 按浏览器声明权限、命令、弹窗、图标倍率、网页可访问脚本和文楷字体。
+ * [OUTPUT]: 为 Safari 非模块脚本标明 UTF-8 编码。按浏览器声明权限、命令、弹窗、图标倍率、网页可访问脚本和文楷字体。
  * [POS]: Chrome 使用侧边栏。Safari 交给 WXT 转换为 MV2。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { defineConfig } from "wxt";
 
 const toolbarIcons = Object.fromEntries(
@@ -12,6 +14,22 @@ const toolbarIcons = Object.fromEntries(
 
 export default defineConfig({
   srcDir: "src",
+  hooks: {
+    // -- Safari 的生成式后台页面没有 charset。用 BOM 阻止本地编码误判。 --
+    async "build:done"({ config }, { manifest }) {
+      if (config.browser !== "safari" || manifest.manifest_version !== 2) return;
+      const background = manifest.background as { scripts?: string[] } | undefined;
+      const scripts = new Set([
+        ...(background?.scripts ?? []),
+        ...(manifest.content_scripts ?? []).flatMap(entry => entry.js ?? []),
+      ]);
+      for (const file of scripts) {
+        const target = join(config.outDir, file);
+        const source = await readFile(target, "utf8");
+        if (!source.startsWith("\uFEFF")) await writeFile(target, "\uFEFF" + source);
+      }
+    },
+  },
   vite: () =>
     process.env.SIP_EXT_FAST === "1"
       ? {

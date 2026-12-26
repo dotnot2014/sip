@@ -1,6 +1,6 @@
 """
 [INPUT]: 已构建的 Safari 网页产物和 Playwright WebKit。模拟两个浏览器窗口。
-[OUTPUT]: 核对跨页切换、草稿、跨窗口隔离、剪藏目标及独立窗口入口。
+[OUTPUT]: 核对 256px 窄窗、系统组合键、方向键导航、跨页切换、草稿、跨窗口隔离、剪藏目标及独立窗口入口。
 [POS]: 只用内存网页和模拟的浏览器接口，不访问用户账户或外网。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -23,6 +23,11 @@ window.pageFor = id => ({
   text: '这是独立窗口合成文章。' + id,
 });
 window.browser = {
+  commands: {getAll: async () => [
+    {name:"toggle-bilingual",shortcut:"Alt+Shift+T"},
+    {name:"clip-page",shortcut:"Alt+Shift+S"},
+    {name:"open-companion",shortcut:"Alt+Shift+B"},
+  ]},
   windows: {onRemoved:{addListener: cb => { onRemoved = cb; }}},
   tabs: {
     query: async q => { queries.push(q); return [pageFor(q.windowId === 8 || q.currentWindow ? active : 500)]; },
@@ -83,7 +88,16 @@ def verify(page, evidence):
     page.goto("https://sip.invalid/popup.html")
     button = page.locator("#btn-companion-window")
     expect(button).to_be_visible()
-    for width, scheme in [(320, "light"), (360, "dark"), (436, "light"), (540, "dark")]:
+    expect(page.locator("#btn-companion .mr-kbd")).to_have_text("⌥⇧B")
+    expect(page.locator(".hero .btn-kbd")).to_have_text("⌥⇧T")
+    page.keyboard.press("ArrowUp")
+    expect(button).to_be_focused()
+    page.keyboard.press("ArrowUp")
+    expect(page.locator("#btn-companion")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(button).to_be_focused()
+    page.evaluate("document.activeElement.blur()")
+    for width, scheme in [(256, "light"), (320, "light"), (360, "dark"), (376, "light"), (436, "light"), (540, "dark")]:
         page.set_viewport_size({"width": width, "height": 760})
         page.emulate_media(color_scheme=scheme)
         assert page.evaluate("document.body.scrollWidth === innerWidth && document.body.offsetWidth === innerWidth")
@@ -91,7 +105,7 @@ def verify(page, evidence):
         assert content and abs(content["width"] - width) < 1
         bounds = page.locator(".hero").bounding_box()
         assert bounds and abs(bounds["x"] * 2 + bounds["width"] - width) < 1
-        assert page.evaluate("""[...document.querySelectorAll('.menu-row,.safari-account button,.pref-row-sel,.hero')]
+        assert page.evaluate("""[...document.querySelectorAll('.menu-row,.mr-label,.safari-account button,.pref-row-sel,.hero,.hero > .btn-pri')]
           .every(el => el.scrollWidth <= el.clientWidth + 1)""")
         if evidence:
             page.mouse.move(1, 1)

@@ -1,6 +1,6 @@
 /*
 [INPUT]: Safari 扩展协议启用 sip-safari。基础样式提供主题色和交互状态。
-[OUTPUT]: 弹窗宽度跟随宿主。阅读操作优先，连接和账号入口置底。
+[OUTPUT]: 弹窗以 376px 申请宽度。受限时随宿主收缩。阅读操作优先，连接和账号入口置底。
 [POS]: 只调整 Safari 弹窗。Chrome 沿用原工具栏宽度。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 */
@@ -28,8 +28,10 @@
   }
 }
 .sip-safari body {
-  width: 100%;
-  min-width: min(360px, 100vw);
+  /* -- Safari 先读内容的固有宽度。百分比单独使用时窗口会缩至 256px。 -- */
+  width: 376px;
+  min-width: 100%;
+  max-width: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
 }
 .sip-safari .wrap { padding: 14px clamp(12px, 4vw, 22px) 10px; gap: 10px; }
@@ -43,6 +45,10 @@
 .sip-safari .icon-btn { width: 30px; height: 30px; color: var(--muted); }
 .sip-safari .icon-btn svg { width: 17px; height: 17px; }
 .sip-safari .hero { gap: 6px; }
+.sip-safari :is(.hero,.menu-list) button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
 .sip-safari .hero > .btn-pri {
   height: 44px;
   gap: 9px;
@@ -61,7 +67,7 @@
   padding: 0 5px;
   border-radius: 5px;
 }
-.sip-safari .btn-kbd { right: 13px; background: #ffffff29; opacity: 1; }
+.sip-safari .btn-kbd { position: static; margin-left: auto; flex-shrink: 0; background: #ffffff29; opacity: 1; }
 .sip-safari .mr-kbd { color: var(--muted); background: var(--surface); }
 .sip-safari .menu-list { padding: 5px 0 0; margin-top: -4px; gap: 0; }
 .sip-safari .menu-row { height: 39px; padding: 0 10px; font-size: 13.5px; }
@@ -113,6 +119,13 @@
   .sip-safari .pref-row-sel { padding-inline: 3px; gap: 2px; }
   .safari-account { gap: 2px; }
   .safari-account button { padding-inline: 4px; }
+}
+@media (max-width: 299px) {
+  .sip-safari .menu-row .mr-kbd, .sip-safari .btn-kbd { display: none; }
+  .sip-safari .header-actions { gap: 0; }
+  .sip-safari .site-host { font-size: 13px; }
+  .sip-safari .hero > .btn-pri { justify-content: center; padding-inline: 6px; }
+  .sip-safari .safari-account button { gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sip-safari *, .sip-safari *::after { transition: none; animation: none; }
