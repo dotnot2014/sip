@@ -1,6 +1,6 @@
 /**
  * [INPUT]: nsh/test、Bilingual.tsx、文章分段和分批翻译函数。
- * [OUTPUT]: 验证长文、漏译重试、预取缓存与切换后迟到的请求。
+ * [OUTPUT]: 验证剪藏相邻图片、长文、漏译重试、预取缓存与切换后迟到的请求。
  * [POS]: 纯函数与阅读窗口均使用合成段落，禁止联网翻译。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -148,6 +148,22 @@ test("已有部分译文时，剩余段落失败不误报全篇未能获取译�
   await app.waitFor("text:有 1 段未获得译文，请重试");
   expect(app.shows("text:未能获取双语译文，请检查网络代理或 AI 模型配置")).toBe(false);
   await app.waitFor("text:请求 long/48,long/48,long/1,partial/1,partial/1 完毕");
+});
+
+test("clipped images can share a line with another image or a caption link", () => {
+  const url = "https://example.org/" + "a".repeat(180) + "(large).png";
+  const image = `![cover](${url})`;
+  const caption = `${image}[Read the full article](${url})`;
+  const md = [image, image + image, caption].join("\n\n");
+
+  expect(isPredominantlyForeignArticle(md, "", "markdown")).toBe(true);
+  const { blocks, translatableTexts } = extractTranslatableBlocks(md, "markdown");
+  expect(blocks.map((block) => block.rawHtml)).toEqual([image, image + image, caption]);
+  expect(translatableTexts).toEqual(["Read the full article"]);
+  for (const prefix of ["![cover]", "[title]"]) {
+    const incomplete = `${prefix}(${url}`;
+    expect(stripMarkdownToPlain(incomplete)).toBe(incomplete);
+  }
 });
 
 test("markdown clippings extract paragraphs and bullets cleanly while skipping images, code, and tables", () => {

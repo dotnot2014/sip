@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SettingsView 请求原位编辑侧栏。SettingsJump 接收设置卡片位置。SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, navigateSettings, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, settingsSubTab, sipSettings, updateSipTypography), SettingsSegmentedTabs, SettingsSwitchRow, SipSegmentedControl, Icons
+ * [INPUT]: SettingsIconShelf 提供图标选择。SettingsView 请求原位编辑侧栏。SettingsJump 接收设置卡片位置。SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, navigateSettings, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, settingsSubTab, sipSettings, updateSipTypography), SettingsSegmentedTabs, SettingsSwitchRow, SipSegmentedControl, Icons
  * [OUTPUT]: exports SettingsAppearanceSection with 2 segmented sub-tabs (主题与字体 / 侧栏与列表) managing 5 four-character themes, Light/Dark/System mode, collapsible UI fonts, compact interface language, grouped sidebar module toggles, and stream list density segmented control + preview
  * [POS]: Mounted as Settings › 外观与界面 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -32,6 +32,7 @@ import {
 import { getSipTheme, SIP_ACCENT, SIP_THEMES, type SipThemeId } from "../utils/tokens";
 import { Check, Globe, Ico, LayoutList, Monitor, Moon, Palette, SlidersHorizontal, Sun } from "./Icons";
 import { SettingsSegmentedTabs, SettingsSwitchRow } from "./SettingsPrimitives";
+import { SettingsIconShelf } from "./SettingsIconShelf";
 import { SettingsUiFontCard } from "./SettingsUiFontCard";
 import { SipSegmentedControl } from "./SipChrome";
 
@@ -602,6 +603,7 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
       </View>
 
       {/* Interface Typography Card */}
+      <SettingsIconShelf />
       <SettingsUiFontCard />
 
       {/* Interface Language Card (compact) */}

@@ -1,16 +1,16 @@
 /**
- * [INPUT]: depends on nsh primitives (Animated, AnimatedValue, Canvas, Image, cleanup, effect, reduceMotion, View) and bundled assets/sip-logo.png
+ * [INPUT]: depends on nsh primitives (Animated, AnimatedValue, Canvas, Image, cleanup, effect, reduceMotion, View) and appIcons.activeMark
  * [OUTPUT]: exports SipBrewLogo (official brand mark), SipSpinner (60fps native media/action loader), SipWorkingDot (calm pulsing halo for active AI tabs/pills), SipLiveEq playback indicator, and 60fps editorial breathing skeletons (SipArticleSkeleton, SipListSkeleton)
  * [POS]: Signature brand visual identity and calm editorial motion layer across Sip (细品)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Animated, AnimatedValue, Canvas, cleanup, effect, Image, reduceMotion, View } from "nsh";
-import sipLogoAsset from "../../assets/sip-logo.png";
+import { activeMark } from "../store/appIcons";
 import { SIP_ACCENT } from "../utils/tokens";
 
 /**
  * Official Sip (细品) Brand Mark:
- * 橙色圆角底上的白橙折带 S。
+ * 跟随本机选择的应用图标。
  */
 export function SipBrewLogo(props: { size?: number }) {
   const sz = props.size ?? 26;
@@ -20,7 +20,7 @@ export function SipBrewLogo(props: { size?: number }) {
       style={{ width: sz, height: sz }}
     >
       <Image
-        src={sipLogoAsset}
+        src={activeMark()}
         style={{ width: sz, height: sz }}
       />
     </View>

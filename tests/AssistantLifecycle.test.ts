@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理状态仓库与可控制完成顺序的本地 RPC 替身。
- * [OUTPUT]: 编写草稿时取消在途自动提醒。取消迟到预测。验证两段对读的引文与出处顺序、中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
+ * [OUTPUT]: 验证清空等待生图写入。编写草稿时取消在途自动提醒。取消迟到预测。验证两段对读的引文与出处顺序、中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
  * [POS]: 助理状态的并发回归。无需模型或真实用户数据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { assistantReplyPreview } from "../src/utils/assistantNextStep";
 import { sipApi } from "../src/api/client";
 import {
   actOnAssistantNextStep,
+  appendAssistantLocalTurn,
   activeAssistantPersona,
   askLearningAssistant,
   assistantStreamText,
@@ -49,9 +50,11 @@ function msg(id: string, role: AssistantMessage["role"] = "assistant", unread = 
 }
 
 function answer(user: string, reply: string): AskReply {
-  const message = msg(reply);
+  // 原生端按同一起点依次写入提问与回答。模拟回执也不能先生成回答时间。
+  const question = msg(user, "user");
+  const message = { ...msg(reply), createdAt: question.createdAt + 1 };
   return {
-    messages: [msg(user, "user"), message],
+    messages: [question, message],
     message,
     model: "本地替身",
     answer: reply,
@@ -196,6 +199,26 @@ test("助理后台心跳不占用聊天状态，停止后的迟到数据不覆�
   expect(assistantConfig().heartbeatEnabled).toBe(true);
   expect(assistantBusy()).toBe(false);
   expect(assistantPrediction()).toBe("能给新问题举个例子吗？");
+}));
+
+test("清空助理对话等已提交的生图消息写完，旧图片不会再次出现", isolated(async () => {
+  const image = pending<{ ok: boolean; messages: AssistantMessage[] }>();
+  const operations: string[] = [];
+  sipApi.appendAssistantTurn = async () => {
+    const result = await image.done;
+    operations.push("生成图片");
+    return result;
+  };
+  sipApi.clearAssistantChat = async () => {
+    operations.push("清空");
+    return { ok: true, messages: [] };
+  };
+  const saving = appendAssistantLocalTurn({ userContent: "画一只猫", assistantContent: "图片" });
+  const clearing = clearLearningAssistant();
+  image.finish({ ok: true, messages: [msg("图片")] });
+  await Promise.all([saving, clearing]);
+  expect(operations).toEqual(["生成图片", "清空"]);
+  expect(assistantMessages()).toEqual([]);
 }));
 
 test("助理清空尚未返回时保留新问题，写入失败后允许重试", isolated(async () => {
@@ -399,7 +422,10 @@ test("对读同名文章，中断、重试和历史回看都保留各自的原�
   await attempt;
   expect(assistantMessages().length).toBe(2);
   expect(assistantMessages()[0]?.studyQuote).toBe(displayed);
-  const history = [msg("saved-q", "user"), { ...reply.message, id: "saved-a" }];
+  const history = [
+    { ...msg("saved-q", "user"), createdAt: reply.message.createdAt + 1 },
+    { ...reply.message, id: "saved-a", createdAt: reply.message.createdAt + 2 },
+  ];
   sipApi.getAssistantState = async () => ({ ...state(false), messages: history });
   await loadAssistantState();
   expect(assistantMessages().find(m => m.id === "saved-q")?.studyQuote).toBe(displayed);

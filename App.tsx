@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 使用 nsh 的 mount、桌面窗口与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。
+ * [INPUT]: appIcons 恢复本机图标。使用 nsh 的 mount、桌面窗口与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。
  * [OUTPUT]: 挂载主窗口。macOS 关窗时隐藏，收到重开事件时聚焦原窗口。退出应用时清理本机 Agent。
  * [POS]: Application entry module referenced by nsh.json
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,6 +8,7 @@ import { mount } from "nsh";
 import { Application, Window, type WindowRef } from "nsh/desktop";
 import { platform } from "os";
 import { sipApi } from "./src/api/client";
+import { updateIcons } from "./src/store/appIcons";
 import { SipShell } from "./src/components/SipShell";
 
 const os = platform();
@@ -38,3 +39,5 @@ mount(() => (
     <SipShell />
   </Window>
 ));
+
+void updateIcons("restore");

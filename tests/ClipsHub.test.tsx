@@ -1,6 +1,6 @@
 /**
  * [INPUT]: appStore 的 openClipsHub、openClipMixedItem、clipExternalLinkToFolder、visibleClipItems、visibleEpisodes、isEffectiveMediaView、lastClipsTab 与 sipApi mock。
- * [OUTPUT]: 验证「剪藏与导入」默认打开全部混排视图、点击文章/音视频动态切换右栏、音视频页整合链接与本地筛选、后台剪藏刷新与默认落点重置。
+ * [OUTPUT]: 验证浏览器直达带图正文。验证「剪藏与导入」默认打开全部混排视图、点击文章/音视频动态切换右栏、音视频页整合链接与本地筛选、后台剪藏刷新与默认落点重置。
  * [POS]: 剪藏与导入三栏聚合工作台的状态与交互回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -193,9 +193,20 @@ test("剪藏与导入全部混排列表稳定渲染文章与音视频且零 Type
   await app.waitFor("text:旧剪藏笔记");
   expect(app.texts().some((t) => t.includes("TypeError") || t.includes("cannot read property"))).toBe(false);
 
+  await app.waitFor("text:The first clipping is ready to read.");
+
   // 点击音视频行切换右栏，再点回文章行
   await app.press("text:本地录音笔记");
   await app.waitFor("id:media-workspace");
   await app.press("text:推出 OpenAI Voyager");
   await app.waitFor("id:article-workspace");
+});
+
+test("浏览器请求打开图后紧跟链接的剪藏时，显示指定正文", async () => {
+  using app = await open("./ClipsHub.tsx", {
+    platform: "macos", locale: "zh-CN", clock: {}, storage: { openClip: "1" },
+  });
+  await app.waitFor("id:article-document");
+  await app.wait(3200);
+  await app.waitFor("text:The requested clipping is ready to read.");
 });

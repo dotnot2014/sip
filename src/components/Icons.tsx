@@ -1,12 +1,12 @@
 /**
- * [INPUT]: depends on Image/View from "nsh", Icon from "nsh-icon", bundled assets/sip-logo.png, and selected Lucide icon constants from "nsh-icon-lucide"
- * [OUTPUT]: 提供静音、分组上下移、侧栏排序图标（ArrowUpDown/ChevronsDownUp/GripVertical）和外观/主题（Monitor/Moon/Palette）图标。exports SipLogo (橙色圆角底上的白橙折带 S) and curated Lucide icons (zero sparkles icons)
+ * [INPUT]: depends on Image/View from "nsh", Icon from "nsh-icon", appIcons.activeMark, and selected Lucide icon constants from "nsh-icon-lucide"
+ * [OUTPUT]: 提供静音、分组上下移、侧栏排序图标（ArrowUpDown/ChevronsDownUp/GripVertical）和外观/主题（Monitor/Moon/Palette）图标。exports SipLogo (跟随本机选择的应用图标) and curated Lucide icons (zero sparkles icons)
  * [POS]: Centralized icon layer ensuring crisp, consistent vector iconography across Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, View } from "nsh";
 import { Icon } from "nsh-icon";
-import sipLogoAsset from "../../assets/sip-logo.png";
+import { activeMark } from "../store/appIcons";
 import {
   Activity,
   AlertCircle,
@@ -233,7 +233,7 @@ export function SipLogo(props: { size?: number }) {
   const sz = props.size ?? 26;
   return (
     <Image
-      src={sipLogoAsset}
+      src={activeMark()}
       style={{ width: sz, height: sz }}
     />
   );

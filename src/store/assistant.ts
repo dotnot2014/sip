@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 传递被点开的记忆来源和纠错基线。按会话隔离快照、卡片与生图回执。学习回顾和主动提醒开关独立。开始输入时取消自动提醒和迟到回执。主动消息沿用界面语言。输入、放弃与历史修改废弃本轮预测。指定划线按编号出题，核对后才进入助理。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。切换助理关闭弹窗后生成本机接班问候与话题按钮（临时展示、原地替换、发送或清空时自动收起）。
+ * [OUTPUT]: 修改历史前等待已提交的图片消息。传递被点开的记忆来源和纠错基线。按会话隔离快照、卡片与生图回执。学习回顾和主动提醒开关独立。开始输入时取消自动提醒和迟到回执。主动消息沿用界面语言。输入、放弃与历史修改废弃本轮预测。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。切换助理关闭弹窗后生成本机接班问候与话题按钮（临时展示、原地替换、发送或清空时自动收起）。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -249,7 +249,7 @@ let assistantLedger = createThreadLedger();
 export const assistantSessions = signal<AssistantSessions>({ active: "main", others: [] });
 export const assistantSessionId = () => assistantSessions().active;
 export const switchingSession = signal(false);
-let pendingAppends = 0;
+const pendingAppends = new Set<Promise<boolean>>();
 
 function acceptSession(index: AssistantSessions) {
   if (index.active !== assistantSessionId()) {
@@ -760,6 +760,7 @@ function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMe
   cancelHeartbeatReceipt();
   historyEdit = (async () => {
     try {
+      if (pendingAppends.size) await Promise.allSettled([...pendingAppends]);
       const res = await write();
       if (!res.ok) throw new Error("历史记录未写入");
       if (res.sessions) {
@@ -796,7 +797,7 @@ function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMe
 }
 
 export async function switchAssistantSession(target = "") {
-  if (historyEdit || activeTurn || pendingAppends || switchingSession()) {
+  if (historyEdit || activeTurn || pendingAppends.size || switchingSession()) {
     notify(t("assistant.sessionBusy"));
     return false;
   }
@@ -809,19 +810,23 @@ export async function switchAssistantSession(target = "") {
   }
 }
 
-export async function appendAssistantLocalTurn(payload: {
-  sessionId?: string;
-  sourceMessageId?: string;
-  sourceQuote?: boolean;
-  userContent: string;
-  assistantContent: string;
-  model?: string;
-  toolCalls?: AssistantMessage["toolCalls"];
-}): Promise<boolean> {
+type LocalTurn = Parameters<typeof sipApi.appendAssistantTurn>[0];
+
+export async function appendAssistantLocalTurn(payload: LocalTurn): Promise<boolean> {
+  const sessionId = payload.sessionId ?? assistantSessionId();
+  if (historyEdit) await historyEdit;
+  const write = saveLocalTurn(payload, sessionId);
+  pendingAppends.add(write);
+  try {
+    return await write;
+  } finally {
+    pendingAppends.delete(write);
+  }
+}
+
+async function saveLocalTurn(payload: LocalTurn, sessionId: string): Promise<boolean> {
   const requestedAt = Date.now();
   try {
-    ++pendingAppends;
-    const sessionId = payload.sessionId ?? assistantSessionId();
     const res = await sipApi.appendAssistantTurn({ ...payload, sessionId });
     if (res?.messages && sessionId === assistantSessionId()) {
       mergeMessages(res.messages, undefined, requestedAt);
@@ -830,8 +835,6 @@ export async function appendAssistantLocalTurn(payload: {
   } catch (e) {
     notify(String(e), "error");
     return false;
-  } finally {
-    --pendingAppends;
   }
 }
 
