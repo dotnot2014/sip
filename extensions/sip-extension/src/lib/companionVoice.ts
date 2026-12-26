@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 读取伴读的原草稿、选区、浏览器麦克风权限与识别事件。
  * [OUTPUT]: 只在当前来源回填最终文字。Chrome 侧栏本机模式自动处理一次授权并在授权后无缝开始录音，提供实时电平与就近修复按钮。兼容多行 textarea 回车发送（Shift+Enter 换行）。
- * [POS]: 侧栏和抽屉默认使用本机模型。选用浏览器识别时另行确认。
+ * [POS]: 侧栏和抽屉默认使用本机模型。按浏览器区分授权提示。选用浏览器识别时另行确认。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { safariExtension } from "./companionWindow.ts";
 import { loadSettings, sendBgMessage } from "./storage.ts";
 import { localMic } from "./localMic.ts";
 import {
@@ -349,12 +350,13 @@ export function createCompanionVoice(root: HTMLElement) {
       isSidePanel: isExtensionSidePanel(view),
       isDrawer: isDrawer(),
       platform: navOf()?.platform,
+      safari: safariExtension(),
     });
     if (diagnosis.kind === "sidepanel-prompt-needed" && isExtensionSidePanel(view)) {
       requestSidePanelPermission(session, model);
       return;
     }
-    if (diagnosis.kind === "browser-denied") {
+    if (diagnosis.actionKind === "open-chrome-settings") {
       clear(diagnosis.message, {
         error: true,
         action: "open-chrome-settings",

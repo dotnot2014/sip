@@ -1,9 +1,10 @@
 /**
  * [INPUT]: companionReading 提供与侧栏同步的排版控件。扩展本地设置、Sip 本机桥接状态、AI 模型目录、本机语音清单与云端 ASR、TTS 配置。
- * [OUTPUT]: 区分视频整体缩放和逐行字号。渲染双栏设置页：支持乔木剪藏式可编辑三连击快捷键（默认 t/b/s/h）、Sip 桌面端式 AI 三分页（模型与 CLI + 拉取模型弹窗 / 6 场景分配 / 角色与排版）、ASR 弹窗与云端朗读服务选择。
+ * [OUTPUT]: Safari 在设置内修改快捷键并分别说明网站与系统授权。区分视频整体缩放和逐行字号。渲染双栏设置页：支持乔木剪藏式可编辑三连击快捷键（默认 t/b/s/h）、Sip 桌面端式 AI 三分页（模型与 CLI + 拉取模型弹窗 / 6 场景分配 / 角色与排版）、ASR 弹窗与云端朗读服务选择。
  * [POS]: Sip 浏览器扩展独立设置页入口控制器。严禁原生 alert/confirm/prompt/title、左竖线、悬停抖动或 AI 闪烁星星图标。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { safariExtension } from "../../lib/companionWindow.ts";
 import { bindCloudTts, cloudEnabled, loadTtsSettings, serviceRow } from "./cloudTtsSettings.ts";
 import {
   cbIcon,
@@ -446,7 +447,7 @@ function startRecordingShortcut(id: ShortcutActionId): void {
         if (canonical) {
           commitRecordedShortcut(recordingShortcut, canonical);
         } else {
-          shortcutError = "该快捷键已被 Chrome 命令占用，可换一组或点「手动选键」";
+          shortcutError = "该快捷键已被浏览器命令占用，可换一组或点「手动选键」";
           render();
         }
       });
@@ -724,7 +725,7 @@ function renderGeneral(): string {
   const effectiveMap = resolveEffectiveShortcuts(customMap);
   const anyCustom = hasCustomShortcuts(customMap);
   const hasMissing = Boolean(
-    liveCommands &&
+    !safariExtension() && liveCommands &&
       ["toggle-bilingual", "ask-selection", "open-companion", "clip-page"].some((id) => !liveCommands?.[id]),
   );
   const tkMap = normalizeTripleKeyMap(settings.tripleKeyMap);
@@ -772,7 +773,7 @@ function renderGeneral(): string {
 
     <div class="group">
       <div class="group-head">
-        <span class="group-title">组合快捷键</span>
+        <span class="group-title" id="shortcuts">组合快捷键</span>
         <button type="button" class="btn btn-sm" id="btnResetShortcuts" ${anyCustom ? "" : "disabled"}>
           ${cbIcon("rotateCcw", 12)}恢复默认
         </button>
@@ -854,9 +855,9 @@ function renderGeneral(): string {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap;">
             <div class="item-info">
               <span class="item-label">${hasMissing ? "部分浏览器命令未绑定" : "快捷键说明"}</span>
-              <span class="item-desc">修改后在网页内立即生效。前 4 项全局命令若要停用旧快捷键，请在 Chrome 快捷键页清空。</span>
+              <span class="item-desc">${safariExtension() ? "点击上方按键即可修改。网页内立即生效。Safari 占用组合键时可用「手动选键」。" : "修改后在网页内立即生效。前 4 项全局命令若要停用旧快捷键，请在 Chrome 快捷键页清空。"}</span>
             </div>
-            <button type="button" class="btn ${hasMissing ? "btn-pri" : ""}" id="btnShortcuts">Chrome 快捷键页 ${cbIcon("arrowUpRight", 12)}</button>
+            ${safariExtension() ? "" : `<button type="button" class="btn ${hasMissing ? "btn-pri" : ""}" id="btnShortcuts">Chrome 快捷键页 ${cbIcon("arrowUpRight", 12)}</button>`}
           </div>
         </div>
       </div>
@@ -1757,11 +1758,13 @@ function renderMedia(): string {
         <div class="item">
           <div class="item-info">
             <span class="item-label" style="display:inline-flex;align-items:center;gap:7px;">
-              <span class="status-dot ${micPermState === "granted" ? "ok" : micPermState === "denied" ? "err" : ""}" ${micPermState === "prompt" || micPermState === "unknown" ? 'style="background:#d97706;"' : ""}></span>
+              <span class="status-dot ${micPermState === "granted" ? "ok" : micPermState === "denied" ? "err" : ""}" ${micPermState === "prompt" || micPermState === "unknown" ? 'style="background:#d97706;"' : ""}></span ${safariExtension() ? "hidden" : ""}>
               浏览器麦克风权限
             </span>
             <span class="item-desc" ${micPermErr ? 'style="color:var(--err);"' : ""}>${escapeHtml(
-              micPermMsg ||
+              safariExtension()
+                ? "在网页或独立窗口内点麦克风授权。网页被拦截时，到 Safari 的「设置 → 网站 → 麦克风」允许当前网站。"
+                : micPermMsg ||
                 (micPermState === "granted"
                   ? "已授权（侧栏点麦克风即可直接说话）"
                   : micPermState === "denied"
@@ -1771,7 +1774,7 @@ function renderMedia(): string {
           </div>
           <div class="item-ctrl">
             ${
-              micPermState === "granted"
+              safariExtension() ? "" : micPermState === "granted"
                 ? `<span class="badge-soft ok">已开启</span>`
                 : micPermState === "denied"
                   ? `<button type="button" class="btn btn-pri" id="btnOpenMicSettings">打开 Chrome 麦克风设置</button>`
@@ -3416,6 +3419,7 @@ function bind(): void {
       micPermState = state;
       const diagnosis = classifyMicError(e, {
         permissionState: state,
+        safari: safariExtension(),
         isSidePanel: false,
         isDrawer: false,
       });
@@ -3911,7 +3915,7 @@ window.addEventListener("keyup", (ev) => {
       recordingInterceptTimer = undefined;
       if (recordingShortcut && !manualPickerOpen && recordingSawModifier && !recordingCapturedMain) {
         recordingSawModifier = false;
-        shortcutError = "未收到按键，可能被 Chrome 或其他扩展占用，请换组合键或点「手动选键」";
+        shortcutError = "未收到按键，可能被浏览器或其他扩展占用，请换组合键或点「手动选键」";
         render();
       }
     }, 140);
@@ -3922,8 +3926,10 @@ window.addEventListener("blur", () => {
     clearTimeout(recordingInterceptTimer);
     recordingInterceptTimer = undefined;
     recordingSawModifier = false;
-    shortcutError = "该组合键可能被系统或 Chrome 拦截，请换组合键或点「手动选键」";
+    shortcutError = "该组合键可能被系统或浏览器拦截，请换组合键或点「手动选键」";
     render();
   }
 });
-void loadAll();
+void loadAll().then(() => {
+  if (location.hash === "#shortcuts") document.getElementById("shortcuts")?.scrollIntoView({ block: "start" });
+});

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器 Permissions API、getUserMedia 异常与当前运行上下文（侧栏 / 网页抽屉 / 扩展页）。
- * [OUTPUT]: 统一判定浏览器与系统级麦克风权限状态，分类错误并给出可执行的就近修复动作。
+ * [OUTPUT]: 统一判定浏览器与系统级麦克风权限状态，根据 Safari 网站、系统与 Chrome 扩展的权限范围给出修复动作。
  * [POS]: 侧栏、抽屉、授权弹窗与设置页共用的麦克风权限诊断层。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -67,6 +67,7 @@ export function classifyMicError(
     isSidePanel: boolean;
     isDrawer: boolean;
     platform?: string;
+    safari?: boolean;
   },
 ): MicErrorDiagnosis {
   const name = err && typeof err === "object" && "name" in err ? String((err as { name?: unknown }).name ?? "") : "";
@@ -85,6 +86,19 @@ export function classifyMicError(
     return {
       kind: "device-busy",
       message: "麦克风正被其他应用占用或暂时无响应，请关闭占用后重试。",
+      actionKind: "retry",
+      actionLabel: "重试",
+    };
+  }
+  if (opts.safari && ["SecurityError", "NotAllowedError", "PermissionDeniedError"].includes(name)) {
+    const system = /system/i.test(message) || opts.permissionState === "granted";
+    return {
+      kind: system ? "os-denied" : name === "SecurityError" ? "policy-blocked" : "browser-denied",
+      message: system
+        ? "在「系统设置 → 隐私与安全性 → 麦克风」允许 Safari 使用麦克风后重试。"
+        : opts.isDrawer
+          ? "请在 Safari 的「设置 → 网站 → 麦克风」允许当前网站，或在 Sip 弹窗中打开独立窗口。"
+          : "请允许 Safari 使用麦克风，再点麦克风重试。也可以在已授权的网页中使用伴读。",
       actionKind: "retry",
       actionLabel: "重试",
     };

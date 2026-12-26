@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 WXT 的 DOM 解析依赖挂载伴读界面。模拟标签事件、Sip 模型目录与后台应答。
- * [OUTPUT]: 核对跨页草稿隔离、迟到回答丢弃、原位重试、保存回链、Chrome 侧栏导航、抽屉隔离、Sip 本机 CLI 模型透传与网页划线自动切笔记 Tab 并聚焦输入框。
+ * [OUTPUT]: 核对跨页草稿隔离、迟到回答丢弃、原位重试、保存回链、Chrome 侧栏导航、抽屉换边与草稿隔离、Sip 本机 CLI 模型透传与网页划线自动切笔记 Tab 并聚焦输入框。
  * [POS]: 执行实际侧栏入口和伴读按钮，无需启动浏览器或连接 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -439,6 +439,13 @@ test("网页抽屉关闭重开后恢复当前来源草稿，保留 SPA 路由边
   drawer.open();
   await settle();
   draft("抽屉文章草稿", shadow());
+  const grip = element<HTMLElement>("[role='separator']", shadow());
+  const drawerHost = document.getElementById("sip-ext-companion-drawer-host")!;
+  grip.dispatchEvent(new window.Event("dblclick"));
+  assert.match(drawerHost.style.left, /^0(px)?$/);
+  grip.dispatchEvent(Object.assign(new window.Event("keydown"), { key: "Enter" }));
+  assert.match(drawerHost.style.right, /^0(px)?$/);
+  assert.equal(element<HTMLTextAreaElement>("textarea[name='q']", shadow()).value, "抽屉文章草稿");
   drawer.close();
   page = source("另一个抽屉来源");
   current.href = page.url;

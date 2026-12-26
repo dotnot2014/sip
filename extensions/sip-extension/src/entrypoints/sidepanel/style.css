@@ -1,5 +1,5 @@
 /*
-[INPUT]: Chrome 侧栏可用高度。
+[INPUT]: Chrome 侧栏或 Safari 伴读窗可用高度。
 [OUTPUT]: 容器占满侧栏，滚动留给内部会话。
 [POS]: 与网页内伴读共用交互，独立控制外框。
 [PROTOCOL]: Update this header on change, then check AGENTS.md

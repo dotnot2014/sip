@@ -1,7 +1,7 @@
 /**
  * [INPUT]: companionReading 提供共用对话排版和实时设置。读取侧栏或网页抽屉提供的当前网页，接收 Sip 后台回包（模型目录、问答、划线、闪电关联、生词、查词、剪藏与发音）。
  * [OUTPUT]: 输入框可原位展开。伴读设置只展示排版、全局指令和完整设置入口。渲染素白极简 + 橙色主提交按钮的常驻 3 Tab 伴读界面（AI 助手 / 笔记 / 学英语）：顶部无重复 Logo 与多余上下文条、当前网页清洗后作为胶囊收进 Codex/Claude Code/Cindy 风格多行输入舱顶部、左下幽灵胶囊切换本机 CLI/云端模型、语音输入紧挨发送键左侧、强命中记忆单行轻提示且过滤自引用，所有浮层支持点击外部与 Esc 关闭。
- * [POS]: Chrome 侧栏与网页抽屉共用伴读控制器。会话按网页地址隔离，DOM 仅显示当前来源。
+ * [POS]: Chrome 侧栏、Safari 伴读窗和网页抽屉共用控制器。剪藏前核对来源。会话按网页地址隔离，DOM 仅显示当前来源。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -83,6 +83,7 @@ export interface CompanionBrainOptions {
   getPageContext: () => Promise<PageContext | null>;
   sessions?: CompanionSessions;
   studyPage?: StudyPage;
+  clipPage?: (url: string) => Promise<{ ok?: boolean; standalone?: boolean; error?: string }>;
   onClose?: () => void;
   onVocabChanged?: () => void;
   onHighlightRemoved?: (id: string, url: string) => void | Promise<void>;
@@ -1239,27 +1240,16 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   async function clipCurrentPage(): Promise<void> {
     const page = activePage;
     if (!page || clipState === "busy") return;
+    const session = activeSession;
     clipState = "busy";
     render();
     try {
-      let tabId: number | undefined;
-      const api = getBrowserRuntime();
-      if (api?.tabs?.query) {
-        const tabs = await api.tabs.query({ active: true, currentWindow: true }).catch(() => []);
-        if (typeof tabs[0]?.id === "number") tabId = tabs[0].id;
-      }
-      const res = await sendBgMessage<{
-        ok?: boolean;
-        standalone?: boolean;
-        markdown?: string;
-        filename?: string;
-        error?: string;
-      }>({
-        type: "SIP_CLIP_PAGE",
-        ...(tabId !== undefined ? { tabId } : {}),
-        sourceUrl: page.url,
-      });
-      if (disposed) return;
+      const res = opts.clipPage
+        ? await opts.clipPage(page.url)
+        : await sendBgMessage<{ ok?: boolean; standalone?: boolean; error?: string }>({
+            type: "SIP_CLIP_PAGE", sourceUrl: page.url,
+          });
+      if (disposed || activeSession !== session) return;
       if (res?.ok) {
         clipState = "done";
         setStatus(res.standalone ? "已暂存 Markdown（未连 Sip），可在网页回执中复制或下载" : "已剪藏到 Sip");
@@ -1268,7 +1258,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         setStatus(res?.error || "剪藏失败，请确认 Sip 已启动", true);
       }
     } catch (e) {
-      if (!disposed) {
+      if (!disposed && activeSession === session) {
         clipState = "idle";
         setStatus(e instanceof Error ? e.message : "剪藏失败", true);
       }

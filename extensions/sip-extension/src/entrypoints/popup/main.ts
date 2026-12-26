@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 工具栏固定状态、扩展连接状态、当前标签、页面语言探测、本地偏好与多倍率图标。
- * [OUTPUT]: 方案 1 极简原生菜单风弹窗：域名主标题 + 图标角连接圆点 + 本机与云端正文朗读 + 场景自适应主动作 + 统一清单 + 人话站点开关。
+ * [OUTPUT]: Safari 可选择独立伴读窗。连接动作在站点偏好下方。极简原生菜单风弹窗：域名主标题 + 图标角连接圆点 + 本机与云端正文朗读 + 场景自适应主动作 + 统一清单 + 人话站点开关。
  * [POS]: 工具栏弹窗入口。保留打开弹窗时的标签编号供伴读、剪藏与语音使用；低频设置统一去完整设置页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { safariExtension } from "../../lib/companionWindow.ts";
 import { showPinLink } from "../../lib/toolbarPin.ts";
 import type { ClipResult } from "../../lib/clipReceipt";
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../../lib/domainRules";
@@ -113,16 +114,17 @@ function shortcutBadge(cmd: string): string {
     const val = custom[cmd as ShortcutActionId];
     return val ? formatShortcut(val) : "";
   }
-  if (commandsApiAvailable) return liveShortcuts[cmd] || "";
+  if (commandsApiAvailable && (liveShortcuts[cmd] || !safariExtension())) return liveShortcuts[cmd] || "";
   return FALLBACK_SHORTCUTS[cmd] || "";
 }
 
 function hasMissingCoreShortcut(): boolean {
-  if (!commandsApiAvailable) return false;
+  if (!commandsApiAvailable || safariExtension()) return false;
   return ["toggle-bilingual", "clip-page", "open-companion"].some((name) => !liveShortcuts[name]);
 }
 
 function openShortcutsPage(): void {
+  if (safariExtension()) return openOptionsPage("#shortcuts");
   const tabs = getBrowserRuntime()?.tabs as
     | { create?: (opts: { url: string }) => Promise<unknown> | void }
     | undefined;
@@ -281,13 +283,21 @@ function renderClipRow(label: string): string {
 
 function renderCompanionRow(): string {
   const kbd = shortcutBadge("open-companion");
-  return `
+  const main = `
     <button type="button" id="btn-companion" class="menu-row" aria-label="打开 AI 伴读">
       <span class="mr-icon">${ICONS.companion}</span>
       <span class="mr-label">打开 AI 伴读</span>
       ${kbd ? `<span class="mr-kbd">${escapeHtml(kbd)}</span>` : ""}
     </button>
   `;
+  if (!safariExtension() || sourceTabId === undefined || activeWindowId === undefined) return main;
+  return `<div class="companion-actions">${main}
+    <button type="button" id="btn-companion-window" aria-label="在独立窗口伴读，跟随当前窗口的标签页">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <rect x="1.5" y="5.5" width="9" height="9" rx="2"/><path d="M5.5 3.5a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2"/>
+      </svg>独立窗口
+    </button>
+  </div>`;
 }
 
 function renderSelectionDemo(mode: SelectionActionMode): string {
@@ -447,7 +457,27 @@ function renderMorePrefsRow(): string {
   `;
 }
 
+function renderSafariConnection(): string {
+  return `<div class="safari-connection">
+    <div class="safari-account">
+      <button type="button" id="btn-autopair" ${busyPair ? "disabled" : ""}>
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="15" height="10.5" rx="2"/><path d="M9 13v3M6 16h6"/>
+        </svg>${busyPair ? "连接中…" : "连接本机 Sip"}
+      </button>
+      <button type="button" id="btn-open-standalone">账号与模型</button>
+      <button type="button" id="btn-toggle-pair" aria-expanded="${pairingOpen}">连接码</button>
+    </div>
+    ${pairingOpen ? `<div class="pair-row">
+      <input id="pair-code" class="pair-input" aria-label="Sip 连接码" placeholder="粘贴 Sip 桌面端生成的连接码" />
+      <button type="button" id="btn-apply-pair" class="btn-sec btn-sm">绑定</button>
+    </div>` : ""}
+  </div>`;
+}
+
 function render(): void {
+  const safari = safariExtension();
+  document.documentElement.classList.toggle("sip-safari", safari);
   const isAuto = matchesDomain(tabState.host, settings.autoBilingualDomains);
   const isDisabled = matchesDomain(tabState.host, settings.disabledDomains);
   const hiddenRules = settings.hiddenPillDomains.filter((rule) => matchesDomain(tabState.host, [rule]));
@@ -482,6 +512,9 @@ function render(): void {
     metaButtons.push(
       `<button type="button" class="site-sub-btn" data-open-tab="vocab" aria-label="在侧边栏生词本查看生词">${tabState.vocabHitCount} 个生词</button>`,
     );
+  }
+  if (safari && !metaButtons.length) {
+    metaButtons.push(escapeHtml(status.connected ? "已连接 Sip" : status.runtimeLabel || "独立阅读"));
   }
   const pageMetaHtml = metaButtons.join(`<span class="site-sub-sep" aria-hidden="true">·</span>`);
 
@@ -575,7 +608,7 @@ function render(): void {
         tabState.bilingualActive
           ? renderModeControl()
           : `<button type="button" id="btn-bilingual" class="btn-pri">
-              <span>双语翻译这一页</span>
+              ${safari ? ICONS.languages : ""}<span>双语翻译这一页</span>
               ${trKbd ? `<span class="btn-kbd">${escapeHtml(trKbd)}</span>` : ""}
             </button>`
       }
@@ -606,7 +639,7 @@ function render(): void {
       <div class="header">
         <div class="brand">
           <span class="brand-mark">
-            <img src="/icon/24.png" width="24" height="24" alt="" sizes="24px"
+            <img src="/icon/24.png" width="24" height="24" alt="" sizes="${safari ? "32px" : "24px"}"
                  srcset="/icon/24.png 24w, /icon/32.png 32w, /icon/40.png 40w,
                          /icon/48.png 48w, /icon/64.png 64w, /icon/128.png 128w" />
             <span class="conn-dot ${connClass}" role="img" aria-label="${escapeHtml(connLabel)}"></span>
@@ -623,7 +656,7 @@ function render(): void {
       </div>
 
       ${
-        status.connected
+        status.connected || safari
           ? ""
           : `<div class="notice-card">
               <div class="notice-desc">${
@@ -719,6 +752,7 @@ function render(): void {
 
       ${feedbackMsg ? `<div class="msg ${feedbackErr ? "err" : ""}" role="status"></div>` : ""}
 
+      ${safari && !status.connected ? renderSafariConnection() : ""}
       <div class="popup-footer">
         <span data-pin-guide hidden></span>
         <button type="button" id="btn-popup-about" class="popup-foot-link">关于 Sip</button>
@@ -1010,6 +1044,14 @@ function bindEvents(hiddenRules: string[]): void {
       await queryActiveTab({ type: "SET_BILINGUAL_STYLE", style });
       render();
     });
+  });
+
+  document.getElementById("btn-companion-window")?.addEventListener("click", async () => {
+    const result = await sendBgMessage<{ ok: boolean; error?: string }>({
+      type: "SIP_OPEN_COMPANION_WINDOW", tabId: sourceTabId, windowId: activeWindowId,
+    }).catch(() => ({ ok: false, error: "无法打开独立窗口，请使用网页伴读" }));
+    if (result.ok) window.close();
+    else showMsg(result.error || "请允许 Sip 访问当前网站后重试", true);
   });
 
   document.getElementById("btn-companion")?.addEventListener("click", async () => {

@@ -8,7 +8,7 @@ voiceClient.ts: 为每次朗读固定服务和语速。读取模型偏好，按�
 popupModel.ts: 纯逻辑页面中/外文判定、方案 1 弹窗场景推导与人话文案映射。
 voicePanel.ts: 在来源页控制本机与云端朗读和本机转写。独立扩展页读取用户选取的文件。
 localMic.ts: 录音结束后交给本机识别，支持实时音量电平与原始 DOMException 回调。取消或切页时释放设备与音频节点。
-micPermission.ts: 统一检测浏览器与系统级麦克风权限状态，分类错误并给出侧栏授权弹窗、Chrome 设置或系统隐私页等就近修复动作。
+micPermission.ts: Safari 指向网站和系统权限。统一检测浏览器与系统级麦克风权限状态，分类错误并给出侧栏授权弹窗、Chrome 设置或系统隐私页等就近修复动作。
 types.ts: 声明 ShortcutActionId 与 customShortcuts 偏好类型。声明 QuickPromptItem / QuickPromptsResponse 快捷提示词互通类型。声明字幕样式与时间。声明伴读排版和语音偏好。声明默认关闭的网页悬浮球和划词操作条、选区追问交接载荷、正文上下文和桥接响应。外部编号标识网页划线。
 shortcuts.ts: 以 KeyboardEvent.code 为主的跨平台快捷键规范化、录制解析、实时修饰键回显、Chrome 命令字符串解析、冲突检测、匹配、格式化与手动选键工具（保护 macOS Option 死键与 IME 组合态）。
 quickPrompts.ts: 与 Sip 桌面端一致的默认快捷提示词、清洗/分类/斜杠模糊检索/展开/离线合并与 local 存储订阅工具。
@@ -37,12 +37,13 @@ difficultAnnotator.ts: 按难度扫描原文并展示词汇提示。
 companionStudy.ts: 按页面和有序引文组隔离追问。临时选文只留在会话。已存划线按编号回跳。
 companionSessions.ts: 按网页地址保留导读、译文卡片、对话与草稿。追问时把带入的译文轮次作为历史上下文。请求和笔记写回各自来源。
 companionPresentation.ts: 输入框按内容增高。聚焦时显示细边与阴影。提供素白极简+橙色主提交伴读样式（零特异性 `:where()` 重置、无左竖线、无重复 Logo、幽灵风格模型切换胶囊）、标题清洗、阅读向动态提示词、真实助理头像渲染、线性 SVG 图标，以及对齐 Sip 主端的 Word Atlas / 本机英文 TTS 单实例互斥发音。
-companionVoice.ts: 默认本机听写。Chrome 侧栏自动引导一次独立窗口授权并在允许后无缝开始录音，提供实时电平与就近修复按钮。显式选择浏览器模式后另行确认。兼容多行 textarea 回车发送与 Shift+Enter 换行，语音按钮紧挨发送键左侧，临时句仅预览，最终句只回填原草稿。
+companionVoice.ts: Safari 遇拒绝时保留草稿并显示权限指引。默认本机听写。Chrome 侧栏自动引导一次独立窗口授权并在允许后无缝开始录音，提供实时电平与就近修复按钮。显式选择浏览器模式后另行确认。兼容多行 textarea 回车发送与 Shift+Enter 换行，语音按钮紧挨发送键左侧，临时句仅预览，最终句只回填原草稿。
 companionMarkdown.ts: 用 markdown-it 按顶层块渲染。拒绝 HTML 和非 HTTP(S) 链接。短代码结束后用 highlight.js 着色。
 companionReading.ts: 伴读和字幕共用文楷加载器。共用排版控件。按需载入文楷。滑动期间就地预览。保留阅读位置并同步设置。
 companionReadingStyles.ts: 统一侧栏和抽屉的 Markdown 层级、表格滚动与代码换行。设置页复用控件样式。
-companionBrainUI.ts: 伴读设置展示排版与全局指令。原位展开输入框并保留选区。侧栏和抽屉共用素白极简常驻 3 Tab（AI 助手 / 笔记 / 生词本）伴读界面。支持 AI 回答 Markdown 渲染、选文译文卡片与快速追问直达 AI 助手（发送后消费引用并智能滚底）、同步 Sip 本机 CLI 与云端模型、升级版 `/` 快捷提示词菜单（与 Sip 桌面端互通，支持实时模糊筛选、分类切换、Enter 发送/Tab 填入、内联新建与跳转管理页）、`@` 记忆引用、过滤闪电关联自引用、单行轻提示、顶栏用 Lucide Scissors 剪藏当前页、网页划线自动切笔记 Tab 并聚焦发布、所有笔记与划线支持二次确认直接删除并与网页标注联动同步、中文页随时查词与美/英单词发音。
-companionDrawer.ts: 封闭影子树隔离听写和草稿。支持带选文引用打开并传递选文和定位回调。会话跨抽屉开关恢复并跟随当前地址。
+companionBrainUI.ts: 伴读窗注入来源页剪藏回调。伴读设置展示排版与全局指令。原位展开输入框并保留选区。侧栏和抽屉共用素白极简常驻 3 Tab（AI 助手 / 笔记 / 生词本）伴读界面。支持 AI 回答 Markdown 渲染、选文译文卡片与快速追问直达 AI 助手（发送后消费引用并智能滚底）、同步 Sip 本机 CLI 与云端模型、升级版 `/` 快捷提示词菜单（与 Sip 桌面端互通，支持实时模糊筛选、分类切换、Enter 发送/Tab 填入、内联新建与跳转管理页）、`@` 记忆引用、过滤闪电关联自引用、单行轻提示、顶栏用 Lucide Scissors 剪藏当前页、网页划线自动切笔记 Tab 并聚焦发布、所有笔记与划线支持二次确认直接删除并与网页标注联动同步、中文页随时查词与美/英单词发音。
+companionWindow.ts: 识别 Safari 扩展协议。按来源窗口复用独立伴读窗。关闭后释放映射。
+companionDrawer.ts: 拖动边缘调宽。双击或回车换边。封闭影子树隔离听写和草稿。支持带选文引用打开并传递选文和定位回调。会话跨抽屉开关恢复并跟随当前地址。
 clipReceipt.ts: YouTube 剪藏仅凭单集编号确认成功。ClipDocument 携带可选的正文范围、首发时间、videoUrl/cover 与 X 连续自回复。合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
 knowledgeSpotlight.ts: 在网页内检索 Sip 知识库并高亮关键词；Enter/单击在 Sip 客户端直达打开，⌘↵/Ctrl+↵ 打开原网页（无公网链接回退 Sip）。
 sipMark.ts: 按显示尺寸生成橙底歪头猫。工具栏导出与网页入口共用。
@@ -61,6 +62,6 @@ bilibiliCaptions.ts: 可靠抓取 B 站字幕轨道，拦截旧版 player/v2?bvi
 mediaProbe.ts: 识别小宇宙、TED、YouTube/B 站及通用网页直链音视频资源。
 chatImages.ts: 提取正文图片并执行等比压缩与超长图重叠切分（1280×1600）。
 tripleKey.ts: 可选单手三连击快捷键（默认关闭，默认 t/b/s/h 避开乔木剪藏 a/e/q/i），支持单键校验与自定义，排除输入框与 IME 组合态。
-standalone/: 独立运行核心层（providers 支持 fetchedModels / oauth / llmClient 支持多协议拉取模型列表 / dict / localStore / markdownClip / cloudAsr 支持多配置增删并兼容旧版 / runtimeRouter 支持按场景路由），无 Sip 时按 OAuth → 主流 API → 折叠本机模型 → 显式授权免费翻译/离线词典/Markdown 剪藏优雅降级。
+standalone/: Safari 为 OpenRouter 和 TokenDance 提供密钥入口。独立运行核心层（providers 支持 fetchedModels / oauth / llmClient 支持多协议拉取模型列表 / dict / localStore / markdownClip / cloudAsr 支持多配置增删并兼容旧版 / runtimeRouter 支持按场景路由），无 Sip 时按 OAuth → 主流 API → 折叠本机模型 → 显式授权免费翻译/离线词典/Markdown 剪藏优雅降级。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

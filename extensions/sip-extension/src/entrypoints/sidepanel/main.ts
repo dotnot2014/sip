@@ -1,9 +1,10 @@
 /**
- * [INPUT]: Chrome 标签激活与导航事件，内容脚本提取当前网页。
+ * [INPUT]: Chrome 侧栏或 Safari 独立窗口接收来源窗口的标签事件，内容脚本提取当前网页。
  * [OUTPUT]: 侧栏跟随当前标签切换来源，消费待带入划线和待引用选文，并在已打开时直接接收选文问答。
- * [POS]: Chrome 侧栏入口。核对标签和地址后把正文与引用交给伴读会话。
+ * [POS]: 两端共用伴读入口。核对标签和地址后把正文与引用交给伴读会话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { activeSource, closeWithSource, windowSource } from "../../lib/companionWindow.ts";
 import { COMPANION_STYLES, mountCompanionBrainUI, type CompanionTab } from "../../lib/companionBrainUI.ts";
 import { companionSourceKey } from "../../lib/companionSessions.ts";
 import { matchesShortcut, resolveEffectiveShortcuts } from "../../lib/shortcuts.ts";
@@ -21,7 +22,9 @@ interface PanelTab {
   title?: string;
 }
 
-let panelWindow: number | undefined;
+const boundWindow = windowSource(globalThis.location?.search ?? "");
+let panelWindow = boundWindow;
+if (boundWindow !== undefined) closeWithSource(boundWindow, () => window.close());
 let sourceTab: number | undefined;
 let customShortcuts: ExtSettings["customShortcuts"] = {};
 
@@ -65,24 +68,35 @@ async function initPanelIdentity(): Promise<void> {
     announcePanel();
     return;
   }
-  const [tab]: PanelTab[] = await tabsApi.query({ active: true, currentWindow: true }).catch(() => []);
-  if (tab) {
+  const [tab]: PanelTab[] = await tabsApi.query(activeSource(boundWindow)).catch(() => []);
+  if (tab && (boundWindow === undefined || tab.windowId === boundWindow)) {
     panelWindow = tab.windowId;
     sourceTab = tab.id;
   }
   announcePanel();
 }
-void initPanelIdentity();
+if (boundWindow === undefined) void initPanelIdentity();
 
 async function getActiveTabContext(): Promise<PageContext | null> {
   const tabsApi = getBrowserRuntime()?.tabs;
   if (!tabsApi) return null;
-  const [tab]: PanelTab[] = await tabsApi.query({ active: true, currentWindow: true });
-  if (typeof tab?.id !== "number") return null;
+  const [tab]: PanelTab[] = await tabsApi.query(activeSource(boundWindow));
+  if (typeof tab?.id !== "number" || (boundWindow !== undefined && tab.windowId !== boundWindow)) {
+    sourceTab = undefined;
+    announcePanel();
+    return null;
+  }
   const result = await tabsApi.sendMessage(tab.id, { type: "EXTRACT_PAGE_CONTEXT" })
     .catch(() => null) as PageContext | null;
-  const [current]: PanelTab[] = await tabsApi.query({ active: true, currentWindow: true });
-  if (current?.id !== tab.id) return null;
+  const [current]: PanelTab[] = await tabsApi.query(activeSource(boundWindow));
+  if (current?.id !== tab.id || (boundWindow !== undefined && current.windowId !== boundWindow)) return null;
+  const expected = current.url || tab.url;
+  const samePage = result?.url && (!expected || companionSourceKey(result.url) === companionSourceKey(expected));
+  if (!samePage && boundWindow !== undefined) {
+    sourceTab = undefined;
+    announcePanel();
+    return null;
+  }
   panelWindow = current.windowId;
   sourceTab = tab.id;
   announcePanel();
@@ -91,10 +105,7 @@ async function getActiveTabContext(): Promise<PageContext | null> {
     void consumePendingQuote();
     void consumePendingHighlight();
   });
-  const expected = current.url || tab.url;
-  if (result?.url && (!expected || companionSourceKey(result.url) === companionSourceKey(expected))) {
-    return result;
-  }
+  if (samePage) return result;
   if (expected && /^https?:\/\//i.test(expected)) {
     return { url: expected, title: current.title || expected, text: "" };
   }
@@ -105,15 +116,21 @@ async function requestSource(type: string, url: string, id?: string) {
   const tabs = getBrowserRuntime()?.tabs;
   const expected = sourceTab;
   if (!tabs || expected === undefined) return;
-  const [active] = await tabs.query({active: true, currentWindow: true});
+  const [active]: PanelTab[] = await tabs.query(activeSource(boundWindow));
+  if (boundWindow !== undefined && active?.windowId !== boundWindow) return;
   if (active?.id !== expected || expected !== sourceTab) return;
-  const result = await tabs.sendMessage(expected, {type, id, url}) as {ok?: boolean; text?: string};
+  if (url && active.url && companionSourceKey(url) !== companionSourceKey(active.url)) return;
+  const result = await tabs.sendMessage(expected, {type, id, url, sourceUrl: url}) as {
+    ok: boolean; text?: string; error?: string; standalone?: boolean;
+  } | null;
   if (expected === sourceTab) return result;
 }
 
 const app = document.getElementById("app")!;
 const controller = mountCompanionBrainUI({
   root: app, getPageContext: getActiveTabContext,
+  clipPage: async url => (await requestSource("CLIP_PAGE_WITH_RECEIPT", url)) ??
+    { ok: false, error: "当前网页已切换，请回到原页面重试" },
   studyPage: {
     async locate(id, url) { return (await requestSource("LOCATE_STUDY_QUOTE", url, id))?.ok === true; },
     async selection(url) { return (await requestSource("READ_STUDY_SELECTION", url))?.text || ""; },
@@ -124,28 +141,31 @@ const controller = mountCompanionBrainUI({
 });
 async function consumePendingTab(): Promise<void> {
   if (typeof sourceTab !== "number") return;
+  const expectedTab = sourceTab;
   const res = await sendBgMessage<{ ok?: boolean; tab?: CompanionTab | null }>({
     type: "SIP_TAKE_PENDING_TAB",
     tabId: sourceTab,
   }).catch(() => null);
-  if (res?.ok && (res.tab === "ai" || res.tab === "notes" || res.tab === "vocab")) {
+  if (sourceTab === expectedTab && res?.ok && (res.tab === "ai" || res.tab === "notes" || res.tab === "vocab")) {
     controller.selectTab(res.tab);
   }
 }
 
 async function consumePendingHighlight(): Promise<void> {
   if (typeof sourceTab !== "number") return;
+  const expectedTab = sourceTab;
   const res = await sendBgMessage<{ ok?: boolean; url?: string; highlight?: CapturedHighlightPayload | null }>({
     type: "SIP_TAKE_PENDING_HIGHLIGHT",
     tabId: sourceTab,
   }).catch(() => null);
-  if (res?.ok && res.highlight?.quoteOrig) {
+  if (sourceTab === expectedTab && res?.ok && res.highlight?.quoteOrig) {
     controller.captureHighlight(res.highlight);
   }
 }
 
 async function consumePendingQuote(): Promise<void> {
   if (typeof sourceTab !== "number") return;
+  const expectedTab = sourceTab;
   const res = await sendBgMessage<{
     ok?: boolean;
     url?: string;
@@ -157,7 +177,7 @@ async function consumePendingQuote(): Promise<void> {
     type: "SIP_TAKE_PENDING_QUOTE",
     tabId: sourceTab,
   }).catch(() => null);
-  if (res?.ok && res.quote?.trim()) {
+  if (sourceTab === expectedTab && res?.ok && res.quote?.trim()) {
     const handoff = {
       ...(res.translation ? { translation: res.translation } : {}),
       ...(res.engineLabel ? { engineLabel: res.engineLabel } : {}),
@@ -167,23 +187,16 @@ async function consumePendingQuote(): Promise<void> {
   }
 }
 
-const chromeTabs = (globalThis as {
-  chrome?: {
-    tabs?: {
-      onActivated?: { addListener: (callback: (info: { windowId: number }) => void) => void };
-      onUpdated?: {
-        addListener: (callback: (
-          id: number,
-          change: { url?: string; status?: string },
-          tab: { active?: boolean; windowId?: number },
-        ) => void) => void;
-      };
-    };
-  };
-}).chrome?.tabs;
+const panelTabs = getBrowserRuntime()?.tabs as {
+  onActivated?: { addListener(callback: (info: { windowId: number; tabId: number }) => void): void };
+  onUpdated?: { addListener(callback: (id: number, change: { url?: string; status?: string },
+    tab: PanelTab & { active?: boolean }) => void): void };
+} | undefined;
 
-chromeTabs?.onActivated?.addListener(({ windowId }) => {
+panelTabs?.onActivated?.addListener(({ windowId, tabId }) => {
   if (panelWindow === undefined || panelWindow === windowId) {
+    sourceTab = tabId;
+    announcePanel();
     void controller.refreshContext().then(() => {
       void consumePendingTab();
       void consumePendingQuote();
@@ -191,7 +204,7 @@ chromeTabs?.onActivated?.addListener(({ windowId }) => {
     });
   }
 });
-chromeTabs?.onUpdated?.addListener((_id, change, tab) => {
+panelTabs?.onUpdated?.addListener((_id, change, tab) => {
   if (tab.active && (panelWindow === undefined || panelWindow === tab.windowId)
     && (change.url !== undefined || change.status === "complete")) {
     void controller.refreshContext().then(() => {
@@ -217,6 +230,7 @@ getBrowserRuntime()?.runtime?.onMessage?.addListener((rawMsg, _sender, sendRespo
     question?: string;
     highlight?: CapturedHighlightPayload;
   };
+  if (boundWindow !== undefined && (sourceTab === undefined || msg.tabId !== sourceTab)) return undefined;
   if (msg.type === "SIP_SIDE_SELECT_TAB" && (msg.tab === "ai" || msg.tab === "notes" || msg.tab === "vocab")) {
     if (typeof sourceTab === "number" && msg.tabId !== undefined && msg.tabId !== sourceTab) {
       return undefined;
