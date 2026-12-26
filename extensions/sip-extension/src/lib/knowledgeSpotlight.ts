@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 用户输入的检索词、结果分类和 Sip 知识检索响应。
- * [OUTPUT]: 展示当前查询结果，提供类型筛选和来源入口。
- * [POS]: 由网页的工具菜单与快捷键打开，检索交给后台。
+ * [OUTPUT]: 展示当前查询结果并高亮命中关键词；Enter 或单击在 Sip 客户端直达打开，⌘↵ / Ctrl+↵ 打开原网页（无公网链接自动回退 Sip）。
+ * [POS]: 由网页的工具菜单与快捷键打开，检索与桌面唤起交给后台。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sendBgMessage } from "./storage.ts";
@@ -15,6 +15,37 @@ function escapeHtml(raw: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function hasWebUrl(hit: BrainSearchHitItem): boolean {
+  return Boolean(hit.url && /^https?:\/\//i.test(hit.url));
+}
+
+function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+}
+
+function highlightQuery(raw: string, query: string): string {
+  const safe = escapeHtml(raw);
+  const tokens = Array.from(
+    new Set(
+      query
+        .trim()
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 1),
+    ),
+  )
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 6);
+  if (!tokens.length) return safe;
+  try {
+    const escaped = tokens.map((t) => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(`(${escaped.join("|")})`, "gi");
+    return safe.replace(re, '<mark class="hl">$1</mark>');
+  } catch {
+    return safe;
+  }
 }
 
 function kindLabel(kind: string): string {
@@ -42,9 +73,17 @@ export class KnowledgeSpotlight {
   private filter = "all";
   private hits: BrainSearchHitItem[] = [];
   private loading = false;
+  private opening = false;
   private selectedIdx = 0;
   private debounce: number | null = null;
   private status = "";
+  private readonly onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === "Escape" && !ev.isComposing && this.host) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.close();
+    }
+  };
 
   toggle(): void {
     if (this.host) {
@@ -54,8 +93,21 @@ export class KnowledgeSpotlight {
     }
   }
 
-  open(): void {
-    if (this.host) return;
+  open(initialQuery?: string): void {
+    const seed = typeof initialQuery === "string" ? initialQuery.trim() : "";
+    if (this.host) {
+      if (seed) {
+        this.query = seed;
+        const input = this.shadow?.querySelector<HTMLInputElement>(".search");
+        if (input) {
+          input.value = seed;
+          input.focus();
+        }
+        void this.runSearch();
+      }
+      return;
+    }
+    if (seed) this.query = seed;
     const host = document.createElement("div");
     host.id = SPOTLIGHT_ID;
     host.className = "sip-ext-root";
@@ -65,9 +117,9 @@ export class KnowledgeSpotlight {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
       .panel {
-        width: 580px; max-width: calc(100vw - 28px); max-height: 70vh;
+        width: 600px; max-width: calc(100vw - 28px); max-height: 70vh;
         background: #fffdf9; color: #241f1a; border-radius: 16px;
         border: 1px solid rgba(36,31,26,0.14);
         box-shadow: 0 28px 64px rgba(10,8,6,0.32);
@@ -75,10 +127,14 @@ export class KnowledgeSpotlight {
       }
       @media (prefers-color-scheme: dark) {
         .panel { background: #1c1a17; color: #f5f2ed; border-color: rgba(255,255,255,0.14); }
-        .top, .filters { border-color: rgba(255,255,255,0.09) !important; }
-        .hit.active, .hit:hover { background: rgba(233,111,26,0.18) !important; }
+        .top, .filters, .foot { border-color: rgba(255,255,255,0.09) !important; }
+        .hit.active, .hit:hover { background: rgba(233,111,26,0.16) !important; }
         .chip { background: rgba(255,255,255,0.08) !important; color: #dfd8cf !important; }
         .chip.active { background: rgba(233,111,26,0.26) !important; color: #ffab6e !important; }
+        .act-btn { background: rgba(255,255,255,0.08) !important; color: #e5dfd8 !important; border-color: rgba(255,255,255,0.12) !important; }
+        .act-btn:hover { background: rgba(255,255,255,0.14) !important; }
+        .act-btn.primary { background: #e96f1a !important; color: #ffffff !important; border-color: transparent !important; }
+        .hl { background: rgba(233,111,26,0.32) !important; }
       }
       .top {
         display: flex; align-items: center; gap: 10px; padding: 13px 16px;
@@ -95,42 +151,67 @@ export class KnowledgeSpotlight {
       .chip {
         border: 1px solid rgba(36,31,26,0.1); background: #f6f1ea; color: #4e463e;
         border-radius: 999px; font-size: 11px; font-weight: 600; padding: 3px 9px; cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       }
       .chip.active { background: rgba(233,111,26,0.16); color: #b54e0b; border-color: rgba(233,111,26,0.45); }
       .list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
       .hit {
         padding: 9px 11px; border-radius: 10px; cursor: pointer;
-        display: flex; flex-direction: column; gap: 3px;
+        display: flex; flex-direction: column; gap: 4px;
         transition: background-color 0.1s ease;
       }
-      .hit.active, .hit:hover { background: rgba(233,111,26,0.09); }
+      .hit.active, .hit:hover { background: rgba(233,111,26,0.08); }
       .hit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .badge { padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; background: rgba(233,111,26,0.14); color: #b54e0b; }
+      .badge { padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; background: rgba(233,111,26,0.14); color: #b54e0b; flex-shrink: 0; }
       .title { font-size: 13px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .snip { font-size: 11.5px; opacity: 0.72; line-height: 1.45; }
+      .act-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; opacity: 0.78; transition: opacity 0.12s ease; }
+      .hit.active .act-group, .hit:hover .act-group { opacity: 1; }
+      .act-btn {
+        border: 1px solid rgba(36,31,26,0.12); background: #fff; color: #4e463e;
+        border-radius: 6px; font-size: 10.5px; font-weight: 600; padding: 2px 7px;
+        cursor: pointer; white-space: nowrap;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+      .act-btn:hover { background: rgba(36,31,26,0.05); color: #241f1a; }
+      .act-btn:active { opacity: 0.78; }
+      .hit.active .act-btn.primary { background: #e96f1a; border-color: transparent; color: #ffffff; }
+      .hit.active .act-btn.primary:hover { background: #d56213; }
+      .snip { font-size: 11.8px; opacity: 0.74; line-height: 1.5; }
+      .hl { background: rgba(233,111,26,0.16); color: inherit; border-radius: 3px; padding: 0 2px; font-weight: 600; }
       .empty { padding: 28px 16px; text-align: center; font-size: 12.5px; opacity: 0.62; }
-      .foot { padding: 7px 14px; font-size: 11px; opacity: 0.65; display: flex; justify-content: space-between; border-top: 1px solid rgba(36,31,26,0.07); }
+      .foot { padding: 7px 14px; font-size: 11px; opacity: 0.65; display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid rgba(36,31,26,0.07); }
     `;
     shadow.appendChild(style);
     const panel = document.createElement("div");
     panel.className = "panel";
     shadow.appendChild(panel);
     host.addEventListener("mousedown", (ev) => {
-      if (ev.target === host) this.close();
+      const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+      if (!path.includes(panel)) this.close();
     });
+    document.addEventListener("keydown", this.onKeyDown, true);
     document.documentElement.appendChild(host);
     this.host = host;
     this.shadow = shadow;
     this.status = "";
+    this.opening = false;
     this.render();
     this.shadow.querySelector<HTMLInputElement>(".search")?.focus();
+    if (this.query.trim()) void this.runSearch();
   }
 
   close(): void {
     if (this.debounce !== null) window.clearTimeout(this.debounce);
+    document.removeEventListener("keydown", this.onKeyDown, true);
     this.host?.remove();
     this.host = null;
     this.shadow = null;
+  }
+
+  private setStatus(msg: string): void {
+    this.status = msg;
+    const stEl = this.shadow?.querySelector(".st");
+    if (stEl) stEl.textContent = msg;
   }
 
   private async runSearch(): Promise<void> {
@@ -156,6 +237,41 @@ export class KnowledgeSpotlight {
     this.renderListOnly();
   }
 
+  private async openInSip(hit: BrainSearchHitItem): Promise<void> {
+    if (this.opening) return;
+    this.opening = true;
+    this.setStatus("正在 Sip 中打开…");
+    try {
+      const res = await sendBgMessage<{ ok?: boolean; error?: string }>({
+        type: "SIP_KNOWLEDGE_OPEN",
+        kind: hit.kind,
+        id: hit.id,
+        sourceKind: hit.sourceKind,
+        url: hit.url,
+        query: this.query.trim(),
+      });
+      if (res?.ok) {
+        this.opening = false;
+        this.close();
+        return;
+      }
+      this.opening = false;
+      this.setStatus(res?.error || "未能打开 Sip，请确认客户端已启动");
+    } catch {
+      this.opening = false;
+      this.setStatus("未能打开 Sip，请确认客户端已启动");
+    }
+  }
+
+  private openInWeb(hit: BrainSearchHitItem): void {
+    if (hasWebUrl(hit) && hit.url) {
+      window.open(hit.url, "_blank", "noopener,noreferrer");
+      this.close();
+      return;
+    }
+    void this.openInSip(hit);
+  }
+
   private render(): void {
     const panel = this.shadow?.querySelector(".panel");
     if (!panel) return;
@@ -166,6 +282,7 @@ export class KnowledgeSpotlight {
       ["episode", "播客"],
       ["highlight", "划线"],
     ];
+    const webKey = isMacPlatform() ? "⌘↵" : "Ctrl+↵";
     panel.innerHTML = `
       <div class="top">
         <span style="width:9px;height:9px;border-radius:999px;background:#e96f1a;flex-shrink:0;"></span>
@@ -182,7 +299,7 @@ export class KnowledgeSpotlight {
       </div>
       <div class="list"></div>
       <div class="foot">
-        <span class="st">${escapeHtml(this.status || "↑↓ 选择 · Enter 复制引用 · Esc 关闭")}</span>
+        <span class="st">${escapeHtml(this.status || `↑↓ 选择 · Enter 在 Sip 打开 · ${webKey} 打开网页 · Esc 关闭`)}</span>
         <span>Sip Knowledge Spotlight</span>
       </div>
     `;
@@ -200,15 +317,22 @@ export class KnowledgeSpotlight {
         if (this.hits.length > 0) {
           this.selectedIdx = (this.selectedIdx + 1) % this.hits.length;
           this.renderListOnly();
+          this.shadow?.querySelector<HTMLElement>(`.hit[data-idx="${this.selectedIdx}"]`)?.scrollIntoView?.({ block: "nearest" });
         }
       } else if (ev.key === "ArrowUp") {
         ev.preventDefault();
         if (this.hits.length > 0) {
           this.selectedIdx = (this.selectedIdx - 1 + this.hits.length) % this.hits.length;
           this.renderListOnly();
+          this.shadow?.querySelector<HTMLElement>(`.hit[data-idx="${this.selectedIdx}"]`)?.scrollIntoView?.({ block: "nearest" });
         }
       } else if (ev.key === "Enter" && this.hits[this.selectedIdx]) {
-        void this.copyHit(this.hits[this.selectedIdx]);
+        ev.preventDefault();
+        if (ev.metaKey || ev.ctrlKey) {
+          this.openInWeb(this.hits[this.selectedIdx]);
+        } else {
+          void this.openInSip(this.hits[this.selectedIdx]);
+        }
       }
     });
     panel.querySelector("[data-act='close']")?.addEventListener("click", () => this.close());
@@ -221,20 +345,6 @@ export class KnowledgeSpotlight {
       });
     });
     this.renderListOnly();
-  }
-
-  private async copyHit(hit: BrainSearchHitItem): Promise<void> {
-    const citation = [
-      hit.title,
-      hit.snippet ? hit.snippet.slice(0, 240) : "",
-      hit.url ? `来源：${hit.url}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    await navigator.clipboard.writeText(citation).catch(() => {});
-    this.status = "已复制引用到剪贴板";
-    const stEl = this.shadow?.querySelector(".st");
-    if (stEl) stEl.textContent = this.status;
   }
 
   private renderListOnly(): void {
@@ -257,22 +367,39 @@ export class KnowledgeSpotlight {
         (h, i) => `<div class="hit ${i === this.selectedIdx ? "active" : ""}" data-idx="${i}">
           <div class="hit-head">
             <span class="badge">${escapeHtml(kindLabel(h.kind))}</span>
-            <span class="title">${escapeHtml(h.title || "未命名")}</span>
-            ${
-              h.url && /^https?:\/\//i.test(h.url)
-                ? `<a href="${escapeHtml(h.url)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:#b54e0b;text-decoration:none;">打开</a>`
-                : ""
-            }
+            <span class="title">${highlightQuery(h.title || "未命名", this.query)}</span>
+            <span class="act-group">
+              <button type="button" class="act-btn primary" data-act="open-sip" data-idx="${i}">Sip 打开</button>
+              ${
+                hasWebUrl(h)
+                  ? `<button type="button" class="act-btn" data-act="open-web" data-idx="${i}">原网页</button>`
+                  : ""
+              }
+            </span>
           </div>
-          ${h.snippet ? `<div class="snip">${escapeHtml(h.snippet.slice(0, 160))}</div>` : ""}
+          ${h.snippet ? `<div class="snip">${highlightQuery(h.snippet.slice(0, 160), this.query)}</div>` : ""}
         </div>`,
       )
       .join("");
+    list.querySelectorAll<HTMLButtonElement>("[data-act='open-web']").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const hit = this.hits[Number(btn.dataset.idx)];
+        if (hit) this.openInWeb(hit);
+      });
+    });
+    list.querySelectorAll<HTMLButtonElement>("[data-act='open-sip']").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const hit = this.hits[Number(btn.dataset.idx)];
+        if (hit) void this.openInSip(hit);
+      });
+    });
     list.querySelectorAll<HTMLElement>(".hit").forEach((el) => {
       el.addEventListener("click", (ev) => {
-        if ((ev.target as HTMLElement).tagName === "A") return;
-        const idx = Number(el.dataset.idx);
-        if (this.hits[idx]) void this.copyHit(this.hits[idx]);
+        if ((ev.target as HTMLElement)?.closest?.("[data-act]")) return;
+        const hit = this.hits[Number(el.dataset.idx)];
+        if (hit) void this.openInSip(hit);
       });
     });
   }

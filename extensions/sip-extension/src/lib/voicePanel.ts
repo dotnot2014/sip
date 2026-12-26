@@ -1,10 +1,12 @@
 /**
- * [INPUT]: 当前网页、选文或用户选取的文件。voiceClient 提供语音请求。
+ * [INPUT]: 当前网页、选文或用户选取的文件。voiceClient 提供本机和云端朗读。
  * [OUTPUT]: 展示进度，控制播放与取消，导出字幕。页面切换后拒收旧结果。
  * [POS]: 用封闭影子树隔离网页控件。本地文件只在扩展页读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
+  clipUrl,
+  readingVoice,
   decode,
   recognize,
   sentences,
@@ -172,7 +174,7 @@ export function readLocal(kind: string, selected?: string) {
     src = "";
   }
   ui.cleanup(release);
-  ui.note.textContent = "正在准备本机朗读…";
+  ui.note.textContent = "正在准备朗读…";
   const retry = () => readLocal(kind, text);
   const failed = (e: unknown) => {
     release();
@@ -185,7 +187,7 @@ export function readLocal(kind: string, selected?: string) {
         paused = true;
         toggle.textContent = "开始播放";
         ui.note.textContent = "浏览器需要点击后播放";
-      } else failed(new Error("此页无法播放本机语音"));
+      } else failed(new Error("此页无法播放语音"));
     });
   const toggle = ui.button(
     "暂停",
@@ -199,7 +201,7 @@ export function readLocal(kind: string, selected?: string) {
   );
   ui.button("停止", ui.close);
   void (async () => {
-    const options = await voiceOptions("tts");
+    const options = await readingVoice();
     async function next() {
       if (!ui.active()) return;
       ready = false;
@@ -218,15 +220,15 @@ export function readLocal(kind: string, selected?: string) {
         " / " +
         lines.length +
         "　" +
-        (options.model === "melo" ? "MeloTTS" : "Kokoro") +
+        options.label +
         " · " +
         options.rate +
         " ×";
-      const { wav } = await voice<{ wav: string }>("speak", { ...options, text: lines[pos] });
+      const clip = await options.speak(lines[pos]);
       if (!ui.active()) return;
-      const bytes = Uint8Array.from(atob(wav), (c) => c.charCodeAt(0));
-      src = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+      src = clipUrl(clip);
       player.src = src;
+      player.playbackRate = options.playbackRate;
       ready = true;
       if (!paused) play();
     }

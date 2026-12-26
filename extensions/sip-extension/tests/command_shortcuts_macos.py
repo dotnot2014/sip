@@ -33,8 +33,16 @@ def native_keys():
     foundation.CFRelease.argtypes = [c_void_p]
 
     def option(pid, ansi_key):
-        mask = 1 << 19
-        steps = [(58, True, mask), (ansi_key, True, mask), (ansi_key, False, mask), (58, False, 0)]
+        opt_mask = 1 << 19
+        both_mask = opt_mask | (1 << 17)
+        steps = [
+            (58, True, opt_mask),
+            (56, True, both_mask),
+            (ansi_key, True, both_mask),
+            (ansi_key, False, both_mask),
+            (56, False, opt_mask),
+            (58, False, 0),
+        ]
         for key, down, flags in steps:
             event = quartz.CGEventCreateKeyboardEvent(None, key, down)
             assert event, "无法创建 macOS 键盘事件"
@@ -103,7 +111,7 @@ def test_shortcuts(extension):
             set_settings(worker, fixture.origin)
             commands = worker.evaluate("() => chrome.commands.getAll()")
             shortcuts = {command["name"]: command["shortcut"] for command in commands}
-            assert shortcuts["clip-page"] == "⌥S" and shortcuts["open-companion"] == "⌥B"
+            assert shortcuts["clip-page"] == "⌥⇧S" and shortcuts["open-companion"] == "⌥⇧B"
             worker.evaluate("""() => {
               globalThis.openedPanels = [];
               chrome.sidePanel.onOpened.addListener(({path}) => openedPanels.push(path));

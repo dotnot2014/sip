@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from e2e_harness import install_fast_screenshot_patch, is_fast_mode
+
 
 TOKEN = "sip-reading-fixture-only"
 QUOTE = "A clear record makes the change easier to follow"
@@ -258,7 +260,7 @@ def set_settings(worker, origin, **options):
           sip_ext_settings_v1: {
             bridgeUrl: origin, token, enabled: true, offlineFallbackEnabled: false,
             vocabHighlightEnabled: false, webHighlightsEnabled: true,
-            showFloatingPill: true, imageTranslateHover: false, ...options,
+            showFloatingPill: true, imageTranslateHover: false, selectionActionMode: "instant", ...options,
           },
         })""",
         [origin, TOKEN, options],
@@ -290,7 +292,7 @@ def drag_text(page, target, text, offset=0):
     x, y = start["left"] + 0.3, start["top"] + start["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(end["right"] - 0.25, end["top"] + end["height"] / 2, steps=16)
+    page.mouse.move(end["right"] - 0.25, end["top"] + end["height"] / 2, steps=2 if is_fast_mode() else 16)
     page.mouse.up()
     actual = page.evaluate("getSelection().toString().trim()")
     assert actual == text, (text, actual)
@@ -421,13 +423,13 @@ def test_popup_reconnect(context, worker, manifest, fixture, evidence):
     try:
         extension_id = urlsplit(worker.url).netloc
         popup.goto(f"chrome-extension://{extension_id}/{manifest['action']['default_popup']}")
-        expect(popup.locator(".status-pill")).to_have_text("未连接")
-        expect(popup.get_by_text("请打开 Sip 桌面端并连接，再使用翻译、查词和剪藏。")).to_be_visible()
-        expect(popup.get_by_text("独立模式")).to_have_count(0)
+        expect(popup.locator(".conn-dot.off")).to_be_visible()
+        expect(popup.get_by_role("button", name="连接本机 Sip")).to_be_visible()
         popup.screenshot(path=evidence / "02e-popup-disconnected.png")
         fixture.bridge_disconnected.clear()
         popup.get_by_role("button", name="连接本机 Sip").click()
-        expect(popup.locator(".status-pill")).to_have_text("已连接本机")
+        expect(popup.locator(".conn-dot.ok")).to_be_visible()
+        expect(popup.get_by_role("button", name="连接本机 Sip")).to_have_count(0)
         assert fixture.bodies("/api/ext/auto-pair") == [{}]
     finally:
         fixture.bridge_disconnected.clear()
@@ -623,6 +625,7 @@ def test_clip(page, cdp, fixture, evidence):
 
 
 def run(extension, evidence):
+    install_fast_screenshot_patch()
     manifest = json.loads((extension / "manifest.json").read_text())
     assert manifest["manifest_version"] == 3 and manifest["background"]["service_worker"]
     evidence.mkdir(parents=True, exist_ok=True)

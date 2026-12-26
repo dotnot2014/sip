@@ -36,11 +36,10 @@ ADD, UPDATE = "/api/ext/highlight/add", "/api/ext/highlight/update"
 CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
 LIST = "/api/ext/highlights/by-url"
 TRANSLATION = "/api/ext/highlight/translation"
-PRACTICE = "/api/ext/highlight/practice"
 SHIFT_RESULT = "初版报告和独立复核都提到，清晰的记录有助于理解变化。"
 CHOSEN = "清楚的记录让变化更易于理解。"
 ALTERNATIVE = "记录清晰，回看变化就容易了。"
-ALLOWED = {ADD, UPDATE, TRANSLATION, PRACTICE, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
+ALLOWED = {ADD, UPDATE, TRANSLATION, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
 
 
 @contextmanager
@@ -162,13 +161,6 @@ def check_article(page, cdp, url, committed, opened, evidence):
     expect(card.get_by_text("批注已保存", exact=True)).to_be_visible()
     highlighted_second(page)
     page.screenshot(path=evidence / "01-saved-note.png")
-
-    def practice(panel, screenshot):
-        panel.get_by_role("button", name="考考我", exact=True).click()
-        expect(panel.get_by_text("已发送到 Sip", exact=True)).to_be_visible()
-        page.screenshot(path=evidence / screenshot)
-
-    practice(card, "01b-targeted-practice.png")
     expect(note).to_have_value(NOTE)
 
     def restored(screenshot):
@@ -199,7 +191,6 @@ def check_article(page, cdp, url, committed, opened, evidence):
                 expect(note).to_have_value(draft)
         page.screenshot(path=evidence / screenshot)
         if screenshot.startswith("02"):
-            practice(dialog, "02b-revised-practice.png")
             # 切离后再回来，未提交的批注仍然可以修改。
             other = page.context.new_page()
             other.bring_to_front()
@@ -209,7 +200,6 @@ def check_article(page, cdp, url, committed, opened, evidence):
             note.fill(draft + "，再读一次")
             expect(note).to_have_value(draft + "，再读一次")
         elif screenshot.startswith("03"):
-            practice(dialog, "03b-clipped-practice.png")
             expect(note).to_have_value(NOTE)
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
@@ -267,7 +257,7 @@ def check_snapshots(page, events, committed, directory):
     return reports
 
 
-def run(port, token, expected_practices=None, directory=None):
+def run(port, token, directory=None):
     extension = Path(os.getenv("SIP_MV3_DIR", Path(__file__).resolve().parents[1] / ".output/chrome-mv3")).resolve()
     manifest = json.loads((extension / "manifest.json").read_text())
     assert manifest["manifest_version"] == 3 and manifest["background"]["service_worker"]
@@ -312,15 +302,6 @@ def run(port, token, expected_practices=None, directory=None):
     saved = added["highlight"]
     (updated, _), = exchanges(UPDATE)
     assert updated == {"id": saved["id"], "note": NOTE}
-    attempts = exchanges(PRACTICE)
-    if expected_practices is not None:
-        assert len(attempts) == expected_practices
-        handshakes = exchanges("/api/ext/handshake")
-        assert len(handshakes) == len(attempts) + len(exchanges(CLIP))
-        assert all(reply["protocolVersion"] == 4 and "highlightPractice" in reply["capabilities"]
-                   for _, reply in handshakes)
-    for request, receipt in attempts:
-        assert request == {"id": saved["id"]} and receipt["highlightId"] == saved["id"]
     anchor = json.loads(payload["anchorJson"])
     assert anchor["quote"]["exact"] == QUOTE and SECOND in anchor["sentence"]
     first, second = exchanges(CLIP)
@@ -352,5 +333,5 @@ if __name__ == "__main__":
     server = json.load(sys.stdin)
     folder = os.getenv("SIP_CLIP_REPLAY")
     batch = run(**server, directory=Path(folder)) if folder else []
-    result = run(**server, expected_practices=3)
+    result = run(**server)
     json.dump(dict(result, batch=batch), sys.stdout)

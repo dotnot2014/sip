@@ -1,5 +1,5 @@
 /**
- * [INPUT]: src/lib/sipMark.ts 提供两套光学比例。导出时使用 librsvg 的 rsvg-convert。
+ * [INPUT]: src/lib/sipMark.ts 提供橙底歪头猫。导出时使用 librsvg 的 rsvg-convert。
  * [OUTPUT]: 为浏览器生成各倍率原生尺寸的透明 PNG。构建直接读取已入库图标。
  * [POS]: 运行时不依赖导出工具。桌面端保留原图标和系统遮罩。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md

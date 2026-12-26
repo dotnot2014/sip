@@ -1,14 +1,16 @@
 """
-[INPUT]: 构建后的 Chrome 伴读侧栏。替换浏览器识别服务和网页消息。
+[INPUT]: 构建后的 Chrome 伴读侧栏。替换识别服务、网页消息与问答流式端口。
 [OUTPUT]: 验证可信点击、选区、识别预览、取消、切页与手动提问。
 [POS]: 在临时 Chromium 运行真实输入框。禁用真实音频设备和外网。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
+import re
 from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+from e2e_harness import install_fast_screenshot_patch
 
 
 FIXTURE = """
@@ -22,6 +24,20 @@ window.browser = {
     sendMessage: async () => ({ title: source, text: '本页内容讲述光的散射。', url: 'https://example.invalid/' + source }),
   },
   runtime: {
+    connect: ({name}) => {
+      if (name !== "sip-ai-stream") throw new Error(name);
+      let receive;
+      return {
+        onMessage: { addListener: fn => { receive = fn; } },
+        onDisconnect: { addListener: () => {} },
+        disconnect: () => {},
+        postMessage: msg => {
+          if (msg.type !== "START") return;
+          questions.push(msg.payload.question);
+          queueMicrotask(() => receive({type:"DONE", requestId:msg.requestId, answer:"示例回答"}));
+        }
+      };
+    },
     sendMessage: async msg => {
       if (msg.type === "SIP_AI_ASK") questions.push(msg.question);
       return { ok: true, answer: "示例回答" };
@@ -41,7 +57,7 @@ window.webkitSpeechRecognition = class {
 
 
 def exercise(page, evidence):
-    field = page.locator("input[name=q]")
+    field = page.locator("textarea[name=q]")
     mic = page.get_by_role("button", name="语音输入")
     note = page.locator(".cb-voice-note")
     field.fill("解释晦涩的观点")
@@ -122,6 +138,7 @@ def exercise(page, evidence):
 
 
 def run(extension, evidence, executable):
+    install_fast_screenshot_patch()
     evidence.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="sip-companion-voice-") as profile, sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
@@ -143,6 +160,12 @@ def run(extension, evidence, executable):
             page.goto(worker.url.rsplit("/", 1)[0] + "/sidepanel.html")
             page.set_default_timeout(4000)
             exercise(page, evidence)
+            helper = context.new_page()
+            helper.on("pageerror", lambda error: errors.append(str(error)))
+            helper.goto(worker.url.rsplit("/", 1)[0] + "/mic-permission.html")
+            helper.set_default_timeout(4000)
+            expect(helper.locator(".mp-title")).to_have_text(re.compile("开启语音输入|麦克风已开启"))
+            helper.close()
             assert not errors, errors
         finally:
             context.close()

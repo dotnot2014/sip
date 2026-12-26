@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 已圈定的原文节点及网页公开的署名、首发时间和文章结构化数据。
- * [OUTPUT]: clipMetadata 仅返回当前文章可确认的题名、作者和发布时间。
+ * [OUTPUT]: clipMetadata 仅返回当前文章可确认的题名、作者和发布时间（回退 document.title 时经站点适配器清洗）。
  * [POS]: 仅在剪藏时读取。跳过其他文章和评论，不改写原文或打印内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { cleanSiteDocumentTitle } from "./siteAdapters/index.ts";
 type RecordData = Record<string, unknown>;
 
 function text(value: unknown, max = 300): string | undefined {
@@ -94,6 +95,6 @@ export function clipMetadata(root: HTMLElement) {
   const headline = heading.length === 1 ? heading[0]?.cloneNode(true) as Element : undefined;
   headline?.querySelectorAll("button,.headerlink,.header-anchor,.sip-ext-tr,[aria-hidden=true],script,style").forEach(el => el.remove());
   const title = text(article?.headline) ?? text(headline?.textContent)
-    ?? meta('meta[property="og:title"]') ?? document.title;
+    ?? meta('meta[property="og:title"]') ?? cleanSiteDocumentTitle(location.href, document.title);
   return { title: title || location.hostname, author, published: firstPublished };
 }

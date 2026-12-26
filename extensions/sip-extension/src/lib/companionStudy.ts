@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 伴读会话提供网页地址和主动读取的临时选文。Sip 返回该页已存划线、伴读回答和指定练习回执。
- * [OUTPUT]: 分开保存每组引文的问答与草稿。只有主动提问才发送原句。出题只传划线编号。
+ * [INPUT]: 伴读会话提供网页地址和主动读取的临时选文。Sip 返回该页已存划线和伴读回答。
+ * [OUTPUT]: 分开保存每组引文的问答与草稿。只有主动提问才发送原句。
  * [POS]: 侧栏和抽屉共用学习助理页。定位由原页面完成。各来源的异步回包只更新原卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,7 +25,6 @@ interface Study {
   threads: Map<string, Thread>;
   loading?: boolean;
   loadError?: string;
-  practice?: string;
   notice?: { id: string; text: string; error?: boolean };
   update?: () => void;
 }
@@ -102,27 +101,9 @@ async function ask(state: Study, thread: Thread, page: PageContext, quotes: Quot
   }
 }
 
-async function practice(state: Study, id: string) {
-  if (id === TEMP || state.practice) return;
-  state.practice = id;
-  state.notice = undefined;
-  state.update?.();
-  try {
-    const r = await sendBgMessage<{ok?: boolean; highlightId?: string; error?: string}>({
-      type: "SIP_HIGHLIGHT_PRACTICE", id,
-    });
-    if (!r?.ok || r.highlightId !== id) throw new Error(r?.error || "未能打开指定练习，请刷新划线后重试。");
-    state.notice = { id, text: "已发送到 Sip，去学习助理作答。" };
-  } catch (e) {
-    state.notice = { id, text: e instanceof Error ? e.message : "请检查 Sip 连接。", error: true };
-  } finally {
-    state.practice = undefined;
-    state.update?.();
-  }
-}
-
 function quoteCard(q: Quote, index: number, state: Study, actions?: StudyPage): string {
   const temp = q.id === TEMP;
+  const showPair = !index && !state.second && state.quotes.length > 1;
   const caption = temp ? "临时选文" : index ? "对读原句" : "本页划线";
   const options = state.quotes.map((other, i) => {
     if (index && other.id === state.first) return "";
@@ -138,9 +119,8 @@ function quoteCard(q: Quote, index: number, state: Study, actions?: StudyPage): 
     <blockquote>${esc(q.quoteOrig)}</blockquote>
     ${q.quoteZh || q.note ? `<details><summary>查看译文与批注</summary>
       ${q.quoteZh ? `<p>${esc(q.quoteZh)}</p>` : ""}${q.note ? `<p>批注 · ${esc(q.note)}</p>` : ""}</details>` : ""}
-    <div class="cs-row">${temp ? '<button class="cs-link" data-clear>清除临时选文</button>' : `<button class="cb-btn-sec" data-practice="${index}" ${state.practice ? "disabled" : ""}>
-      ${state.practice === q.id ? "发送中…" : "在 Sip 考考我"}</button>`}
-      ${!index && !state.second && state.quotes.length > 1 ? '<button class="cs-link" data-pair>＋ 加一句对读</button>' : ""}</div>
+    ${temp || showPair ? `<div class="cs-row">${temp ? '<button class="cs-link" data-clear>清除临时选文</button>' : ""}
+      ${showPair ? '<button class="cs-link" data-pair>＋ 加一句对读</button>' : ""}</div>` : ""}
     ${state.notice?.id === q.id ? `<div role="status" class="cb-foot-note ${state.notice.error ? "err" : ""}">${esc(state.notice.text)}</div>` : ""}
   </div>`;
 }
@@ -202,7 +182,7 @@ export function mountStudy(root: HTMLElement, session: CompanionSession, page: P
       ${state.selectionError ? `<div role="status" class="cb-muted">${esc(state.selectionError)}</div>` : ""}`;
     if (state.loading || !first || (state.loadError && first.id !== TEMP)) {
       root.innerHTML = heading + `<div class="cb-card" role="status">${state.loading ? "正在读取本页划线…" :
-        state.loadError ? esc(state.loadError) : "<strong>先选一句值得再读的话</strong>选中网页正文，点「用网页选文」就能提问。想让 Sip 出题，在选区卡按 H 保存，再刷新划线。"}
+        state.loadError ? esc(state.loadError) : "<strong>先选一句值得再读的话</strong>选中网页正文，点「用网页选文」就能提问，或在选区卡按 H 保存划线后刷新查看。"}
         </div>`;
       bindHeader();
       return;
@@ -245,11 +225,6 @@ export function mountStudy(root: HTMLElement, session: CompanionSession, page: P
           state.first = q.id;
           change(q === second ? first.id : second?.id);
         } else change(q.id);
-      };
-    });
-    root.querySelectorAll<HTMLButtonElement>("[data-practice]").forEach(btn => {
-      btn.onclick = e => {
-        if (e.isTrusted && root.isConnected) void practice(state, quotes[Number(btn.dataset.practice)].id);
       };
     });
     root.querySelectorAll<HTMLButtonElement>("[data-locate]").forEach(btn => {

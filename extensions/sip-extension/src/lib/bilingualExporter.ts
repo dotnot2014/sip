@@ -1,22 +1,25 @@
 /**
- * [INPUT]: 当前页正文和原文、译文节点。clipMetadata 核对文章署名和时间。
- * [OUTPUT]: 剪藏标记正文范围并附上首发信息。整页剪藏补全预格式代码。公式只保留一份表达式。伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
+ * [INPUT]: 当前页正文和原文、译文节点。clipMetadata 核对文章署名和时间。siteAdapters 处理 X / 微信公众号 / 知乎等高频站点。
+ * [OUTPUT]: 剪藏标记正文范围并附上首发信息（站点适配器可附带 videoUrl / cover / xThreadReplies）。整页剪藏补全预格式代码。公式只保留一份表达式。伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
  * [POS]: 统一正文提取，清理导航和扩展浮层，不改原页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { clipMetadata } from "./clipMetadata.ts";
+import { extractSiteClip, findSiteReadingRoot, type XThreadReply } from "./siteAdapters/index.ts";
 import { sendBgMessage } from "./storage.ts";
 import type { EpubExportResponse } from "./types.ts";
 
 const chrome = "script,style,noscript,nav,footer,form,iframe,.sip-ext-root,.sip-ext-gloss,[hidden],[aria-hidden='true']";
 
-// 有多个 article 时，选区所在正文优先。没有选区时忽略推荐栏和短卡片。
+// 有多个 article 时，选区所在正文优先。没有选区时优先站点适配器（避免 X 评论区被当作目录页），忽略推荐栏和短卡片。
 function readingRoot(): HTMLElement {
   const selection = window.getSelection?.();
   const selected = selection?.anchorNode;
   const element = selected?.nodeType === 1 ? selected as Element : selected?.parentElement;
   const active = selected && !selection?.isCollapsed ? element?.closest("article") : null;
   if (active && !active.closest(chrome)) return active as HTMLElement;
+  const siteRoot = findSiteReadingRoot(document, location.href);
+  if (siteRoot && !siteRoot.closest(chrome)) return siteRoot;
   const main = document.querySelector<HTMLElement>("main,[role='main']");
   const articles = Array.from((main ?? document).querySelectorAll<HTMLElement>("article"))
     .filter(el => !el.closest(chrome + ",aside,nav") && !el.parentElement?.closest("article"));
@@ -42,26 +45,57 @@ function readingRoot(): HTMLElement {
   return lead?.el ?? main ?? document.body;
 }
 
-// 顺序读取原文，达到上限即停。保留段落换行，避开浮层和已译副本。
+// 递归克隆节点并展平所有开放 shadowRoot（跳过自身扩展浮层），兼容 Chrome/Safari 且无需额外注入脚本。
+export function cloneWithShadowDom(root: HTMLElement): HTMLElement {
+  const clone = root.cloneNode(false) as HTMLElement;
+  const shadow = root.shadowRoot;
+  const skipShadow = root.classList?.contains("sip-ext-root") || root.classList?.contains("sip-ext-gloss");
+  const sourceNodes = shadow && !skipShadow ? Array.from(shadow.childNodes) : Array.from(root.childNodes);
+  for (const child of sourceNodes) {
+    if (child.nodeType === 1) {
+      const el = child as HTMLElement;
+      if (el.matches?.(".sip-ext-root,.sip-ext-gloss")) continue;
+      clone.appendChild(cloneWithShadowDom(el));
+    } else {
+      clone.appendChild(child.cloneNode(true));
+    }
+  }
+  return clone;
+}
+
+// 顺序读取原文，达到上限即停。保留段落换行，避开浮层和已译副本，并透穿开放 Shadow DOM。
 export function extractReadingContext(limit = 14_000, includeTranslations = false): string {
   const root = readingRoot();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const ignore = chrome + ",aside,button,textarea,select" + (includeTranslations
     ? ",.sip-ext-tr[data-sip-loading],.sip-ext-tr[data-sip-error]"
     : ",.sip-ext-tr");
   const block = ".sip-ext-tr,p,li,div,blockquote,h1,h2,h3,h4,h5,h6,figcaption,tr,section,pre";
   let value = "";
   let previous: Element | null = null;
-  for (let node = walker.nextNode(); node && value.length < limit; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(ignore)) continue;
-    const raw = node.nodeValue ?? "";
-    if (!raw) continue;
-    const paragraph = parent.closest(block);
-    if (paragraph !== previous && value.length) value += "\n\n";
-    previous = paragraph;
-    if (value.length < limit) value += raw.slice(0, limit - value.length);
-  }
+  const visit = (node: Node): void => {
+    if (value.length >= limit) return;
+    if (node.nodeType === 3) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest(ignore)) return;
+      const raw = node.nodeValue ?? "";
+      if (!raw) return;
+      const paragraph = parent.closest(block);
+      if (paragraph !== previous && value.length) value += "\n\n";
+      previous = paragraph;
+      value += raw.slice(0, limit - value.length);
+      return;
+    }
+    if (node.nodeType === 1) {
+      const el = node as HTMLElement;
+      if (el.matches?.(ignore)) return;
+      if (el.shadowRoot) {
+        for (const child of Array.from(el.shadowRoot.childNodes)) visit(child);
+        return;
+      }
+      for (const child of Array.from(el.childNodes)) visit(child);
+    }
+  };
+  visit(root);
   return value.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, limit);
 }
 
@@ -87,9 +121,31 @@ export function buildCleanBilingualHtml(mode: "original" | "bilingual" = "biling
   html: string;
   clipScope?: "article";
   published?: string;
+  siteName?: string;
+  videoUrl?: string;
+  cover?: string;
+  xThreadReplies?: XThreadReply[];
 } {
+  if (mode === "original") {
+    const selection = window.getSelection?.();
+    const selected = selection?.anchorNode;
+    const selEl = selected?.nodeType === 1 ? selected as Element : selected?.parentElement;
+    const activeArticle = selected && !selection?.isCollapsed ? selEl?.closest("article") : null;
+    const siteRoot = findSiteReadingRoot(document, location.href);
+    const selectingOtherArticle = !!activeArticle && (!siteRoot || (activeArticle !== siteRoot && !siteRoot.contains(activeArticle)));
+    if (!selectingOtherArticle) {
+      const siteClip = extractSiteClip(document, location.href);
+      if (siteClip) {
+        return {
+          ...siteClip,
+          url: location.href,
+          clipScope: "article",
+        };
+      }
+    }
+  }
   const source = readingRoot();
-  const clone = source.cloneNode(true) as HTMLElement;
+  const clone = cloneWithShadowDom(source);
   const discard = source.matches("article") ? chrome :
     mode === "original" ? chrome + ",aside" : chrome + ",header,aside";
   clone.querySelectorAll(discard).forEach((n) => n.remove());
@@ -190,7 +246,7 @@ export function openCleanPrintPdf(): void {
     body {
       max-width: 760px; margin: 36px auto; padding: 0 28px;
       color: #1f1a16; background: #fff;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
       font-size: 14.5px; line-height: 1.75;
     }
     h1 { font-size: 24px; line-height: 1.35; margin-bottom: 6px; }

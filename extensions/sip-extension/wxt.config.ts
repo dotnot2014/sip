@@ -1,6 +1,6 @@
 /**
  * [INPUT]: WXT 根据目标浏览器选取入口。package.json 提供扩展版本。
- * [OUTPUT]: 按浏览器声明权限、命令、弹窗、图标倍率和网页可访问脚本。
+ * [OUTPUT]: 按浏览器声明权限、命令、弹窗、图标倍率、网页可访问脚本和文楷字体。
  * [POS]: Chrome 使用侧边栏。Safari 交给 WXT 转换为 MV2。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,17 @@ const toolbarIcons = Object.fromEntries(
 
 export default defineConfig({
   srcDir: "src",
+  vite: () =>
+    process.env.SIP_EXT_FAST === "1"
+      ? {
+          build: {
+            minify: false,
+            sourcemap: false,
+            cssMinify: false,
+            reportCompressedSize: false,
+          },
+        }
+      : {},
   manifest: ({ browser }) => {
     const isSafari = browser === "safari";
     return {
@@ -36,6 +47,7 @@ export default defineConfig({
           }),
       host_permissions: ["http://127.0.0.1/*", "http://localhost/*", "<all_urls>"],
       web_accessible_resources: [
+        { resources: ["wenkai.woff2"], matches: ["<all_urls>"] },
         {
           resources: ["yt-hook.js"],
           matches: [
@@ -47,20 +59,24 @@ export default defineConfig({
       ],
       commands: {
         "toggle-bilingual": {
-          suggested_key: { default: "Alt+T", mac: "Alt+T" },
-          description: "切换当前网页双语对照翻译",
+          suggested_key: { default: "Alt+Shift+T", mac: "Alt+Shift+T" },
+          description: "翻译选中文本，或切换当前网页双语对照",
         },
-        "toggle-vocab-highlights": {
-          suggested_key: { default: "Alt+H", mac: "Alt+H" },
-          description: "切换当前网页生词本高亮回显",
+        "ask-selection": {
+          suggested_key: { default: "Alt+Shift+Q", mac: "Alt+Shift+Q" },
+          description: "引用选中文本打开 Sip AI 问答",
         },
         "clip-page": {
-          suggested_key: { default: "Alt+S", mac: "Alt+S" },
+          suggested_key: { default: "Alt+Shift+S", mac: "Alt+Shift+S" },
           description: "剪藏当前网页到 Sip 精读",
         },
         "open-companion": {
-          suggested_key: { default: "Alt+B", mac: "Alt+B" },
-          description: "打开 Sip 伴读大脑",
+          suggested_key: { default: "Alt+Shift+B", mac: "Alt+Shift+B" },
+          description: "打开 Sip 伴读大脑（有选区时同步引用）",
+        },
+        "toggle-vocab-highlights": {
+          // Chrome 最多预设四个快捷键。保留命令，允许用户自行分配。
+          description: "切换当前网页生词本高亮回显",
         },
         "open-spotlight": {
           // Chrome 最多预设四个快捷键。保留命令，允许用户自行分配。

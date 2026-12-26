@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+[INPUT]: Vite dev server 与 workbench/main.ts。
+[OUTPUT]: Sip 浏览器扩展 UI 热更新工作台外壳页面。
+[POS]: 本地开发提速工具，不进入 chrome-mv3 / safari-mv2 构建产物。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sip Extension UI Workbench (HMR)</title>
+    <link rel="stylesheet" href="https://fontsapi.zeoseven.com/292/main/result.css" />
+  </head>
+  <body>
+    <div id="wb-root"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

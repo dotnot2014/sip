@@ -1,6 +1,6 @@
 """
 [INPUT]: 构建后的 Chrome MV3、Playwright 和翻译失败回环夹具。
-[OUTPUT]: 展开翻译设置。验证对比避开相同服务、交换结果、划词引擎偏好、实际结果来源、刷新、跟随网页与设置写入失败。
+[OUTPUT]: 验证选区卡无蓝框、单行可折叠原文、Bob 式多引擎勾选并行对照与持久化、选用结果不重查、卡片内联朗读不弹新悬浮窗，以及快速追问交接。
 [POS]: 从扩展界面操作实际浏览器存储。隔离用户配置、桌面端和外部请求。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from e2e_harness import install_fast_screenshot_patch
 from reading_e2e import mode, set_settings
 from selection_recovery_e2e import COMPARISON, PRIMARY, fixture_server, open_article, select
 
@@ -21,12 +22,20 @@ def read_settings(worker):
     return worker.evaluate("(key) => chrome.storage.local.get(key).then(all => all[key])", KEY)
 
 
-def choose(page, card, engine):
-    button = card.locator(f"[data-engine='{engine}']")
-    button.focus()
-    page.keyboard.press("Enter")
-    expect(button).to_have_attribute("aria-pressed", "true")
-    expect(button).to_be_focused()
+def open_engine_menu(card):
+    trigger = card.locator("[data-act='toggle-engine-menu']")
+    if trigger.get_attribute("aria-expanded") != "true":
+        trigger.click()
+    menu = card.get_by_role("menu", name="选择翻译引擎")
+    expect(menu).to_be_visible()
+    return menu
+
+
+def toggle_engine(card, engine):
+    menu = open_engine_menu(card)
+    button = menu.locator(f"[data-engine='{engine}']")
+    button.click()
+    return menu
 
 
 def close(page, card):
@@ -35,6 +44,7 @@ def close(page, card):
 
 
 def run(extension, evidence):
+    install_fast_screenshot_patch()
     evidence.mkdir(parents=True, exist_ok=True)
     with fixture_server() as (origin, bridge), TemporaryDirectory(prefix="sip-selection-engine-") as profile, sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
@@ -52,68 +62,84 @@ def run(extension, evidence):
             page = context.pages[0]
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             set_settings(worker, origin, translateEngine="microsoft", inputTranslateEnabled=True, youtubeDualSubEnabled=True)
-            initial = read_settings(worker)
             open_article(page, origin)
             card = select(page, "#quote-second")
-            expect(card.get_by_text("划词默认 · 跟随网页")).to_be_visible()
+            expect(card).to_be_focused()
+            assert card.evaluate("el => getComputedStyle(el).outlineStyle") == "none"
+            expect(card.get_by_text("划词默认")).to_have_count(0)
+            expect(card.get_by_text("设为默认")).to_have_count(0)
+            expect(card.get_by_text("跟随网页")).to_have_count(0)
+            expect(card.get_by_role("button", name="对比", exact=True)).to_have_count(0)
+            # 原文默认单行折叠，点击可展开再收起
+            orig = card.locator("[data-act='toggle-orig']")
+            expect(orig).to_be_visible()
+            expect(orig).to_have_attribute("aria-expanded", "false")
+            orig.click()
+            expect(orig).to_have_attribute("aria-expanded", "true")
+            page.screenshot(path=evidence / "01-expanded-orig.png")
+            orig.click()
+            expect(orig).to_have_attribute("aria-expanded", "false")
+
             expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
+            expect(card.locator("[data-act='toggle-engine-menu']")).to_contain_text("翻译 · 微软翻译")
             assert bridge["lookups"][-1]["engine"] == "microsoft"
+            page.screenshot(path=evidence / "01-clean-popover-no-blue-ring.png")
 
-            choose(page, card, "google")
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            expect(card.get_by_role("button", name="谷歌", exact=True)).to_be_visible()
-            expect(card.get_by_role("button", name="微软", exact=True)).to_be_visible()
-            expect(card.get_by_text("结果来源 · 微软翻译", exact=True)).to_be_visible()
-            assert read_settings(worker) == initial
-            close(page, card)
+            # 点击内联朗读：在同卡片内出现朗读条，不创建第二个 .sip-ext-root 浮层
+            roots_before = page.locator("aside.sip-ext-root").count()
+            card.get_by_role("button", name="内联朗读选文", exact=True).click()
+            expect(card.locator(".tts-bar")).to_be_visible()
+            assert page.locator("aside.sip-ext-root").count() == roots_before
+            page.screenshot(path=evidence / "02-inline-tts.png")
+            card.get_by_role("button", name="停止朗读").first.click()
+            expect(card.locator(".tts-bar")).to_have_count(0)
 
-            card = select(page, "#quote-first")
-            expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
-            assert bridge["lookups"][-1]["engine"] == "microsoft"
-            choose(page, card, "google")
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            pin = card.get_by_role("button", name="设为默认", exact=True)
-            pin.focus()
-            page.keyboard.press("Enter")
-            expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
-            expect(pin).to_be_focused()
-            saved = read_settings(worker)
-            assert saved["selectionTranslateEngine"] == "google"
-            assert {key: saved[key] for key in initial} == initial
-            page.screenshot(path=evidence / "01-google-preference-microsoft-result.png")
-            close(page, card)
+            # Bob 式多引擎勾选：勾选谷歌立即并行翻译，显示两张堆叠卡片
+            menu = open_engine_menu(card)
+            expect(menu.get_by_role("menuitemcheckbox", name="微软")).to_have_attribute("aria-checked", "true")
+            expect(menu.get_by_role("menuitemcheckbox", name="谷歌")).to_have_attribute("aria-checked", "false")
+            menu.locator("[data-engine='google']").click()
+            expect(menu.locator("[data-engine='google']")).to_have_attribute("aria-checked", "true")
+            expect(card.locator("[data-engine-block='microsoft']")).to_be_visible()
+            expect(card.locator("[data-engine-block='google']")).to_be_visible()
+            expect(card.locator("[data-engine-block='microsoft']").get_by_text(PRIMARY, exact=True)).to_be_visible()
+            expect(card.locator("[data-engine-block='google']").get_by_text(COMPARISON, exact=True)).to_be_visible()
+            page.screenshot(path=evidence / "02-multi-engine-bob.png")
+            # Esc 先收起菜单而不关闭卡片
+            page.keyboard.press("Escape")
+            expect(menu).to_have_count(0)
+            expect(card).to_be_visible()
+            expect(card.locator("[data-act='toggle-engine-menu']")).to_be_focused()
+            expect(card.locator("[data-act='toggle-engine-menu']")).to_contain_text("已选 2 个引擎")
 
-            page.reload()
-            expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
-            card = select(page, "#quote-second")
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
-            assert bridge["lookups"][-1]["engine"] == "google"
-            # 请求谷歌，实际返回微软。用第三家对比，不重复请求前两家。
-            card.get_by_role("button", name="对比", exact=True).click()
-            adopt = card.get_by_role("button", name="用这版", exact=True)
-            expect(adopt).to_be_visible()
-            assert bridge["lookups"][-1]["engine"] == "bilibili"
+            # 选用第二版不重新请求
             queries = len(bridge["lookups"])
-            adopt.focus()
-            page.keyboard.press("Enter")
-            expect(card.locator(".main-tr")).to_have_text(PRIMARY)
-            expect(adopt).to_be_focused()
-            expect(card.get_by_role("button", name="复制", exact=True)).to_be_enabled()
-            expect(card.get_by_role("button", name="B 站", exact=True)).to_have_attribute("aria-pressed", "true")
-            expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
+            adopt = card.locator("[data-adopt-engine='google']")
+            expect(adopt).to_be_visible()
             adopt.click()
-            expect(card.locator(".main-tr")).to_have_text(COMPARISON)
+            expect(card.locator("[data-engine-block='google'] .main-tr")).to_have_text(COMPARISON)
+            expect(card.locator("[data-engine-block='microsoft'] .tr-adopt")).to_be_visible()
             assert len(bridge["lookups"]) == queries
-            assert read_settings(worker)["selectionTranslateEngine"] == "google"
-            print("PASS two-way swap chooses another source without a third lookup or changing the default")
-            choose(page, card, "ai")
-            expect(adopt).to_have_count(0)
-            card.get_by_role("button", name="对比", exact=True).click()
-            expect(card.get_by_text("对比 · 微软翻译", exact=True)).to_be_visible()
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            assert read_settings(worker)["selectionTranslateEngine"] == "google"
+            assert read_settings(worker)["selectionEngines"] == ["microsoft", "google"]
             close(page, card)
+
+            # 新开选区自动按已勾选的两引擎并行翻译
+            before_reopen = len(bridge["lookups"])
+            card = select(page, "#para-two")
+            expect(card.locator("[data-engine-block='microsoft']")).to_be_visible()
+            expect(card.locator("[data-engine-block='google']")).to_be_visible()
+            expect(card.locator("[data-engine-block='google']")).to_contain_text(COMPARISON)
+            recent_engines = {r["engine"] for r in bridge["lookups"][before_reopen:]}
+            assert {"microsoft", "google"}.issubset(recent_engines), recent_engines
+            # 从块头直接移除谷歌，恢复单引擎视图并更新持久化
+            card.locator("[data-remove-engine='google']").click()
+            expect(card.locator("[data-engine-block]")).to_have_count(0)
+            expect(card.locator(".main-tr")).to_have_text(PRIMARY)
+            expect(card.locator("[data-act='toggle-engine-menu']")).to_contain_text("翻译 · 微软翻译")
+            assert read_settings(worker)["selectionEngines"] is None
+            close(page, card)
+
+            print("PASS 1-line collapsible original, inline TTS, Bob multi-engine parallel & persistence")
 
             mode(page, "仅译")
             expect(page.locator("#para-one > .sip-ext-tr")).to_have_text(PRIMARY)
@@ -126,91 +152,59 @@ def run(extension, evidence):
                 page.keyboard.press("Space")
             expect(input_box).to_have_value(PRIMARY)
             assert bridge["lookups"][-1]["engine"] == "microsoft"
-            print("PASS temporary choice, fallback labels, explicit save, reload, compare, page translation and input")
 
             popup = context.new_page()
             extension_id = urlsplit(worker.url).netloc
             popup.goto(f"chrome-extension://{extension_id}/popup.html")
-            popup.locator("#translation summary").click()
+            popup.locator("#btn-translate-quick").click()
             popup.locator("[data-engine='bilibili']").click()
             expect(popup.locator("[data-engine='bilibili']")).to_have_class("active")
             popup.close()
             page.bring_to_front()
+            worker.evaluate("""async ([key, engine]) => {
+              const all = await chrome.storage.local.get(key);
+              await chrome.storage.local.set({ [key]: { ...all[key], selectionTranslateEngine: engine, selectionEngines: null } });
+            }""", [KEY, None])
             open_article(page, origin)
             card = select(page, "#para-two")
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            assert bridge["lookups"][-1]["engine"] == "google"
-            follow = card.get_by_role("button", name="跟随网页", exact=True)
-            follow.focus()
-            page.keyboard.press("Enter")
-            expect(card.get_by_text("划词默认 · 跟随网页", exact=True)).to_be_visible()
             expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
-            expect(follow).to_be_focused()
             assert bridge["lookups"][-1]["engine"] == "bilibili"
-            settled = read_settings(worker)
-            assert settled["selectionTranslateEngine"] is None and settled["translateEngine"] == "bilibili"
-            page.screenshot(path=evidence / "02-follow-web-engine.png")
-            close(page, card)
 
-            bridge["mode"] = "failure"
-            card = select(page, "#quote-second")
-            expect(card.get_by_role("button", name="重试翻译", exact=True)).to_be_visible()
-            choose(page, card, "ai")
-            expect(card.get_by_role("button", name="重试翻译", exact=True)).to_be_visible()
-            worker.evaluate("""() => {
-              globalThis.restoreTestStorageSet = chrome.storage.local.set;
-              chrome.storage.local.set = () => Promise.reject(new Error("synthetic write failure"));
-            }""")
-            pin = card.get_by_role("button", name="设为默认", exact=True)
+            # 固定弹窗、点击外部不关闭、拖动头部保持位置、一键重新翻译
+            pin = card.get_by_role("button", name="固定弹窗", exact=True)
             pin.click()
-            expect(card.get_by_text("划词默认 · 跟随网页 · 保存失败，请重试", exact=True)).to_be_visible()
-            assert read_settings(worker)["selectionTranslateEngine"] is None
-            page.screenshot(path=evidence / "03-error-no-false-preference.png")
-            worker.evaluate("() => { chrome.storage.local.set = globalThis.restoreTestStorageSet; }")
-            pin.click()
-            expect(card.get_by_text("划词默认 · AI", exact=True)).to_be_visible()
-            assert read_settings(worker)["selectionTranslateEngine"] == "ai"
-            expect(card.get_by_role("button", name="重试翻译", exact=True)).to_be_visible()
-            close(page, card)
-            page.reload()
-            expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
-            card = select(page, "#quote-second")
-            expect(card.get_by_role("button", name="重试翻译", exact=True)).to_be_visible()
-            assert bridge["lookups"][-1]["engine"] == "ai" and read_settings(worker)["translateEngine"] == "bilibili"
-            print("PASS toolbar changes, one-click follow, and real settings failure/retry without changing the page engine")
-            close(page, card)
+            expect(card.get_by_role("button", name="取消固定", exact=True)).to_have_attribute("aria-pressed", "true")
+            page.mouse.click(5, 5)
+            expect(card).to_be_visible()
+            before_box = card.bounding_box()
+            head = card.locator(".head")
+            hbox = head.bounding_box()
+            page.mouse.move(hbox["x"] + hbox["width"] * 0.5, hbox["y"] + hbox["height"] * 0.5)
+            page.mouse.down()
+            page.mouse.move(hbox["x"] + hbox["width"] * 0.5 + 80, hbox["y"] + hbox["height"] * 0.5 + 40)
+            page.mouse.up()
+            after_box = card.bounding_box()
+            assert after_box["x"] > before_box["x"] + 50 and after_box["y"] > before_box["y"] + 20
+            page.screenshot(path=evidence / "03-pinned-and-dragged.png")
+            before_lookups = len(bridge["lookups"])
+            card.get_by_role("button", name="重新翻译", exact=True).click()
+            expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
+            assert len(bridge["lookups"]) == before_lookups + 1
+            print("PASS pin keeps open on outside click, drag repositions, regenerate retries lookup")
 
-            page.set_viewport_size({"width": 320, "height": 270})
-            card = select(page, "#quote-second")
-            card.get_by_role("button", name="保存原文", exact=True).click()
-            expect(card.get_by_text("原文已保存", exact=True)).to_be_visible()
-            note = card.get_by_role("textbox", name="批注")
-            note.fill("窄窗中的批注草稿")
-            choose(page, card, "google")
-            expect(card.get_by_role("button", name="重试翻译", exact=True)).to_be_visible()
-            content = card.get_by_role("region", name="卡片内容")
-            offset = content.evaluate("node => { node.scrollTop = 38; return node.scrollTop; }")
-            assert offset > 0
-            pin = card.get_by_role("button", name="设为默认", exact=True)
-            pin.focus()
-            page.keyboard.press("Enter")
-            expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
-            expect(pin).to_be_focused()
-            expect(note).to_have_value("窄窗中的批注草稿")
-            assert content.evaluate("node => node.scrollTop") == offset
-            boxes = [card.bounding_box(), content.bounding_box(), pin.bounding_box()]
-            assert all(box and box["x"] >= 0 and box["x"] + box["width"] <= 320
-                       and box["y"] >= 0 and box["y"] + box["height"] <= 270 for box in boxes)
-            note.focus()
-            note.scroll_into_view_if_needed()
-            page.screenshot(path=evidence / "04-narrow-card-preserves-note.png")
-            print("PASS narrow viewport preserves page selection, card scroll, focus and editable draft")
+            # 快速追问：Enter 关闭选区卡并把原文、译文和问题交给伴读
+            followup = card.get_by_role("textbox", name="快速追问", exact=True)
+            followup.fill("啥意思")
+            followup.press("Enter")
+            expect(card).to_have_count(0)
+            page.wait_for_timeout(200)
+            print("PASS quick followup handoff closes popover cleanly")
         finally:
             context.close()
 
 
 if __name__ == "__main__":
-    parser = ArgumentParser(description="核验扩展划词引擎默认与跟随网页")
+    parser = ArgumentParser(description="核验精简选区卡、Bob 多引擎并行与内联朗读")
     parser.add_argument("--extension", type=Path, default=Path(".output/chrome-mv3"))
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
