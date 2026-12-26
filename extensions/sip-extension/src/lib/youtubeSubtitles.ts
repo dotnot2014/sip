@@ -1104,8 +1104,25 @@ export class YouTubeSubtitlesController {
 
   private renderCue(cue: CaptionCue | undefined): void {
     if (!this.overlay || !cue) return;
+    const cueKey = `${cue.start}:${cue.end}:${this.clozeMode ? 1 : 0}:${this.vocabMap.size}:${cue.text}`;
+    const existingBox = this.overlay.querySelector<HTMLElement>(".sip-yt-box");
+    if (existingBox && existingBox.dataset.cueKey === cueKey) {
+      const existingZh = existingBox.querySelector<HTMLElement>(".sip-yt-zh");
+      if (cue.zh) {
+        const zh = existingZh ?? document.createElement("div");
+        zh.className = this.blurZh ? "sip-yt-zh blurred" : "sip-yt-zh";
+        zh.textContent = cue.zh;
+        if (!existingZh) existingBox.appendChild(zh);
+      } else if (existingZh) {
+        existingZh.remove();
+      }
+      this.refreshBar();
+      return;
+    }
+
     const box = document.createElement("div");
     box.className = "sip-yt-box";
+    box.dataset.cueKey = cueKey;
 
     const en = document.createElement("div");
     en.className = "sip-yt-en";

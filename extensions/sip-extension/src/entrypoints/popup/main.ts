@@ -721,12 +721,10 @@ function render(): void {
 
       <div class="popup-footer">
         <span data-pin-guide hidden></span>
-        <button type="button" id="btn-popup-support" class="popup-foot-btn">
-          ${ICONS.heart}<span>请作者喝咖啡</span>
-        </button>
+        <button type="button" id="btn-popup-about" class="popup-foot-link">关于 Sip</button>
         ${
           status.connected
-            ? `<button type="button" id="btn-popup-about" class="popup-foot-link">关于 Sip</button>`
+            ? ""
             : `<a class="popup-foot-link" href="https://sip.qiaomu.ai/download/" target="_blank" rel="noopener noreferrer">下载桌面端 →</a>`
         }
       </div>
@@ -743,7 +741,6 @@ function render(): void {
 
 function bindEvents(hiddenRules: string[]): void {
   document.getElementById("btn-open-options")?.addEventListener("click", () => openOptionsPage());
-  document.getElementById("btn-popup-support")?.addEventListener("click", () => openOptionsPage("#about"));
   document.getElementById("btn-popup-about")?.addEventListener("click", () => openOptionsPage("#about"));
   document.getElementById("btn-more-translation")?.addEventListener("click", () => openOptionsPage("#translation"));
   document.getElementById("btn-more-selection")?.addEventListener("click", () => openOptionsPage("#translation"));

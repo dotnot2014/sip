@@ -24,7 +24,7 @@ scripts/chrome-dev.mjs: 常驻隔离 Chromium + 内置 Mock Sip 桥接/夹具服
 scripts/chrome-ctl.mjs: 零冷启直连常驻 Chromium 的控制 CLI（status / reload / open / eval / screenshot / stop）。
 scripts/workbench.mjs: 启动 Vite HMR UI 工作台（默认 5179 端口），直接挂载真实 UI 模块实现 ~50ms 热更新。
 scripts/run-e2e.mjs: 自动定位 Playwright Python、按需增量快构并调度 run-e2e.py（支持 --unit 并行单测）。
-scripts/run-e2e.py: 多进程并行运行 10 项隔离 Chromium E2E，默认仅失败截屏，支持 --changed / --only / --evidence。
+scripts/run-e2e.py: 多进程并行运行 11 项隔离 Chromium E2E（含 youtube），默认仅失败截屏，支持 --changed / --only / --evidence。
 workbench/: UI HMR 热更新工作台（mockRuntime.ts、index.html、main.ts、popup.html、options.html），不进入扩展产物。
 tests/e2e_harness.py: failure-only 按需截屏补丁与动态代理 Chromium 复用池（PooledBrowser）。
 tests/shortcuts.node.ts: 验证 macOS/Windows 自定义快捷键录制解析（含 Option 死键保护）、匹配、冲突检测、格式化、规范化与恢复默认判定。

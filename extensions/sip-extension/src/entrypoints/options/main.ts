@@ -2122,9 +2122,10 @@ function renderAbout(): string {
       <div class="items">
         <div class="item">
           <div class="item-info">
-            <span class="item-label">数据只留本机</span>
-            <span class="item-desc">划线、生词、笔记和提示词只发往本机 Sip，不上传第三方服务器。</span>
+            <span class="item-label">数据与隐私</span>
+            <span class="item-desc">连接本机 Sip 时，划线、生词、笔记与本机语音仅在本机处理；独立模式下，仅在你主动授权免费翻译或自行配置 AI / 语音服务后，才将对应请求直连所选服务商。密钥只存本浏览器，不上传第三方。</span>
           </div>
+          <a class="btn btn-sm" href="https://sip.qiaomu.ai/extension-privacy.html" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">隐私政策 ${cbIcon("arrowUpRight", 12)}</a>
         </div>
       </div>
     </div>

@@ -282,7 +282,9 @@ def run(extension, evidence):
             expect(button).to_be_visible()
             track("A new start.")
             expect(en).to_have_css("font-family", re.compile(".*WenKai.*"))
-            assert en.bounding_box()["y"] < y - 95
+            expect(en).to_be_visible()
+            reloaded_box = en.bounding_box()
+            assert reloaded_box is not None and reloaded_box["y"] < y - 95, (reloaded_box, y)
             page.set_viewport_size({"width": 510, "height": 340})
             button.click()
             page.screenshot(path=evidence / "small.png")

@@ -28,8 +28,9 @@ export default defineConfig({
     return {
       name: "Sip · 细品",
       short_name: "Sip",
-      description:
-        "双语对照翻译、图鉴级语境划词与长难句拆解、全网生词本高亮、YouTube/B站/Netflix 双语字幕与时间轴、伴读大脑与一键剪藏（Safari & Chrome）。",
+      description: isSafari
+        ? "Bilingual web & video reader with contextual lookup, AI side panel & clipper. 网页与视频双语精读、语境划词、YouTube/B站字幕、AI 伴读与一键剪藏（Safari）。"
+        : "Bilingual web & video reader with contextual lookup, AI side panel & clipper. 网页与视频双语精读、语境划词、YouTube/B站字幕、AI 伴读与一键剪藏。",
       icons: {
         ...toolbarIcons,
         64: "icon/64.png",

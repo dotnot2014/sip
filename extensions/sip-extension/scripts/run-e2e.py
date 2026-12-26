@@ -1,6 +1,6 @@
 """
-[INPUT]: 已构建的 Chrome MV3 扩展目录、可选 --changed / --only / --evidence / --workers / --all。
-[OUTPUT]: 多进程并行运行 10 项隔离 Chromium E2E 回归，默认仅失败截屏，输出耗时汇总表。
+[INPUT]: Chrome 生产包。可选 --changed / --only / --evidence / --workers / --all。
+[OUTPUT]: 多进程并行运行 11 项隔离 Chromium E2E 回归，默认仅失败截屏，输出耗时汇总表。
 [POS]: 全量 Chrome E2E 回归调度器，把串行冷启压缩到 1 轮并行时间。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -28,6 +28,7 @@ ALL_SUITES = [
     "selection_keyboard",
     "selection_recovery",
     "selection_engine",
+    "youtube",
 ]
 
 SUITE_ARGS = {
@@ -41,6 +42,7 @@ SUITE_ARGS = {
     "selection_keyboard": ("tests/selection_keyboard_e2e.py", "cli_ext_ev"),
     "selection_recovery": ("tests/selection_recovery_e2e.py", "cli_ext_ev"),
     "selection_engine": ("tests/selection_engine_e2e.py", "cli_ext_ev"),
+    "youtube": ("tests/youtube_e2e.py", "cli_ext_ev"),
 }
 
 SHARED_CORE_FILES = {
@@ -104,6 +106,9 @@ def detect_changed_suites() -> tuple[list[str], str]:
         elif "bilingual" in f or "clip" in f or "highlight" in f or "webHighlighter" in f:
             selected.add("reading")
             reasons.append(f)
+        elif any(k in f for k in ("youtube", "bilibili", "videoSubtitle", "videoTranscript", "caption")):
+            selected.add("youtube")
+            reasons.append(f)
         elif f.endswith("_e2e.py"):
             name = Path(f).stem.removesuffix("_e2e")
             if name in ALL_SUITES:
@@ -151,7 +156,7 @@ def main() -> int:
     parser.add_argument("--evidence", type=Path, default=None, help="指定目录时保存完整截图证据；默认仅失败截屏")
     parser.add_argument("--only", type=str, default="", help="逗号分隔的 suite 名称")
     parser.add_argument("--changed", action="store_true", help="根据 git 改动文件精准选择受影响的 E2E")
-    parser.add_argument("--all", action="store_true", help="强制运行全部 9 项 E2E")
+    parser.add_argument("--all", action="store_true", help="强制运行全部 11 项 E2E")
     parser.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 4))
     args = parser.parse_args()
 
