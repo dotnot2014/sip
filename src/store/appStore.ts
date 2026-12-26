@@ -24,7 +24,7 @@ import { INSPECTOR_MIN } from "../utils/workspaceLayout";
 import { readArticleTabs, readMediaTabs, type OptionalArticleTab, type OptionalMediaTab } from "./mediaReading";
 import { desktopFiles } from "../utils/desktopFiles";
 import { Window } from "nsh/desktop";
-import { colorScheme, computed, effect, lifecycle, signal, Storage } from "nsh";
+import { colorScheme, computed, effect, lifecycle, Picker, signal, Storage } from "nsh";
 import { bumpSettingsWriteEpoch, getSettingsWriteEpoch, sipApi, type ArticleFulltextResult } from "../api/client";
 import { formatAiMemoryPrefix } from "../utils/aiMemoryPrompt";
 import { classifyAiError } from "../utils/aiErrorAction";
@@ -138,7 +138,7 @@ import {
   syncCustomFontsToNative,
 } from "../utils/fonts";
 import { inferSocialAuthPlatform, parseSocialMeta } from "../utils/socialMeta";
-import { books, hydrateBooksFromBootstrap } from "./bookStore";
+import { books, hydrateBooksFromBootstrap, openBookReader } from "./bookStore";
 import {
   refreshXStatus,
   startXBookmarksWatcher,
@@ -1554,18 +1554,40 @@ export const episodeChatPrep = signal<EpisodeChatPrepState | null>(null);
 export const episodeDeepStream = signal<{ episodeId: string; text: string } | null>(null);
 export const episodeGuideStream = signal<{ episodeId: string; text: string } | null>(null);
 
+let lastDesktopWarmAt = 0;
+let lastDesktopWarmKey = "";
+
+/** Fire-and-forget pre-warm for CLI/ACP process pools and API TLS sockets (5s per-target debounce). */
+export function warmDesktopAi(providerId?: string, model?: string): void {
+  const key = `${providerId ?? ""}|${model ?? ""}`;
+  const now = Date.now();
+  if (key === lastDesktopWarmKey && now - lastDesktopWarmAt < 5000) return;
+  lastDesktopWarmKey = key;
+  lastDesktopWarmAt = now;
+  void sipApi.warmAi(providerId || model ? { providerId, model } : undefined).catch(() => {});
+}
+
 export function startAiStreamPoll(
   key: string,
   onText: (text: string) => void,
   onStatus?: (status: string) => void,
-  intervalMs = 100
+  intervalMs = 35
 ): () => void {
   let stopped = false;
   let inflight = false;
   let offset = 0;
   let acc = "";
   let lastStatus = "";
-  const timer = setInterval(() => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const preTtftMs = Math.min(20, intervalMs);
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      timer = null;
+      tick();
+    }, delayMs);
+  };
+  const tick = () => {
     if (stopped || inflight) return;
     inflight = true;
     void sipApi
@@ -1581,7 +1603,13 @@ export function startAiStreamPoll(
           if (res.reset) {
             acc = res.delta;
             offset = res.offset ?? acc.length;
-            if (acc) onText(acc);
+            if (acc) {
+              onText(acc);
+            } else if (nextStatus) {
+              // Backend explicitly cleared stream to enter a tool/synthesis status phase;
+              // clear stale pre-tool text so AiThinkingPill shows the live status immediately.
+              onText("");
+            }
           } else if (res.delta.length > 0) {
             acc += res.delta;
             offset = res.offset ?? offset + res.delta.length;
@@ -1597,11 +1625,16 @@ export function startAiStreamPoll(
       .catch(() => {})
       .finally(() => {
         inflight = false;
+        schedule(acc.length === 0 ? preTtftMs : intervalMs);
       });
-  }, intervalMs);
+  };
+  schedule(16);
   return () => {
     stopped = true;
-    clearInterval(timer);
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
   };
 }
 
@@ -1793,24 +1826,31 @@ function isMissingAiKeyError(err: unknown): boolean {
 
 type Arrival = NonNullable<Awaited<ReturnType<typeof sipApi.getObsidianRevision>>["pendingClip"]>;
 
-// 主窗口在轮询前接入练习。独立窗口无需反向加载依赖 appStore 的助理分块。
-type PracticeHandler = (highlightId: string) => Promise<void>;
-let practiceHandler: PracticeHandler | undefined;
-export function registerHighlightPractice(handler: PracticeHandler) {
-  practiceHandler = handler;
-}
-
-// 前台请求共享一个队列。练习不产生剪藏，不变更当前文件夹，也不触发剪藏提示。
+// 前台请求共享一个队列。检索直达不变更当前文件夹，也不触发剪藏提示。
 export async function openArrivedClip(clip: Arrival) {
   if (lifecycle() !== "active") {
     try { Window.get("main")?.focus(); } catch { /* 无窗口时仍能接收阅读请求。 */ }
   }
-  if ("practiceHighlightId" in clip) {
-    if (!practiceHandler) {
-      notify(t("assistant.practiceFailed"), "error");
+  if ("spotlightOpen" in clip) {
+    try { Window.get("main")?.focus(); } catch { /* ignore */ }
+    const { kind, id, sourceKind, query } = clip.spotlightOpen;
+    if (kind === "highlight") {
+      await openHighlightFromCommand(id, query ?? "");
       return;
     }
-    return practiceHandler(clip.practiceHighlightId);
+    if (kind === "episode" || kind === "media") {
+      await openEpisodeFromCommand(id);
+      return;
+    }
+    if (kind === "book") {
+      await openBookReader(id);
+      return;
+    }
+    await openArticleFromCommand(
+      id,
+      sourceKind || (kind === "obsidian" ? "obsidian" : undefined),
+    );
+    return;
   }
   const channel: ChannelSelection = { mode: "obsidian", sourceId: clip.sourceId, label: clip.sourceName };
   const id = clip.articleId;
@@ -1838,8 +1878,8 @@ export function startTaskPolling() {
       .getObsidianRevision(openOnly)
       .then(async ({ revision, pendingClip }) => {
         if (openOnly && !pendingClip) return;
-        if (pendingClip && "practiceHighlightId" in pendingClip) {
-          // 未消费的书库版本留给下一次轮询。练习不等待文件夹重载。
+        if (pendingClip && "spotlightOpen" in pendingClip) {
+          // 未消费的书库版本留给下一次轮询。检索直达不等待文件夹重载。
           if (pendingClip.openInSip) await openArrivedClip(pendingClip);
           return;
         }
@@ -6398,6 +6438,170 @@ export async function refreshSingleSource(
     }
   } catch (e) {
     notify(`刷新「${label}」失败：${String(e)}`, "error");
+  }
+}
+
+let opmlRefreshSeq = 0;
+
+function refreshImportedFeedsInBackground(feedIds: string[]) {
+  const unique = Array.from(new Set(feedIds.map((s) => s.trim()).filter(Boolean)));
+  if (unique.length === 0) return;
+  const seq = ++opmlRefreshSeq;
+  void (async () => {
+    let totalAdded = 0;
+    const chunkSize = 10;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      if (seq !== opmlRefreshSeq) return;
+      const chunk = unique.slice(i, i + chunkSize);
+      try {
+        const res = await sipApi.refreshPersonalBatch(chunk);
+        if (Array.isArray(res?.personalFeeds)) {
+          personalFeeds.set(res.personalFeeds);
+        }
+        totalAdded += typeof res?.added === "number" ? res.added : 0;
+        const m = activeChannel().mode;
+        if (m === "all" || m === "personal") {
+          void loadCurrentStream(false);
+        }
+      } catch {
+        // Per-feed errors are already recorded on lastError server-side
+      }
+    }
+    if (seq === opmlRefreshSeq && totalAdded > 0) {
+      notify(`后台拉取完成，新增 ${totalAdded} 篇文章`);
+    }
+  })();
+}
+
+type OpmlImportApiResult = {
+  added: number;
+  skipped?: number;
+  total?: number;
+  addedFeedIds?: string[];
+  personalFeeds: PersonalFeed[];
+  folders?: string[];
+  folderParents?: Record<string, string>;
+};
+
+async function applyOpmlImportResult(res: OpmlImportApiResult) {
+  personalFeeds.set(res.personalFeeds);
+  if (res.folders) {
+    feedFolders.set(res.folders);
+    if (res.folderParents) folderParents.set(res.folderParents);
+  } else {
+    const listed = await sipApi.listFolders();
+    feedFolders.set(listed.folders);
+    if (listed.folderParents) folderParents.set(listed.folderParents);
+  }
+  const added = res.added ?? 0;
+  const skipped = res.skipped ?? 0;
+  if (added > 0 && skipped > 0) {
+    notify(`已导入 ${added} 个订阅（跳过 ${skipped} 个重复），正在后台拉取最新内容`);
+  } else if (added > 0) {
+    notify(`已导入 ${added} 个订阅，正在后台拉取最新内容`);
+  } else if (skipped > 0) {
+    notify(`所有 ${skipped} 个订阅均已存在，无需重复导入`);
+  } else {
+    notify("未找到可导入的订阅源");
+  }
+  if (Array.isArray(res.addedFeedIds) && res.addedFeedIds.length > 0) {
+    refreshImportedFeedsInBackground(res.addedFeedIds);
+  }
+}
+
+export async function importOpmlContent(content: string): Promise<OpmlImportApiResult> {
+  const res = await sipApi.importOpml(content);
+  await applyOpmlImportResult(res);
+  return res;
+}
+
+export async function importOpmlViaPicker(): Promise<boolean> {
+  try {
+    const picked = await Picker.pickFiles({
+      multiple: false,
+      maxSize: 10 * 1024 * 1024,
+      filters: [{ name: "OPML / 订阅列表", extensions: ["opml", "xml", "txt"] }],
+    }).catch(() => []);
+    const first = picked[0];
+    if (!first || first.status !== "read" || !first.file) return false;
+    const text = await first.file.text();
+    await importOpmlContent(text);
+    return true;
+  } catch (e) {
+    notify(`导入失败：${String(e)}`, "error");
+    return false;
+  }
+}
+
+export async function importOpmlFromDrop(drop: {
+  uris?: string[];
+  files?: Array<{ name: string; status: string; file?: { text(): Promise<string> } | null }>;
+}): Promise<boolean> {
+  const matchesExt = (name: string) => /\.(?:opml|xml|txt)$/i.test(name.trim());
+  const uris = (drop.uris ?? []).filter(matchesExt);
+  const files = (drop.files ?? []).filter(
+    (f) => f.status === "read" && f.file && matchesExt(f.name)
+  );
+  if (uris.length === 0 && files.length === 0) {
+    notify("请拖入 .opml、.xml 或 .txt 订阅列表文件（电子书请拖到书架）", "error");
+    return false;
+  }
+
+  let totalAdded = 0;
+  let totalSkipped = 0;
+  const allAddedIds: string[] = [];
+  let lastRes: OpmlImportApiResult | null = null;
+  let lastError = "";
+
+  for (const uri of uris) {
+    try {
+      const res = await sipApi.importOpmlPath(uri);
+      lastRes = res;
+      totalAdded += res.added ?? 0;
+      totalSkipped += res.skipped ?? 0;
+      if (Array.isArray(res.addedFeedIds)) allAddedIds.push(...res.addedFeedIds);
+    } catch (e) {
+      lastError = String(e);
+    }
+  }
+  for (const item of files) {
+    try {
+      const text = await item.file!.text();
+      const res = await sipApi.importOpml(text);
+      lastRes = res;
+      totalAdded += res.added ?? 0;
+      totalSkipped += res.skipped ?? 0;
+      if (Array.isArray(res.addedFeedIds)) allAddedIds.push(...res.addedFeedIds);
+    } catch (e) {
+      lastError = String(e);
+    }
+  }
+
+  if (lastRes) {
+    await applyOpmlImportResult({
+      ...lastRes,
+      added: totalAdded,
+      skipped: totalSkipped,
+      addedFeedIds: allAddedIds,
+    });
+    return true;
+  }
+  notify(`导入失败：${lastError || "无法解析文件"}`, "error");
+  return false;
+}
+
+export async function exportOpmlToFile(): Promise<boolean> {
+  try {
+    const res = await sipApi.exportOpmlFile({ reveal: true });
+    if (!res.feedCount) {
+      notify("当前暂无可导出的 RSS 订阅源");
+      return false;
+    }
+    notify(`已导出 ${res.feedCount} 个订阅至 ${res.fileName}`);
+    return true;
+  } catch (e) {
+    notify(`导出失败：${String(e)}`, "error");
+    return false;
   }
 }
 

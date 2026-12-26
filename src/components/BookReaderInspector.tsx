@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 编辑本书术语，切换问答风格与多书对照。会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [OUTPUT]: 编辑本书术语，切换问答风格与多书对照。会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，问答选区浮条复用 `createAiAnswerSelectionState` 并补齐「存笔记」动作，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,7 @@ import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
-import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, untracked, View, type Bounds, type InputRef, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -66,6 +66,7 @@ import {
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
+  createAiAnswerSelectionState,
   AiChatFindBar,
   AiComposerQueueTray,
   AiFollowUpChips,
@@ -258,7 +259,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const bookPastedBlocks = signal<PastedTextBlock[]>([]);
   const bookComposerFocused = signal(false);
   const bookDismissedContinueKey = signal<string | null>(null);
-  const bookAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const bookAnswerSelection = createAiAnswerSelectionState();
   const bookFindOpen = signal(false);
   const bookFindQuery = signal("");
   const bookFindIdx = signal(0);
@@ -700,7 +701,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       bookAttachedQuote.set(null);
       bookPastedBlocks.set([]);
       bookDismissedContinueKey.set(null);
-      bookAnswerSelection.set(null);
+      bookAnswerSelection.dismiss();
       bookFindOpen.set(false);
       bookFindQuery.set("");
     }
@@ -879,7 +880,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const attached = explicitPrompt ? null : bookAttachedQuote();
     const expanded = expandSlashQuickPrompt(rawQ, "book") ?? rawQ;
     const q = attached ? formatQuotedFollowUp(attached, expanded) : expanded;
-    bookAnswerSelection.set(null);
+    bookAnswerSelection.dismiss();
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       draft.set("");
@@ -893,8 +894,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const intent = detectImageIntent(q);
     const explicitImageRequest =
       aiChatMode() === "draw" ||
-      Boolean(parseImageCommand(q)) ||
-      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+      intent.mode === "direct" ||
+      Boolean(parseImageCommand(q));
     if (explicitImageRequest) {
       draft.set("");
       bookAttachedQuote.set(null);
@@ -1098,16 +1099,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
-  function handleBookAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
-    if (e.dragging) return;
-    const text = (e.text || "").trim();
-    if (text.length < 2 || !e.pageBounds) {
-      bookAnswerSelection.set(null);
-      return;
-    }
-    bookAnswerSelection.set({ text, pageBounds: e.pageBounds });
-  }
-
   async function handleAddBookmark() {
     const label = bookmarkInput().trim() || props.currentChapter() || `第 ${props.currentPage()} 页`;
     try {
@@ -1174,6 +1165,28 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       deepLink: `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(cfi)}&page=${page}`,
       chapterLabel: props.currentChapter() || `第 ${page} 页`,
     };
+  }
+
+  function saveBookSnippetAsNote(snippet: string) {
+    const clean = snippet.trim();
+    if (!clean) return;
+    const b = props.book();
+    const link = resolveBookDeepLink([]);
+    void saveHighlight(
+      {
+        sourceKind: "book",
+        sourceId: b.id,
+        sourceTitle: b.title,
+        sourceAuthor: b.author || "电子书",
+        sourceUrl: link.deepLink,
+        quoteOrig: clean.slice(0, 90),
+        quoteZh: "",
+        note: clean,
+        color: "sky",
+        timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
+      },
+      `已存到「${b.title}」的笔记`
+    );
   }
 
   async function saveBookSingleTurn(idx: number, mode: "pair" | "answer_only") {
@@ -1327,8 +1340,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       lastEscBookMs = t;
       if (bookFindOpen()) {
         bookFindOpen.set(false);
-      } else if (bookAnswerSelection()) {
-        bookAnswerSelection.set(null);
+      } else if (bookAnswerSelection.selection()) {
+        bookAnswerSelection.dismiss();
       } else if (bookNoteSelection.active() && !bookNoteSelection.savingMode()) {
         bookNoteSelection.exit();
       }
@@ -1718,7 +1731,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             onEditVideo={runBookVideoGen}
                             onOpenImageRedraw={openBookImageRedraw}
                             onImageToVideo={handleBookImageToVideo}
-                            onSelectionChange={handleBookAnswerSelection}
+                            onSelectionChange={bookAnswerSelection.onSelectionChange}
                             onImagePress={({ image }) =>
                               openMarkdownImageLightbox(turn().content, image.src)
                             }
@@ -1739,6 +1752,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             saveReturnPoint: true,
                           })
                         }
+                        onReuse={(text) => {
+                          onDraftChange(text);
+                          bookComposerInputRef?.focus();
+                        }}
+                        onRetry={(text) => void sendQuestion(text)}
+                        retryDisabled={() => Boolean(sending())}
                         fontSize={() => companionPrefs().chatFontSize}
                         lineHeight={() =>
                           Math.round(
@@ -1881,6 +1900,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   >
                     <AiUserMessageBubble
                       content={() => imgTurn().content}
+                      onReuse={(text) => {
+                        onDraftChange(text);
+                        bookComposerInputRef?.focus();
+                      }}
+                      onRetry={(text) => void sendQuestion(text)}
+                      retryDisabled={() => Boolean(sending() || bookImageGen.busy())}
                       fontSize={() => companionPrefs().chatFontSize}
                       lineHeight={() =>
                         Math.round(
@@ -1903,6 +1928,10 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   <AiUserMessageBubble
                     content={() => pq()?.content ?? ""}
                     sourceQuote={() => pq()?.sourceQuote}
+                    onReuse={(text) => {
+                      onDraftChange(text);
+                      bookComposerInputRef?.focus();
+                    }}
                     fontSize={() => companionPrefs().chatFontSize}
                     lineHeight={() =>
                       Math.round(
@@ -2038,12 +2067,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             }}
           />
           <AiAnswerSelectionPill
-            selection={() => bookAnswerSelection()}
+            state={bookAnswerSelection}
             onQuoteAsk={(text) => {
               bookAttachedQuote.set(text);
               bookComposerInputRef?.focus();
             }}
-            onDismiss={() => bookAnswerSelection.set(null)}
+            onSaveNote={(text) => saveBookSnippetAsNote(text)}
           />
           </View>
 

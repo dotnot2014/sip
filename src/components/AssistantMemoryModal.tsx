@@ -1,19 +1,20 @@
 /**
  * [INPUT]: 助理偏好、提醒配置、学习日志与本地 Markdown。复用阅读记忆分段和弹窗控件。
- * [OUTPUT]: 单独设置过往学习记录的使用范围。保留本机输入框预测开关。提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
+ * [OUTPUT]: 按来源打开对应页。保存时附记忆原文校验版本。单独设置过往学习记录的使用范围。保留本机输入框预测开关。提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
  * [POS]: 学习助理的偏好与提醒入口。隔离每次开启的草稿，保护迟到的数据和并行写入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
-  assistantConfig, assistantHeartbeatBusy, assistantMemoryFiles, assistantMemoryModalOpen,
+  assistantConfig, assistantHeartbeatBusy, assistantMemoryFiles, assistantMemoryModalOpen, assistantMemoryTarget,
   assistantProfileRefreshing, loadAssistantMemoryFiles, refreshAssistantProfile,
   triggerAssistantHeartbeat, updateAssistantConfig, assistantPredictionsEnabled, saveAssistantPredictions,
 } from "../store/assistant";
 import type { AssistantMemoryFiles } from "../types";
 import { parseMemoryToGuidedDraft } from "../utils/aiMemoryPrompt";
 import { t } from "../utils/i18n";
+import { AssistantMemoryEntries } from "./AssistantMemoryEntries";
 import { SipButton } from "./SipButton";
 import { SipDialog, SipDialogFooter } from "./SipDialog";
 import { SipSwitch } from "./SipMotion";
@@ -73,6 +74,9 @@ export function AssistantMemoryModal() {
   const numbers = signal<Partial<Record<Setting, string>>>({});
   const predictionDraft = signal<boolean | undefined>(undefined);
   const predictionOn = () => predictionDraft() ?? assistantPredictionsEnabled();
+  const openedVersion = signal<string | undefined>(undefined);
+  const crossDraft = signal<boolean | undefined>(undefined);
+  const crossEnabled = () => historyEnabled() && (crossDraft() ?? assistantConfig().crossSessionEnabled ?? true);
   const historyDraft = signal<boolean | undefined>(undefined);
   const historyEnabled = () => historyDraft() ?? assistantConfig().learningHistoryEnabled ?? true;
   const enabledDraft = signal<boolean | undefined>(undefined);
@@ -83,8 +87,12 @@ export function AssistantMemoryModal() {
   let session = 0;
 
   function openSession(when: number) {
-    tab.set("memory");
-    advanced.set(null);
+    const target = assistantMemoryTarget();
+    assistantMemoryTarget.set(null);
+    openedVersion.set(target?.version);
+    tab.set(target?.kind === "profile" ? "user" : target?.kind === "rules" ? "heartbeat" : "memory");
+    crossDraft.set(undefined);
+    advanced.set(target?.kind === "rules" ? "heartbeat" : null);
     files.set(null);
     topics.set({ more: "", less: "" });
     additions.set({ more: [], less: [] });
@@ -137,6 +145,7 @@ export function AssistantMemoryModal() {
   async function save() {
     if (saving()) return;
     const patch: Parameters<typeof updateAssistantConfig>[0] = {};
+    if (crossDraft() !== undefined) patch.crossSessionEnabled = crossDraft();
     if (historyDraft() !== undefined) patch.learningHistoryEnabled = historyEnabled();
     if (enabledDraft() !== undefined) patch.heartbeatEnabled = heartbeatEnabled();
     for (const [key, , , min, max] of numberFields) {
@@ -174,6 +183,7 @@ export function AssistantMemoryModal() {
         }
         for (const key of changed) patch[key] = doc(key);
         if (hasTopics) patch.memoryMarkdown = mergedTopics(patch.memoryMarkdown ?? latest.memoryMarkdown, true);
+        if (patch.memoryMarkdown !== undefined) patch.expectedMemoryMarkdown = latest.memoryMarkdown;
       }
       const ok = Object.keys(patch).length === 0 || await updateAssistantConfig(patch);
       if (!ok || when !== session) return;
@@ -286,8 +296,24 @@ export function AssistantMemoryModal() {
               accessibilityLabel={t("assistantPreferences.historyToggle")} disabled={() => saving()}
               onToggle={() => historyDraft.set(!historyEnabled())} />
           </View>
+          <View class="flex-row items-center gap-3 w-full min-w-0">
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class={titleClass}>{t("recall.cross")}</Text>
+              <Text class={detailClass}>{t("recall.crossHint")}</Text>
+            </View>
+            <SipSwitch testID="assistant-cross-toggle" checked={crossEnabled}
+              accessibilityLabel={t("recall.cross")} disabled={() => saving() || !historyEnabled()}
+              onToggle={() => crossDraft.set(!crossEnabled())} />
+          </View>
         </If>
         <If when={tab() === "memory" && !!files()}>
+          <If when={!!openedVersion() && openedVersion() !== files()?.memoryVersion}>
+            <Text class={detailClass}>{t("recall.changed")}</Text>
+          </If>
+          <If when={advanced() !== "memory"}>
+            <AssistantMemoryEntries markdown={() => doc("memoryMarkdown")} readonly={saving}
+              update={value => changeDoc("memoryMarkdown", value)} />
+          </If>
           <Text class={detailClass}>{t("assistantPreferences.memoryDescription")}</Text>
           {topicField("more")}
           {topicField("less")}

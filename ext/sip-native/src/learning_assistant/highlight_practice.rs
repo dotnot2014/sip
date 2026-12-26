@@ -232,6 +232,7 @@ fn older_highlights(state: &SipState, first_ids: &str, offset: i64) -> Result<Ve
     Ok(items)
 }
 
+#[cfg(test)]
 pub(super) fn select_practice(
     state: &SipState,
     exclude: &str,
@@ -282,6 +283,7 @@ pub(super) fn select_practice(
         .map(|(_, step)| step))
 }
 
+#[cfg(test)]
 pub fn highlight_practice(state: &SipState, payload: &Value) -> Result<Value> {
     // 即使原句很短或已经排期，也只取读者指定的这一条。仅省略编号时抽题。
     if let Some(id) = payload.get("highlightId") {

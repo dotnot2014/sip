@@ -2,6 +2,8 @@
 > L2 | Parent: ../AGENTS.md
 
 pinterest 提供画板筛选、图库、登录和搜索操作。
+recall 和 imageAction 提供记忆、检索和图片操作文案。
+release056 提供会话、记忆、图解、听写和灯箱的四语说明。
 release055 提供 PDF 批注、术语与导出、书库与传书、Pinterest、对话与返回按钮的五条说明。
 release054 提供 Pinterest、读图、资料出处、书架和剪藏的五条说明。书架条目包含封面与同步设置修复。
 

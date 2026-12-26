@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantPreferences 隔离窗口、模拟阅读记忆和设置回执。
- * [OUTPUT]: 学习回顾可独立开关。核实预测开关仅在本机保存。验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
+ * [OUTPUT]: 验证逐行纠错、移除和跨会话开关。学习回顾可独立开关。核实预测开关仅在本机保存。验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
  * [POS]: 学习助理偏好与提醒的交互回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -111,4 +111,21 @@ test("跨月学习回顾可独立保存，切换标签不重置草稿", async ()
     await app.press("id:assistant-mem-tab-heartbeat");
     expect(await save(app)).toEqual({ learningHistoryEnabled: enabled });
   }
+});
+
+test("逐条改正和移除只修改目标行，带原版本保存并独立关闭跨对话引用", async () => {
+  using app = await open("./AssistantPreferences.tsx", {
+    locale: "zh-CN", platform: "macos", width: 670, height: 820, storage: { "memory.stable": "yes" },
+  });
+  await openDialog(app);
+  await app.press("id:assistant-cross-toggle");
+  await app.press("id:memory-edit-3");
+  await app.clear("id:memory-entry-input");
+  await app.type("id:memory-entry-input", "河流生态");
+  await app.press("id:memory-remove-6");
+  const patch = await save(app);
+  expect(patch.crossSessionEnabled).toBe(false);
+  expect(patch.expectedMemoryMarkdown).toContain("- 水生态");
+  expect(patch.memoryMarkdown).toContain("## 关注领域\n- 河流生态");
+  expect(patch.memoryMarkdown.includes("保留这一段正文")).toBe(false);
 });

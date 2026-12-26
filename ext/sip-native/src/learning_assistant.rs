@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SipState 提供本地资料、模型和流式取消。feedback_topics 索引反馈原句。passages 从 HTML 或 Markdown 提取原句。links 生成站内入口。
- * [OUTPUT]: 汇合问答、同主题续读、对读、划线练习与主动提醒。出处保留原句和核对后的邻句。角色支持性格、篇幅、表达倾向和称呼。
- * [POS]: 九位助理共用 dialogue 与 continuity。按日期核对问答与学习行为。区分自动和手动心跳。统一会话取消与本地文件写入。对话与主动提醒复用消息协议。
+ * [OUTPUT]: 消息可附记忆来源。跨会话检索独立开关。按会话保存问答。汇合问答、同主题续读、对读、划线练习与主动提醒。出处保留原句和核对后的邻句。角色支持性格、篇幅、表达倾向和称呼。
+ * [POS]: 三位默认助理与六套创建模板、自定义助理共用 dialogue 与 continuity。按日期核对问答与学习行为。区分自动和手动心跳。统一会话取消与本地文件写入。对话与主动提醒复用消息协议。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
@@ -20,6 +20,11 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use subcast_core::{agents, settings};
 
+mod recall;
+mod semantic;
+mod sessions;
+pub use sessions::switch_session;
+pub use recall::search_sessions;
 mod chat;
 mod continuity;
 mod dialogue;
@@ -46,11 +51,12 @@ use links::{
     best_markdown_link, encode_query_value, is_media_url, is_raw_feed_url, is_social_profile_url,
     normalize_assistant_markdown_links, sip_open_link, sip_preview_link,
 };
-pub use next_step::{
-    get_next_step, highlight_practice, highlight_source, record_next_step_action, related_passage,
-};
+#[cfg(test)]
+pub use next_step::highlight_practice;
+pub use next_step::{get_next_step, highlight_source, record_next_step_action, related_passage};
 pub use preferences::{
-    clear_chat, get_memory_files, get_state, mark_seen, rewind_chat, update_config, upload_avatar,
+    append_turn, clear_chat, get_memory_files, get_state, mark_seen, rewind_chat, update_config,
+    upload_avatar,
 };
 pub use profile::refresh_user_profile;
 
@@ -198,12 +204,14 @@ struct PresetSpec {
     default_style: &'static str,
 }
 
+const MAX_CUSTOM_PERSONAS: usize = 5;
+
 const PRESETS: &[PresetSpec] = &[
     PresetSpec {
         id: "shiba-editor",
         default_name: "柴主编",
         avatar: "preset:shiba-editor",
-        tag: "毒舌清醒 · 专砍水文",
+        tag: "犀利精炼 · 先给结论",
         greeting: "我是柴主编。平时帮你把信息里的水分挤干，只挑真正值得花时间看的。要给我换个名字或头像随时说。",
         default_style: "说话克制、清醒、偶尔一针见血，帮用户砍掉废话和水分，直接说哪里值得看、哪里可以跳过。",
     },
@@ -211,10 +219,21 @@ const PRESETS: &[PresetSpec] = &[
         id: "cat-scholar",
         default_name: "橘博士",
         avatar: "preset:cat-scholar",
-        tag: "记性极好 · 爱翻旧账",
+        tag: "温和严谨 · 串联笔记",
         greeting: "我是橘博士。我记性不错，你划过的重点、听过的片段我都会留意着，帮你把新东西和旧笔记串起来。",
         default_style: "说话温润严谨、善于联想对比，尤其擅长把用户当前的问题和他过去的划线、书籍、笔记连接起来。",
     },
+    PresetSpec {
+        id: "capybara-zen",
+        default_name: "卡皮巴拉",
+        avatar: "preset:capybara-zen",
+        tag: "松弛平和 · 陪你慢读",
+        greeting: "我是卡皮巴拉。别急着追完所有更新，每天真正吃透一两样就挺好。想聊什么慢慢说。",
+        default_style: "说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。",
+    },
+];
+
+const TEMPLATES: &[PresetSpec] = &[
     PresetSpec {
         id: "fox-host",
         default_name: "狐台长",
@@ -230,14 +249,6 @@ const PRESETS: &[PresetSpec] = &[
         tag: "安静沉稳 · 深度复盘",
         greeting: "我是夜航。平时不怎么吵，适合深夜一起把这一周读过、想过的散碎念头理成清晰的脉络。",
         default_style: "说话沉静、克制、有结构感，擅长梳理问题本质、提出反方视角与周度复盘。",
-    },
-    PresetSpec {
-        id: "capybara-zen",
-        default_name: "卡皮巴拉",
-        avatar: "preset:capybara-zen",
-        tag: "情绪稳定 · 专治焦虑",
-        greeting: "我是卡皮巴拉。别急着追完所有更新，每天真正吃透一两样就挺好。想聊什么慢慢说。",
-        default_style: "说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。",
     },
     PresetSpec {
         id: "clockwork-bot",
@@ -293,8 +304,18 @@ pub(super) fn style_trait_directive(key: &str) -> Option<&'static str> {
     }
 }
 
+fn find_core_preset(id: &str) -> Option<&'static PresetSpec> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+fn find_template(id: &str) -> Option<&'static PresetSpec> {
+    TEMPLATES.iter().find(|p| p.id == id)
+}
+
 fn find_preset(id: &str) -> &'static PresetSpec {
-    PRESETS.iter().find(|p| p.id == id).unwrap_or(&PRESETS[0])
+    find_core_preset(id)
+        .or_else(|| find_template(id))
+        .unwrap_or(&PRESETS[0])
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -310,6 +331,10 @@ pub struct PersonaOverride {
     pub reply_length: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub style_traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl PersonaOverride {
@@ -319,7 +344,31 @@ impl PersonaOverride {
             && self.custom_prompt.is_none()
             && self.reply_length.is_none()
             && self.style_traits.is_empty()
+            && self.provider_id.is_none()
+            && self.model.is_none()
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPersona {
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub custom_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_length: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub style_traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -331,10 +380,14 @@ pub struct AssistantConfig {
     pub active_persona_id: String,
     #[serde(default)]
     pub personas: HashMap<String, PersonaOverride>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_personas: Vec<CustomPersona>,
     #[serde(default = "default_true")]
     pub heartbeat_enabled: bool,
     #[serde(default = "default_true")]
     pub learning_history_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cross_session_enabled: bool,
     #[serde(default)]
     pub last_learning_attempt_date: String,
     #[serde(default)]
@@ -385,8 +438,10 @@ impl Default for AssistantConfig {
             onboarded: false,
             active_persona_id: default_persona_id(),
             personas: HashMap::new(),
+            custom_personas: Vec::new(),
             heartbeat_enabled: true,
             learning_history_enabled: true,
+            cross_session_enabled: true,
             last_learning_attempt_date: String::new(),
             last_learning_attempt_key: String::new(),
             last_learning_nudge_at: 0,
@@ -490,6 +545,8 @@ pub struct AssistantMessage {
     pub tool_calls: Vec<AssistantToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_sources: Option<Vec<recall::Source>>,
     #[serde(default)]
     pub unread: bool,
 }
@@ -502,10 +559,153 @@ struct ResolvedPersona {
     tag: String,
     voice_prompt: String,
     greeting: String,
+    template_id: Option<String>,
+    provider_id: Option<String>,
+    model: Option<String>,
+}
+
+fn build_voice_prompt(
+    name: &str,
+    style_body: &str,
+    reply_length: Option<&str>,
+    style_traits: &[String],
+) -> String {
+    let mut parts = vec![format!("你是用户的私人学习助理「{name}」。{style_body}")];
+    if let Some(len_dir) = reply_length.and_then(reply_length_directive) {
+        parts.push(len_dir.to_string());
+    }
+    let mut seen = Vec::new();
+    let mut trait_dirs = Vec::new();
+    for key in style_traits {
+        if let Some(dir) = style_trait_directive(key.trim())
+            && !seen.contains(&dir)
+        {
+            seen.push(dir);
+            trait_dirs.push(dir);
+        }
+    }
+    if !trait_dirs.is_empty() {
+        parts.push(format!("表达倾向要求：{}。", trait_dirs.join("；")));
+    }
+    parts.push("禁止客服腔和感叹号堆砌，禁止使用 emoji。".to_string());
+    parts.join("\n")
+}
+
+fn migrate_legacy_personas(cfg: &mut AssistantConfig) {
+    let mut legacy_ids: Vec<String> = Vec::new();
+    if find_template(&cfg.active_persona_id).is_some() {
+        legacy_ids.push(cfg.active_persona_id.clone());
+    }
+    let mut extra_keys: Vec<String> = cfg
+        .personas
+        .iter()
+        .filter(|(k, ov)| find_template(k).is_some() && !ov.is_empty())
+        .map(|(k, _)| k.clone())
+        .collect();
+    extra_keys.sort();
+    for key in extra_keys {
+        if !legacy_ids.contains(&key) {
+            legacy_ids.push(key);
+        }
+    }
+    for legacy_id in legacy_ids {
+        let Some(spec) = find_template(&legacy_id) else {
+            continue;
+        };
+        let ov = cfg.personas.remove(&legacy_id).unwrap_or_default();
+        if cfg.custom_personas.iter().any(|c| c.id == legacy_id) {
+            continue;
+        }
+        let name = ov
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(spec.default_name)
+            .to_string();
+        let avatar = ov
+            .avatar
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(spec.avatar)
+            .to_string();
+        let custom_prompt = ov
+            .custom_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(spec.default_style)
+            .to_string();
+        cfg.custom_personas.push(CustomPersona {
+            id: legacy_id,
+            name,
+            avatar,
+            template_id: Some(spec.id.to_string()),
+            tag: spec.tag.to_string(),
+            custom_prompt,
+            reply_length: ov.reply_length,
+            style_traits: ov.style_traits,
+            provider_id: ov.provider_id,
+            model: ov.model,
+        });
+    }
 }
 
 fn resolve_persona(cfg: &AssistantConfig, persona_id: Option<&str>) -> ResolvedPersona {
-    let spec = find_preset(persona_id.unwrap_or(&cfg.active_persona_id));
+    let target = persona_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cfg.active_persona_id);
+
+    if let Some(custom) = cfg.custom_personas.iter().find(|c| c.id == target) {
+        let tpl = custom.template_id.as_deref().and_then(find_template);
+        let name = if custom.name.trim().is_empty() {
+            tpl.map(|t| t.default_name).unwrap_or("自定义助理")
+        } else {
+            custom.name.trim()
+        }
+        .to_string();
+        let avatar = if custom.avatar.trim().is_empty() {
+            tpl.map(|t| t.avatar).unwrap_or(PRESETS[0].avatar)
+        } else {
+            custom.avatar.trim()
+        }
+        .to_string();
+        let tag = if custom.tag.trim().is_empty() {
+            tpl.map(|t| t.tag).unwrap_or("自定义助理")
+        } else {
+            custom.tag.trim()
+        }
+        .to_string();
+        let style_body = if custom.custom_prompt.trim().is_empty() {
+            tpl.map(|t| t.default_style).unwrap_or("")
+        } else {
+            custom.custom_prompt.trim()
+        };
+        let greeting = tpl
+            .map(|t| t.greeting.to_string())
+            .unwrap_or_else(|| format!("我是{name}。随时告诉我你想读什么，或者从最近的笔记聊起。"));
+        let voice_prompt = build_voice_prompt(
+            &name,
+            style_body,
+            custom.reply_length.as_deref(),
+            &custom.style_traits,
+        );
+        return ResolvedPersona {
+            id: custom.id.clone(),
+            name,
+            avatar,
+            tag,
+            voice_prompt,
+            greeting,
+            template_id: custom.template_id.clone(),
+            provider_id: custom.provider_id.clone().filter(|s| !s.trim().is_empty()),
+            model: custom.model.clone().filter(|s| !s.trim().is_empty()),
+        };
+    }
+
+    let spec = find_preset(target);
     let ov = cfg.personas.get(spec.id);
     let name = ov
         .and_then(|o| o.name.as_deref())
@@ -524,30 +724,23 @@ fn resolve_persona(cfg: &AssistantConfig, persona_id: Option<&str>) -> ResolvedP
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(spec.default_style);
-    let mut parts = vec![format!("你是用户的私人学习助理「{name}」。{style_body}")];
-    if let Some(len_dir) = ov
-        .and_then(|o| o.reply_length.as_deref())
-        .and_then(reply_length_directive)
-    {
-        parts.push(len_dir.to_string());
-    }
-    if let Some(ov) = ov {
-        let mut seen = Vec::new();
-        let mut trait_dirs = Vec::new();
-        for key in &ov.style_traits {
-            if let Some(dir) = style_trait_directive(key.trim())
-                && !seen.contains(&dir)
-            {
-                seen.push(dir);
-                trait_dirs.push(dir);
-            }
-        }
-        if !trait_dirs.is_empty() {
-            parts.push(format!("表达倾向要求：{}。", trait_dirs.join("；")));
-        }
-    }
-    parts.push("禁止客服腔和感叹号堆砌，禁止使用 emoji。".to_string());
-    let voice_prompt = parts.join("\n");
+    let voice_prompt = build_voice_prompt(
+        &name,
+        style_body,
+        ov.and_then(|o| o.reply_length.as_deref()),
+        ov.map(|o| o.style_traits.as_slice()).unwrap_or(&[]),
+    );
+    let template_id = find_template(spec.id).map(|t| t.id.to_string());
+    let provider_id = ov
+        .and_then(|o| o.provider_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let model = ov
+        .and_then(|o| o.model.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     ResolvedPersona {
         id: spec.id.to_string(),
         name,
@@ -555,6 +748,9 @@ fn resolve_persona(cfg: &AssistantConfig, persona_id: Option<&str>) -> ResolvedP
         tag: spec.tag.to_string(),
         voice_prompt,
         greeting: spec.greeting.to_string(),
+        template_id,
+        provider_id,
+        model,
     }
 }
 
@@ -574,8 +770,9 @@ fn state_path(data_dir: &Path) -> PathBuf {
     assistant_dir(data_dir).join("state.json")
 }
 
+#[cfg(test)]
 fn messages_path(data_dir: &Path) -> PathBuf {
-    assistant_dir(data_dir).join("messages.json")
+    sessions::current_dir(data_dir).unwrap().join("messages.json")
 }
 
 fn assistant_md_path(data_dir: &Path) -> PathBuf {
@@ -612,13 +809,22 @@ fn load_config(data_dir: &Path) -> AssistantConfig {
     let Ok(raw) = fs::read_to_string(p) else {
         return AssistantConfig::default();
     };
-    serde_json::from_str::<AssistantConfig>(&raw).unwrap_or_default()
+    let mut cfg = serde_json::from_str::<AssistantConfig>(&raw).unwrap_or_default();
+    migrate_legacy_personas(&mut cfg);
+    cfg
 }
 
 fn render_assistant_md(cfg: &AssistantConfig) -> String {
     let active = resolve_persona(cfg, None);
+    let model_line = match active.provider_id.as_deref() {
+        Some(pid) if !pid.is_empty() => match active.model.as_deref() {
+            Some(m) if !m.is_empty() => format!("- 默认模型：{pid} / {m}\n"),
+            _ => format!("- 默认模型：{pid}\n"),
+        },
+        _ => String::new(),
+    };
     format!(
-        "# 学习助理身份（ASSISTANT.md）\n\n- 当前值班：{}\n- 预设 ID：{}\n- 头像：{}\n- 风格标签：{}\n- 性格基调：{}\n\n## 通用约束\n- 共享同一套 `MEMORY.md`、`HEARTBEAT.md` 与 `memory/*.md` 日志。\n- 回答克制自然，优先基于本机阅读/划线/播客证据，不编造链接或引用。\n",
+        "# 学习助理身份（ASSISTANT.md）\n\n- 当前值班：{}\n- 预设 ID：{}\n- 头像：{}\n- 风格标签：{}\n{model_line}- 性格基调：{}\n\n## 通用约束\n- 共享同一套 `MEMORY.md`、`HEARTBEAT.md` 与 `memory/*.md` 日志。\n- 回答克制自然，优先基于本机阅读/划线/播客证据，不编造链接或引用。\n",
         active.name, active.id, active.avatar, active.tag, active.voice_prompt
     )
 }
@@ -681,18 +887,25 @@ fn unwrap_json_reply(raw: &str) -> String {
 }
 
 fn load_messages(data_dir: &Path) -> Vec<AssistantMessage> {
-    let p = messages_path(data_dir);
-    let Ok(raw) = fs::read_to_string(p) else {
-        return Vec::new();
+    sessions::current_dir(data_dir)
+        .and_then(|dir| read_messages(&dir.join("messages.json")))
+        .unwrap_or_default()
+}
+
+fn read_messages(path: &Path) -> Result<Vec<AssistantMessage>> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
     };
-    let mut msgs = serde_json::from_str::<Vec<AssistantMessage>>(&raw).unwrap_or_default();
+    let mut msgs = serde_json::from_str::<Vec<AssistantMessage>>(&raw)?;
     for m in &mut msgs {
         if m.role == "assistant" {
             let unwrapped = unwrap_json_reply(&m.content);
             m.content = normalize_assistant_markdown_links(&unwrapped);
         }
     }
-    msgs
+    Ok(msgs)
 }
 
 fn save_messages(data_dir: &Path, messages: &[AssistantMessage]) -> Result<()> {
@@ -705,7 +918,7 @@ fn save_messages(data_dir: &Path, messages: &[AssistantMessage]) -> Result<()> {
     }
     let trimmed = &messages[start..];
     let body = serde_json::to_string_pretty(trimmed)?;
-    atomic_write(&messages_path(data_dir), &body)
+    atomic_write(&sessions::current_dir(data_dir)?.join("messages.json"), &body)
 }
 
 fn unread_count(messages: &[AssistantMessage]) -> usize {
@@ -739,4 +952,32 @@ fn display_model_name(resolved: &settings::ResolvedProvider) -> String {
     } else {
         resolved.provider.model.clone()
     }
+}
+
+pub(crate) fn list_ext_personas(data_dir: &Path) -> (String, Vec<Value>) {
+    let cfg = load_config(data_dir);
+    let mut out = Vec::with_capacity(PRESETS.len() + cfg.custom_personas.len());
+    for spec in PRESETS {
+        let p = resolve_persona(&cfg, Some(spec.id));
+        out.push(serde_json::json!({
+            "id": p.id,
+            "name": p.name,
+            "avatar": p.avatar,
+            "tag": p.tag,
+            "prompt": p.voice_prompt,
+            "isCustom": false,
+        }));
+    }
+    for custom in &cfg.custom_personas {
+        let p = resolve_persona(&cfg, Some(&custom.id));
+        out.push(serde_json::json!({
+            "id": p.id,
+            "name": p.name,
+            "avatar": p.avatar,
+            "tag": p.tag,
+            "prompt": p.voice_prompt,
+            "isCustom": true,
+        }));
+    }
+    (cfg.active_persona_id, out)
 }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: voiceInput 向输入框插入听写草稿。AnswerSpeechButton 朗读回答。NSH 提供布局、滚动和剪贴板。
- * [OUTPUT]: 问答共用选择、操作栏、消息导航和输入框。听写时回车只结束录音。空框接收 Tab 预测。滚动控制器按正文末端判断未读。回底时跟随流式回答，手动上翻时暂停。
+ * [OUTPUT]: 助理按实际绘图来源显示可取消的提示。问答共用选择（含防失焦误销毁的 `createAiAnswerSelectionState` 延迟收起与交互锁定状态机）、操作栏、消息导航和输入框。听写时回车只结束录音。空框接收 Tab 预测。滚动控制器按正文末端判断未读。回底时跟随流式回答，手动上翻时暂停。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,7 +30,7 @@ import {
   type WheelEvent,
 } from "nsh";
 import { Input } from "nsh/base";
-import { escapeDismissTick, notify } from "../store/appStore";
+import { escapeDismissTick, notify, warmDesktopAi } from "../store/appStore";
 import {
   BookMarked,
   Check,
@@ -70,10 +70,12 @@ import { SipTooltip } from "./SipTooltip";
 import { t } from "../utils/i18n";
 import {
   computeActiveTurnIndex,
-  computeAnchorSpacerHeight,
   createProgrammaticScrollGuard,
   extractWheelDelta,
+  isUnchangedExtentUpwardScroll,
   resolveReadingRestoreTarget,
+  shouldRearmFollowOnScroll,
+  shouldRepinAtBottom,
   shouldRepinOnWheel,
   shouldShowJumpToBottomPill,
   shouldUnpinOnWheel,
@@ -604,8 +606,11 @@ export function createChatAutoScroll(options?: {
   let viewportH = 0;
   let scrollY = 0;
   let lastScrollContentH = 0;
+  let bottomInset = 0;
+  let animatingToY: number | null = null;
+  let animGuardUntil = 0;
+  let followLayoutUntil = 0;
   let anchorY = -1;
-  let anchorHeight = 0;
   let contentEndY = 0;
   let anchorActive = false;
   let pendingAnchorScroll = false;
@@ -618,8 +623,12 @@ export function createChatAutoScroll(options?: {
   const maxScopes = options?.maxScopes ?? 60;
   const scopeMemory = new Map<string, { y: number; atBottom: boolean }>();
   const turnBounds = new Map<number, { y: number; end: number }>();
-  // Short grace only for synthetic onScroll events; never blocks onWheel or onScrollDragStart.
+  // Short grace for instant programmatic scroll events; longer animGuardUntil for animated glides.
   const programmaticGuard = createProgrammaticScrollGuard(120);
+
+  function isProgrammaticNow(): boolean {
+    return programmaticGuard.isProgrammatic() || Date.now() <= animGuardUntil;
+  }
 
   function setSpacerHeight(next: number) {
     const val = Math.max(0, Math.round(next));
@@ -689,6 +698,9 @@ export function createChatAutoScroll(options?: {
       prevTurnCount = safe;
       return;
     }
+    if (followBottom && safe > prevTurnCount) {
+      followLayoutUntil = Date.now() + 400;
+    }
     if (!followBottom && prevTurnCount > 0 && safe > prevTurnCount && unreadStartVal === null) {
       const measuredTurn = turnBounds.get(safe - 1);
       const end = Math.max(contentEndY || effectiveRealEndY(), measuredTurn?.end ?? 0);
@@ -753,11 +765,8 @@ export function createChatAutoScroll(options?: {
 
   function effectiveRealEndY(scrollContentHeight?: number): number {
     const h = scrollContentHeight ?? lastScrollContentH;
-    if (spacerHeightVal === 0) {
-      return Math.max(contentEndY, Math.max(0, h));
-    }
-    if (contentEndY > 0) return contentEndY;
-    return Math.max(0, h - spacerHeightVal);
+    const paddedEnd = contentEndY > 0 ? contentEndY + bottomInset : 0;
+    return Math.max(paddedEnd, Math.max(0, h));
   }
 
   function saveCurrentScopePosition() {
@@ -786,7 +795,7 @@ export function createChatAutoScroll(options?: {
   }
 
   function updateJumpPill(scrollContentHeight?: number) {
-    if (followBottom && isStreamingNow()) {
+    if (followBottom && (isStreamingNow() || animatingToY !== null)) {
       setShowJumpPill(false);
       return;
     }
@@ -801,29 +810,26 @@ export function createChatAutoScroll(options?: {
   }
 
   function recomputeSpacer() {
-    if (!anchorActive || (!isStreamingNow() && userTouchedSinceAnchor)) {
-      setSpacerHeight(0);
-      return;
-    }
-    if (anchorY < 0 || viewportH <= 0) return;
-    const next = computeAnchorSpacerHeight({
-      anchorActive: true,
-      anchorY,
-      contentEndY: Math.max(contentEndY, anchorY),
-      viewportHeight: viewportH,
-      topPadding: TOP_ANCHOR_PADDING_PX,
-      questionHeight: anchorHeight > 0 ? anchorHeight : undefined,
-    });
-    setSpacerHeight(next);
+    // Orca / T3 Code natural follow-bottom: zero fake trailing spacer so nothing ever collapses/jumps.
+    setSpacerHeight(0);
   }
 
   function scrollToY(y: number, animated: boolean) {
     const target = Math.max(0, y);
-    programmaticGuard.markProgrammatic();
+    if (animated) {
+      animatingToY = target;
+      animGuardUntil = Date.now() + 480;
+    } else {
+      animatingToY = null;
+      animGuardUntil = 0;
+      programmaticGuard.markProgrammatic();
+    }
     if (scrollEl) {
       scrollEl.scrollTo({ y: target, animated });
     }
-    scrollY = target;
+    if (!animated) {
+      scrollY = target;
+    }
     updateActiveTurn();
   }
 
@@ -834,62 +840,47 @@ export function createChatAutoScroll(options?: {
       return;
     }
     if (!bottomEl) return;
-    programmaticGuard.markProgrammatic();
-    bottomEl.reveal({ vertical: "end", animated });
-  }
-
-  function scrollToAnchorTop(animated: boolean) {
-    if (anchorY < 0) {
-      pendingAnchorScroll = true;
-      return;
-    }
-    pendingAnchorScroll = false;
-    if (anchorY <= TOP_ANCHOR_PADDING_PX + 8) return;
-    // If oversized question doesn't leave room for opening reply lines, skip top-anchor.
-    if (anchorHeight > 0 && viewportH > 0 && viewportH - TOP_ANCHOR_PADDING_PX - anchorHeight < 120) {
-      return;
-    }
-    const targetY = Math.max(0, anchorY - TOP_ANCHOR_PADDING_PX);
-    if (scrollEl) {
-      scrollToY(targetY, animated);
-    } else if (anchorEl) {
+    if (animated) {
+      animGuardUntil = Date.now() + 480;
+    } else {
       programmaticGuard.markProgrammatic();
-      anchorEl.reveal({ vertical: "start", animated });
     }
+    bottomEl.reveal({ vertical: "end", animated });
   }
 
   function detachForUserIntent() {
     clearTimers();
     programmaticGuard.clear();
+    animatingToY = null;
+    animGuardUntil = 0;
+    followLayoutUntil = 0;
     pendingAnchorScroll = false;
+    anchorActive = false;
     userTouchedSinceAnchor = true;
     followBottom = false;
-    if (!isStreamingNow()) {
-      anchorActive = false;
-      setSpacerHeight(0);
-    }
+    setSpacerHeight(0);
   }
 
   function resetToBottom() {
     clearTimers();
     anchorActive = false;
-    followBottom = false;
+    followBottom = true;
+    followLayoutUntil = Date.now() + 400;
     pendingAnchorScroll = false;
     userTouchedSinceAnchor = false;
     anchorEl = null;
     anchorY = -1;
-    anchorHeight = 0;
     setSpacerHeight(0);
     setShowJumpPill(false);
     clearUnread();
     revealEnd(false);
     settleTimer1 = setTimeout(() => {
       settleTimer1 = null;
-      if (!anchorActive && !userTouchedSinceAnchor) revealEnd(false);
+      if (followBottom && !userTouchedSinceAnchor) revealEnd(false);
     }, 90);
     settleTimer2 = setTimeout(() => {
       settleTimer2 = null;
-      if (!anchorActive && !userTouchedSinceAnchor) revealEnd(false);
+      if (followBottom && !userTouchedSinceAnchor) revealEnd(false);
     }, 220);
   }
 
@@ -902,6 +893,10 @@ export function createChatAutoScroll(options?: {
     currentScopeKey = scopeKey;
     contentEndY = 0;
     lastScrollContentH = 0;
+    bottomInset = 0;
+    animatingToY = null;
+    animGuardUntil = 0;
+    followLayoutUntil = 0;
     turnBounds.clear();
     prevTurnCount = 0;
     suppressedUserTurnIdx = null;
@@ -916,7 +911,6 @@ export function createChatAutoScroll(options?: {
     userTouchedSinceAnchor = false;
     anchorEl = null;
     anchorY = -1;
-    anchorHeight = 0;
     setSpacerHeight(0);
 
     const saved = scopeMemory.get(scopeKey);
@@ -949,56 +943,36 @@ export function createChatAutoScroll(options?: {
 
   function anchorNewTurn() {
     clearTimers();
-    anchorActive = true;
-    followBottom = false;
-    pendingAnchorScroll = true;
+    anchorActive = false;
+    pendingAnchorScroll = false;
     userTouchedSinceAnchor = false;
+    followBottom = true;
+    followLayoutUntil = Date.now() + 400;
     anchorEl = null;
     anchorY = -1;
-    anchorHeight = 0;
+    setSpacerHeight(0);
     setShowJumpPill(false);
     clearUnread();
-    // Pre-seed runway so the upcoming anchor scroll has space immediately.
-    if (contentEndY > 40 && viewportH > 0) {
-      const seed = Math.max(0, Math.round(viewportH - 120));
-      setSpacerHeight(seed);
-    }
+    revealEnd(!reduceMotion());
     settleTimer1 = setTimeout(() => {
       settleTimer1 = null;
-      if (pendingAnchorScroll && anchorY >= 0 && !userTouchedSinceAnchor) {
-        scrollToAnchorTop(!reduceMotion());
+      if (followBottom && !userTouchedSinceAnchor) {
+        revealEnd(false);
       }
-    }, 90);
+    }, 80);
   }
 
   function jumpToBottom(animated = true) {
     clearTimers();
     pendingAnchorScroll = false;
-    userTouchedSinceAnchor = true;
-    const streamingNow = isStreamingNow();
-    const hadSpacer = spacerHeightVal > 0;
-    if (!streamingNow) {
-      anchorActive = false;
-      setSpacerHeight(0);
-    }
-    followBottom = streamingNow;
+    anchorActive = false;
+    userTouchedSinceAnchor = false;
+    followBottom = true;
+    followLayoutUntil = Date.now() + 400;
+    setSpacerHeight(0);
     setShowJumpPill(false);
     clearUnread();
-    const targetEnd = effectiveRealEndY();
-    if (scrollEl && viewportH > 0 && targetEnd > 0) {
-      scrollToY(Math.max(0, targetEnd - viewportH), animated);
-    } else if (bottomEl) {
-      programmaticGuard.markProgrammatic();
-      bottomEl.reveal({ vertical: "end", animated });
-    }
-    if (!streamingNow && hadSpacer) {
-      settleTimer1 = setTimeout(() => {
-        settleTimer1 = null;
-        if (!anchorActive && !pendingAnchorScroll && !showJumpPillVal) {
-          revealEnd(false);
-        }
-      }, 80);
-    }
+    revealEnd(animated);
     saveCurrentScopePosition();
   }
 
@@ -1087,29 +1061,16 @@ export function createChatAutoScroll(options?: {
     },
     onAnchorLayout(e) {
       anchorY = e.bounds.origin.y;
-      if (e.bounds.size.height > 0) {
-        anchorHeight = e.bounds.size.height;
-      }
-      recomputeSpacer();
-      if (pendingAnchorScroll && !userTouchedSinceAnchor) {
-        clearTimers();
-        settleTimer1 = setTimeout(() => {
-          settleTimer1 = null;
-          if (pendingAnchorScroll && !userTouchedSinceAnchor) {
-            scrollToAnchorTop(!reduceMotion());
-          }
-        }, 16);
-        settleTimer2 = setTimeout(() => {
-          settleTimer2 = null;
-          if (
-            anchorActive &&
-            !followBottom &&
-            !userTouchedSinceAnchor &&
-            anchorY > TOP_ANCHOR_PADDING_PX + 8
-          ) {
-            scrollToAnchorTop(false);
-          }
-        }, 110);
+      if (
+        followBottom &&
+        !userTouchedSinceAnchor &&
+        viewportH > 0 &&
+        (isStreamingNow() || Date.now() <= followLayoutUntil)
+      ) {
+        const target = Math.max(0, effectiveRealEndY() - viewportH);
+        if (target > scrollY + 1) {
+          scrollToY(target, false);
+        }
       }
     },
     onTurnLayout(turnIndex, e) {
@@ -1123,9 +1084,14 @@ export function createChatAutoScroll(options?: {
       const prevEnd = contentEndY;
       contentEndY = e.bounds.origin.y;
       recomputeSpacer();
-      if (followBottom && isStreamingNow() && viewportH > 0 && contentEndY > prevEnd + 1) {
-        const target = Math.max(0, contentEndY - viewportH);
-        if (target > scrollY + 1) {
+      if (
+        followBottom &&
+        !userTouchedSinceAnchor &&
+        viewportH > 0 &&
+        (isStreamingNow() || Date.now() <= followLayoutUntil)
+      ) {
+        const target = Math.max(0, effectiveRealEndY() - viewportH);
+        if (contentEndY > prevEnd + 1 || target > scrollY + 1) {
           scrollToY(target, false);
         }
       }
@@ -1141,13 +1107,55 @@ export function createChatAutoScroll(options?: {
     },
     onScroll(e) {
       const prevY = scrollY;
+      const prevContentH = lastScrollContentH;
+      const prevViewportH = viewportH;
+      const prevDist =
+        prevContentH > 0 && prevViewportH > 0
+          ? Math.max(0, effectiveRealEndY(prevContentH) - (prevY + prevViewportH))
+          : Infinity;
       scrollY = e.offset.y;
       lastScrollContentH = e.contentSize.height;
       if (e.size.height > 0) viewportH = e.size.height;
-      // 原生回底动画的中间帧仍离底部很远。只在反向滚动或明确的手势下解除跟随。
-      if (!programmaticGuard.isProgrammatic() && e.offset.y < prevY - 2) {
+      if (contentEndY > 0 && lastScrollContentH >= contentEndY) {
+        bottomInset = Math.min(96, Math.max(0, lastScrollContentH - contentEndY));
+      }
+      if (animatingToY !== null && Math.abs(scrollY - animatingToY) <= 4) {
+        animatingToY = null;
+        animGuardUntil = 0;
+      }
+      const dist =
+        viewportH > 0
+          ? Math.max(0, effectiveRealEndY(e.contentSize.height) - (scrollY + viewportH))
+          : 0;
+      // Orca / T3 Code: ignore shrinkage-induced clamps and active animated glides;
+      // only detach on true upward scrolling when extent is unchanged.
+      if (
+        !isProgrammaticNow() &&
+        isUnchangedExtentUpwardScroll({
+          prevY,
+          nextY: scrollY,
+          prevContentHeight: prevContentH,
+          nextContentHeight: e.contentSize.height,
+          prevViewportHeight: prevViewportH,
+          nextViewportHeight: viewportH,
+        }) &&
+        !shouldRepinAtBottom(dist)
+      ) {
         detachForUserIntent();
         bumpPrevQuestionChip();
+      } else if (
+        !followBottom &&
+        shouldRearmFollowOnScroll({
+          prevDistanceFromBottom: prevDist,
+          distanceFromBottom: dist,
+        })
+      ) {
+        followBottom = true;
+        userTouchedSinceAnchor = false;
+        animatingToY = null;
+        animGuardUntil = 0;
+        setShowJumpPill(false);
+        clearUnread();
       }
       updateJumpPill(e.contentSize.height);
       updateActiveTurn();
@@ -1170,11 +1178,13 @@ export function createChatAutoScroll(options?: {
         detachForUserIntent();
         return;
       }
-      if (isStreamingNow() && spacerHeightVal === 0 && viewportH > 0) {
+      if (viewportH > 0) {
         const dist = Math.max(0, effectiveRealEndY() - (scrollY + viewportH));
         if (shouldRepinOnWheel({ deltaX, deltaY, distanceFromBottom: dist })) {
           followBottom = true;
+          userTouchedSinceAnchor = false;
           setShowJumpPill(false);
+          clearUnread();
         }
       }
     },
@@ -1202,13 +1212,17 @@ export function createChatAutoScroll(options?: {
       if (animated) jumpToBottom(true);
       else resetToBottom();
     },
-    followIfPinned() {
-      // Scheme A keeps the reading viewport stationary during streaming;
-      // polite opt-in following is driven solely by onBottomLayout when followBottom === true.
+    followIfPinned(animated = false) {
+      if (followBottom && !userTouchedSinceAnchor) {
+        revealEnd(animated);
+      }
     },
     pauseForJump() {
       clearTimers();
       pendingAnchorScroll = false;
+      animatingToY = null;
+      animGuardUntil = 0;
+      followLayoutUntil = 0;
       userTouchedSinceAnchor = true;
       followBottom = false;
     },
@@ -1216,6 +1230,9 @@ export function createChatAutoScroll(options?: {
       clearTimers();
       clearPrevQTimer();
       programmaticGuard.clear();
+      animatingToY = null;
+      animGuardUntil = 0;
+      followLayoutUntil = 0;
       scrollEl = null;
       anchorEl = null;
       bottomEl = null;
@@ -1743,18 +1760,130 @@ export function AiMessageNavRail(props: {
   );
 }
 
+export interface AiAnswerSelection {
+  text: string;
+  pageBounds: Bounds;
+}
+
+export interface AiAnswerSelectionState {
+  selection: () => AiAnswerSelection | null;
+  onSelectionChange: (e: {
+    text: string;
+    pageBounds?: Bounds | null;
+    dragging: boolean;
+  }) => void;
+  onPillMouseEnter: () => void;
+  onPillMouseLeave: () => void;
+  onPillPressDown: () => void;
+  dismiss: () => void;
+  dispose: () => void;
+}
+
+/**
+ * Shared selection controller for AI answer `TextView` floating pills.
+ *
+ * Clicking a button inside `<Overlay>` causes the underlying `TextView` to lose
+ * focus and emit an empty `onSelectionChange` on `mouseDown` before `onPress`
+ * fires on `mouseUp`. Deferring clears and locking while hovered/pressed keeps
+ * the pill mounted so 引用追问 / 存笔记 / 复制 reliably receive their clicks.
+ */
+export function createAiAnswerSelectionState(
+  dismissDelayMs = 260,
+): AiAnswerSelectionState {
+  const current = signal<AiAnswerSelection | null>(null);
+  let hovered = false;
+  let interacting = false;
+  let pendingClearAfterLeave = false;
+  let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelDismissTimer() {
+    if (dismissTimer) {
+      clearTimeout(dismissTimer);
+      dismissTimer = null;
+    }
+  }
+
+  function dismiss() {
+    cancelDismissTimer();
+    hovered = false;
+    interacting = false;
+    pendingClearAfterLeave = false;
+    current.set(null);
+  }
+
+  function scheduleDismiss() {
+    cancelDismissTimer();
+    dismissTimer = setTimeout(() => {
+      dismissTimer = null;
+      if (!hovered && !interacting) {
+        dismiss();
+      }
+    }, dismissDelayMs);
+  }
+
+  function onSelectionChange(e: {
+    text: string;
+    pageBounds?: Bounds | null;
+    dragging: boolean;
+  }) {
+    if (e.dragging) return;
+    const text = (e.text || "").trim();
+    if (text.length >= 2 && e.pageBounds) {
+      cancelDismissTimer();
+      interacting = false;
+      pendingClearAfterLeave = false;
+      current.set({ text, pageBounds: e.pageBounds });
+      return;
+    }
+    if (!current()) return;
+    if (hovered || interacting) {
+      pendingClearAfterLeave = true;
+      return;
+    }
+    scheduleDismiss();
+  }
+
+  function onPillMouseEnter() {
+    hovered = true;
+    cancelDismissTimer();
+  }
+
+  function onPillMouseLeave() {
+    hovered = false;
+    interacting = false;
+    if (pendingClearAfterLeave && current()) {
+      scheduleDismiss();
+    }
+  }
+
+  function onPillPressDown() {
+    interacting = true;
+    cancelDismissTimer();
+  }
+
+  return {
+    selection: current,
+    onSelectionChange,
+    onPillMouseEnter,
+    onPillMouseLeave,
+    onPillPressDown,
+    dismiss,
+    dispose: cancelDismissTimer,
+  };
+}
+
 /**
  * Cindy-inspired floating selection pill over AI answers:
  * Quote & follow up, save snippet to note, or copy selection.
  */
 export function AiAnswerSelectionPill(props: {
-  selection: () => { text: string; pageBounds: Bounds } | null;
+  state: AiAnswerSelectionState;
   onQuoteAsk: (text: string) => void;
   onSaveNote?: (text: string) => void;
-  onDismiss: () => void;
 }) {
+  cleanup(() => props.state.dispose());
   return (
-    <If when={props.selection()}>
+    <If when={props.state.selection()}>
       {(sel) => (
         <Overlay
           anchor={sel().pageBounds}
@@ -1762,56 +1891,68 @@ export function AiAnswerSelectionPill(props: {
           align="center"
           offset={8}
           margin={10}
-          onPressOutside={props.onDismiss}
-          onCancel={props.onDismiss}
+          onPressOutside={props.state.dismiss}
+          onCancel={props.state.dismiss}
         >
-          <SipPopoverCard testID="ai-answer-selection-pill" class="flex-row items-center gap-0.5 p-1 rounded-full">
-            <View
-              role="button"
-              focusable={false}
-              style={{ cursor: "pointer" }}
-              onPress={() => {
-                const txt = sel().text;
-                props.onDismiss();
-                props.onQuoteAsk(txt);
-              }}
-              class="flex-row items-center gap-1 rounded-full px-2.5 py-1 hover:bg-accent active:opacity-75"
-            >
-              <Ico icon={Quote} size={11} class={SIP_ACCENT.icon} />
-              <Text class="text-[11.5px] font-medium text-foreground">引用追问</Text>
-            </View>
-            <If when={Boolean(props.onSaveNote)}>
+          <View
+            onMouseEnter={props.state.onPillMouseEnter}
+            onMouseLeave={props.state.onPillMouseLeave}
+          >
+            <SipPopoverCard testID="ai-answer-selection-pill" class="flex-row items-center gap-0.5 p-1 rounded-full">
               <View
+                testID="ai-selection-quote"
                 role="button"
                 focusable={false}
                 style={{ cursor: "pointer" }}
+                onPressDown={props.state.onPillPressDown}
                 onPress={() => {
                   const txt = sel().text;
-                  props.onDismiss();
-                  props.onSaveNote?.(txt);
+                  props.state.dismiss();
+                  props.onQuoteAsk(txt);
                 }}
                 class="flex-row items-center gap-1 rounded-full px-2.5 py-1 hover:bg-accent active:opacity-75"
               >
-                <Ico icon={BookMarked} size={11} class="text-muted-foreground" />
-                <Text class="text-[11.5px] font-medium text-foreground">存笔记</Text>
+                <Ico icon={Quote} size={11} class={SIP_ACCENT.icon} />
+                <Text class="text-[11.5px] font-medium text-foreground">引用追问</Text>
               </View>
-            </If>
-            <View
-              role="button"
-              focusable={false}
-              style={{ cursor: "pointer" }}
-              onPress={() => {
-                const txt = sel().text;
-                props.onDismiss();
-                void Clipboard.write({ text: txt });
-                notify("已复制选中内容");
-              }}
-              class="flex-row items-center gap-1 rounded-full px-2 py-1 hover:bg-accent active:opacity-75"
-            >
-              <Ico icon={Copy} size={11} class="text-muted-foreground" />
-              <Text class="text-[11.5px] text-muted-foreground">复制</Text>
-            </View>
-          </SipPopoverCard>
+              <If when={Boolean(props.onSaveNote)}>
+                <View
+                  testID="ai-selection-save-note"
+                  role="button"
+                  focusable={false}
+                  style={{ cursor: "pointer" }}
+                  onPressDown={props.state.onPillPressDown}
+                  onPress={() => {
+                    const txt = sel().text;
+                    props.state.dismiss();
+                    props.onSaveNote?.(txt);
+                  }}
+                  class="flex-row items-center gap-1 rounded-full px-2.5 py-1 hover:bg-accent active:opacity-75"
+                >
+                  <Ico icon={BookMarked} size={11} class="text-muted-foreground" />
+                  <Text class="text-[11.5px] font-medium text-foreground">存笔记</Text>
+                </View>
+              </If>
+              <View
+                testID="ai-selection-copy"
+                role="button"
+                focusable={false}
+                style={{ cursor: "pointer" }}
+                onPressDown={props.state.onPillPressDown}
+                onPress={() => {
+                  const txt = sel().text;
+                  props.state.dismiss();
+                  void Clipboard.write({ text: txt })
+                    .then(() => notify("已复制选中内容"))
+                    .catch(() => notify("复制失败", "error"));
+                }}
+                class="flex-row items-center gap-1 rounded-full px-2 py-1 hover:bg-accent active:opacity-75"
+              >
+                <Ico icon={Copy} size={11} class="text-muted-foreground" />
+                <Text class="text-[11.5px] text-muted-foreground">复制</Text>
+              </View>
+            </SipPopoverCard>
+          </View>
         </Overlay>
       )}
     </If>
@@ -2897,6 +3038,7 @@ export function AiUnifiedComposer(props: {
   onToggleVideoConfig?: () => void;
   videoConfigOpen?: () => boolean;
   supportsImageGen?: boolean;
+  imageChoice?: { label: () => string; disabled: () => boolean; toggle: () => void };
   attachedQuote?: () => string | null;
   onClearQuote?: () => void;
   pastedBlocks?: () => readonly PastedTextBlock[];
@@ -3073,7 +3215,7 @@ export function AiUnifiedComposer(props: {
     () =>
       supportsImg() &&
       props.mode() === "ask" &&
-      liveImageIntent().mode !== "none"
+      (props.imageChoice ? Boolean(props.imageChoice.label()) : liveImageIntent().mode !== "none")
   );
   const effectiveDisplayRatio = computed<ImageAspectRatio>(
     () => liveRatioHint().ratio ?? props.ratio()
@@ -3226,25 +3368,29 @@ export function AiUnifiedComposer(props: {
       </If>
 
       <View class="rounded-2xl border border-border bg-card px-3 pt-2.5 pb-2 gap-1.5 shadow-sm">
-        {/* Opt-in checkbox strip when NL text looks like an image request (never hijacks automatically) */}
+        {/* 助理可按本条指令直接绘图。伴读保留手动勾选。 */}
         <If when={showImageOptIn()}>
           <View class="flex-row items-center justify-between gap-2 pb-1">
             <View
               testID="ai-composer-opt-in-draw"
               role="checkbox"
-              accessibilityState={{ checked: false }}
-              onPress={() => props.onModeChange("draw")}
+              accessibilityState={{ checked: Boolean(props.imageChoice && !props.imageChoice.disabled()) }}
+              onPress={() => props.imageChoice ? props.imageChoice.toggle() : props.onModeChange("draw")}
               style={{ cursor: "pointer" }}
               class="flex-row items-center gap-1.5 rounded-full bg-secondary/70 border border-border px-2.5 py-0.5 hover:bg-accent active:opacity-75"
             >
-              <View class="w-3.5 h-3.5 rounded-[4px] border border-muted-foreground/70 bg-card items-center justify-center" />
+              <View class="w-3.5 h-3.5 rounded-[4px] border border-muted-foreground/70 bg-card items-center justify-center">
+                <If when={Boolean(props.imageChoice && !props.imageChoice.disabled())}>
+                  <Ico icon={Check} size={11} class="text-foreground" />
+                </If>
+              </View>
               <Ico icon={ImageIcon} size={11} class="text-muted-foreground" />
               <Text class="text-[11px] font-medium text-foreground">
-                本条使用 AI 生图
+                {props.imageChoice?.label() || "本条使用 AI 生图"}
               </Text>
             </View>
             <Text class="text-[10.5px] text-muted-foreground">
-              不勾选则按文字 / 矢量图解回答
+              {props.imageChoice ? t("assistant.textInstead") : "不勾选则按文字 / 矢量图解回答"}
             </Text>
           </View>
         </If>
@@ -3516,6 +3662,7 @@ export function AiUnifiedComposer(props: {
             }
             onFocus={() => {
               focused.set(true);
+              warmDesktopAi();
               props.onFocusedChange?.(true);
             }}
             onCompositionChange={e => {

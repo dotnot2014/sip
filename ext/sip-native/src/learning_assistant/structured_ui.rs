@@ -1,5 +1,5 @@
 //! [INPUT]: user question text, executed tool names, and historical assistant message content
-//! [OUTPUT]: detect_structured_ui_intent (0..=2 primitives, zero prompt tokens for casual chat), build_structured_ui_prompt (compact LORS specs), and compact_sip_ui_for_context (prevents schema bleed in history)
+//! [OUTPUT]: 图片回执仅保留占位，排除路径与生图参数。detect_structured_ui_intent (0..=2 primitives, zero prompt tokens for casual chat), build_structured_ui_prompt (compact LORS specs), and compact_sip_ui_for_context (prevents schema bleed in history)
 //! [POS]: Intent-gated structured UI prompt router for Sip Learning Assistant (never injected into guided::StudyTurn paths)
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -181,7 +181,8 @@ pub fn compact_sip_ui_for_context(content: &str) -> String {
                 let len = trimmed.chars().take_while(|c| *c == ch).count();
                 let header = trimmed[len..].trim();
                 let lower = header.to_ascii_lowercase();
-                if lower.starts_with("sip-ui")
+                if lower == "sip-image"
+                    || lower.starts_with("sip-ui")
                     || lower.starts_with("sip-digest")
                     || lower.starts_with("sip-compare")
                     || lower.starts_with("sip-sequence")
@@ -211,6 +212,11 @@ pub fn compact_sip_ui_for_context(content: &str) -> String {
                 };
                 if !out.is_empty() {
                     out.push('\n');
+                }
+                if kind.eq_ignore_ascii_case("sip-image") {
+                    out.push_str("（已生成图片）");
+                    in_sip_ui = false;
+                    continue;
                 }
                 out.push_str(&format!(
                     "（曾展示结构化卡片：{label}，共 {} 项）",

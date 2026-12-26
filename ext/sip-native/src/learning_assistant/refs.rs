@@ -1,5 +1,5 @@
 //! [INPUT]: 主动短聊按本机编号取资料。接收本轮知识库命中、工具回执、候选卡及最终回复 Markdown，复用本机音视频/书籍数据库与只读外部抓取。
-//! [OUTPUT]: 保存短聊片段和播放起点。产出 AssistantResourceRef（磁盘只存规范非回环地址）、RefLedger 本轮证据账本、hydrate_message(s)_for_client 读时动态水合，以及 enrich_external_refs 只读元数据补全（含持久化正负缓存）。
+//! [OUTPUT]: 旧消息兼容缺少记忆来源的格式。保存短聊片段和播放起点。产出 AssistantResourceRef（磁盘只存规范非回环地址）、RefLedger 本轮证据账本、hydrate_message(s)_for_client 读时动态水合，以及 enrich_external_refs 只读元数据补全（含持久化正负缓存）。
 //! [POS]: 学习助理回复的媒体与书籍引用管线，零额外 Prompt 开销、零幻觉封面、重启后自动签发有效代理地址。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -1522,6 +1522,7 @@ mod tests {
             refs: Vec::new(),
             tool_calls: Vec::new(),
             memory_diff: None,
+        memory_sources: None,
             unread: false,
         };
         let hydrated = hydrate_message_for_client(&state, &msg);

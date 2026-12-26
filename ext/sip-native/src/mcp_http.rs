@@ -15,10 +15,10 @@ use crate::{
     rearview::{Receipt, Waypoint},
     state::SipState,
 };
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited, StreamBody, combinators::BoxBody};
 use hyper::{
     Request, Response, StatusCode,
-    body::{Body, Bytes, Incoming},
+    body::{Body, Bytes, Frame, Incoming},
     header,
     server::conn::http1,
     service::service_fn,
@@ -45,20 +45,70 @@ use browser_api::{EXT_CAPABILITIES, EXT_PROTOCOL};
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<BoxBody<Bytes, Infallible>>;
 
 fn empty(status: StatusCode) -> Reply {
-    let mut reply = Response::new(Full::new(Bytes::new()));
+    let mut reply = Response::new(Full::new(Bytes::new()).boxed());
     *reply.status_mut() = status;
     reply
 }
 
 fn json_reply(status: StatusCode, payload: Value) -> Reply {
-    let mut reply = Response::new(Full::new(Bytes::from(payload.to_string())));
+    let mut reply = Response::new(Full::new(Bytes::from(payload.to_string())).boxed());
     *reply.status_mut() = status;
     reply.headers_mut().insert(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    reply
+}
+
+struct SseChannelStream {
+    rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for SseChannelStream {
+    fn drop(&mut self) {
+        self.cancel.store(true, Relaxed);
+    }
+}
+
+impl futures_core::Stream for SseChannelStream {
+    type Item = Result<Frame<Bytes>, Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.rx.poll_recv(cx) {
+            std::task::Poll::Ready(Some(chunk)) => {
+                std::task::Poll::Ready(Some(Ok(Frame::data(chunk))))
+            }
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+pub(super) fn sse_reply(
+    rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) -> Reply {
+    let body = StreamBody::new(SseChannelStream { rx, cancel }).boxed();
+    let mut reply = Response::new(body);
+    *reply.status_mut() = StatusCode::OK;
+    reply.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    reply.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-cache, no-store"),
+    );
+    reply.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        header::HeaderValue::from_static("no"),
     );
     reply
 }
@@ -361,11 +411,12 @@ pub(super) fn requires_write(path: &str) -> bool {
                 | "/api/ext/clip/open"
                 | "/api/ext/highlight/update"
                 | "/api/ext/highlight/translation"
-                | "/api/ext/highlight/practice"
                 | "/api/ext/highlight/delete"
                 | "/api/ext/pdf/import-url"
                 | "/api/ext/media/transcribe-url"
                 | "/api/ext/export/epub"
+                | "/api/ext/sync/push"
+                | "/api/ext/quick-prompts/save"
         )
 }
 

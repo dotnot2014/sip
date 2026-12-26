@@ -261,6 +261,21 @@ test("imageArtifacts 8 套出版级信息图风格、旧 ID 迁移、比例识�
   ).toBe("auto");
   expect(
     resolveEffectiveImageStyle({
+      rawPrompt: "一只在海边钓鱼的水豚，电影光影",
+      defaultStyle: "nyt_data",
+      isDrawMode: true,
+      isInfographic: false,
+    })
+  ).toBe("auto");
+  expect(
+    resolveEffectiveImageStyle({
+      rawPrompt: "把核心观点画成信息图",
+      defaultStyle: "nyt_data",
+      isDrawMode: true,
+    })
+  ).toBe("nyt_data");
+  expect(
+    resolveEffectiveImageStyle({
       rawPrompt: "把核心观点画成蓝图风信息图",
       defaultStyle: "apple_bento",
       isInfographic: true,

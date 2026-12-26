@@ -784,3 +784,203 @@ fn persona_style_override_replaces_default_tone_and_resets_cleanly() -> Result<(
     assert!(!reset_resolved.voice_prompt.contains("精炼结论"));
     Ok(())
 }
+
+#[test]
+fn custom_persona_crud_default_model_and_limit() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+
+    // Create from template with default model bound.
+    let created = update_config(
+        &state,
+        &json!({
+            "createPersona": {
+                "templateId": "fox-host",
+                "providerId": "ollama",
+                "model": "qwen2.5:7b"
+            }
+        }),
+    )?;
+    assert_eq!(created["presets"].as_array().unwrap().len(), 3);
+    assert_eq!(created["templates"].as_array().unwrap().len(), 6);
+    assert_eq!(created["activePersona"]["name"], "狐台长");
+    assert_eq!(created["activePersona"]["templateId"], "fox-host");
+    assert_eq!(created["activePersona"]["providerId"], "ollama");
+    assert_eq!(created["activePersona"]["model"], "qwen2.5:7b");
+    let new_id = created["activePersona"]["id"].as_str().unwrap().to_string();
+    assert!(new_id.starts_with("custom-"));
+
+    let assistant_md = fs::read_to_string(assistant_md_path(&state.data_dir))?;
+    assert!(assistant_md.contains("狐台长"));
+    assert!(assistant_md.contains("默认模型：ollama / qwen2.5:7b"));
+
+    // Update name, avatar, and clear default model back to following global default.
+    let updated = update_config(
+        &state,
+        &json!({
+            "personaOverride": {
+                "id": new_id,
+                "name": "播客搭子",
+                "avatar": "preset:otter-angler",
+                "replyLength": "concise",
+                "styleTraits": ["conclusion_first"],
+                "providerId": "",
+                "model": ""
+            }
+        }),
+    )?;
+    assert_eq!(updated["activePersona"]["name"], "播客搭子");
+    assert_eq!(updated["activePersona"]["avatar"], "preset:otter-angler");
+    assert!(updated["activePersona"].get("providerId").is_none());
+
+    // Enforce MAX_CUSTOM_PERSONAS (5).
+    for i in 0..4 {
+        update_config(
+            &state,
+            &json!({
+                "createPersona": {
+                    "templateId": "owl-night",
+                    "name": format!("夜读-{i}"),
+                    "activate": false
+                }
+            }),
+        )?;
+    }
+    let overflow = update_config(
+        &state,
+        &json!({
+            "createPersona": { "templateId": "corgi-scout" }
+        }),
+    );
+    assert!(overflow.is_err());
+
+    // Deleting active custom persona falls back cleanly to shiba-editor.
+    let after_del = update_config(&state, &json!({ "deletePersonaId": new_id }))?;
+    assert_eq!(after_del["activePersona"]["id"], "shiba-editor");
+    assert_eq!(
+        after_del["config"]["customPersonas"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_retired_presets_migrate_into_custom_personas() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let state_file = dir.path().join("assistant/state.json");
+    fs::create_dir_all(state_file.parent().unwrap())?;
+    fs::write(
+        &state_file,
+        serde_json::to_string_pretty(&json!({
+            "onboarded": true,
+            "activePersonaId": "fox-host",
+            "personas": {
+                "otter-angler": {
+                    "name": "老钓客",
+                    "customPrompt": "只聊耐看的深度文章。",
+                    "replyLength": "detailed"
+                }
+            }
+        }))?,
+    )?;
+
+    let loaded = get_state(&state)?;
+    assert_eq!(loaded["activePersona"]["id"], "fox-host");
+    assert_eq!(loaded["activePersona"]["name"], "狐台长");
+    assert_eq!(loaded["activePersona"]["templateId"], "fox-host");
+    let customs = loaded["config"]["customPersonas"].as_array().unwrap();
+    assert_eq!(customs.len(), 2);
+    let otter = customs.iter().find(|c| c["id"] == "otter-angler").unwrap();
+    assert_eq!(otter["name"], "老钓客");
+    assert_eq!(otter["customPrompt"], "只聊耐看的深度文章。");
+    assert_eq!(otter["replyLength"], "detailed");
+    Ok(())
+}
+
+#[test]
+fn ask_assistant_uses_persona_default_model_when_request_omits_provider() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    update_config(
+        &state,
+        &json!({
+            "createPersona": {
+                "templateId": "clockwork-bot",
+                "providerId": "ollama",
+                "model": "persona-model"
+            }
+        }),
+    )?;
+
+    state.rt.block_on(async {
+        let server = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/v1", server.local_addr()?);
+        let cfg = json!({
+            "providers": {
+                "ollama": { "baseUrl": url, "model": "global-model" }
+            }
+        });
+        subcast_core::db::set_setting(&state.subcast.db.lock(), "app", &cfg.to_string())?;
+
+        let capture = tokio::spawn(async move {
+            let (mut socket, _) = server.accept().await?;
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut data = Vec::new();
+            let header_end = loop {
+                let n = socket.read(&mut buf).await?;
+                if n == 0 {
+                    break data.len();
+                }
+                data.extend_from_slice(&buf[..n]);
+                if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let headers = String::from_utf8_lossy(&data[..header_end]).to_string();
+            let content_len = headers
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while data.len() - header_end < content_len {
+                let n = socket.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+            }
+            let body: Value = serde_json::from_slice(&data[header_end..])?;
+            let reply = json!({
+                "choices": [{ "message": { "role": "assistant", "content": "好的，已记录。" } }]
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            socket.write_all(resp.as_bytes()).await?;
+            Ok::<Value, anyhow::Error>(body)
+        });
+
+        let out = ask_assistant(
+            &state,
+            &json!({ "question": "帮我记一下今天读完了第一章", "language": "zh-CN" }),
+        )
+        .await?;
+        let sent = capture.await??;
+        assert_eq!(sent["model"], "persona-model");
+        assert_eq!(out["model"], "persona-model");
+        Ok::<(), anyhow::Error>(())
+    })
+}

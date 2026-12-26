@@ -533,12 +533,43 @@ pub async fn word_memory_tips(state: &SipState, payload: &Value) -> Result<Value
     Ok(result)
 }
 
+fn resolve_web_ai_provider(state: &SipState, payload: &Value) -> Result<settings::ResolvedProvider> {
+    let pid = payload
+        .get("providerId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let effort = payload
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut resolved = if pid.is_some() {
+        settings::resolve_default_provider(&state.subcast, pid, model)?
+    } else {
+        resolve_study_provider(state)?
+    };
+    if let Some(ef) = effort {
+        resolved.provider.effort = Some(ef.to_string());
+    }
+    Ok(resolved)
+}
+
 /// Concise grounded summary & structured reading guide for browser companion Side Panel.
 pub async fn summarize_web_page(state: &SipState, payload: &Value) -> Result<Value> {
     let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
     let url = payload.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("web").trim();
     let force = payload.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let has_override = payload
+        .get("providerId")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
     let raw_text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim();
     if raw_text.chars().count() < 40 {
         return Err(anyhow!("当前页面正文过短，暂无法生成导读"));
@@ -548,7 +579,7 @@ pub async fn summarize_web_page(state: &SipState, payload: &Value) -> Result<Val
         "ext-summary-v1|{}",
         short_hash(&format!("{url}|{title}|{}", &truncated.chars().take(800).collect::<String>()), 24)
     );
-    if !force {
+    if !force && !has_override {
         let conn = state.subcast.db.lock();
         if let Ok(Some(cached)) = db::tr_get(&conn, &cache_key) {
             if let Ok(mut parsed) = serde_json::from_str::<Value>(&cached) {
@@ -562,7 +593,7 @@ pub async fn summarize_web_page(state: &SipState, payload: &Value) -> Result<Val
 
     let word_like = raw_text.split_whitespace().count();
     let reading_minutes = ((word_like.max(120) as f64) / 220.0).ceil().max(1.0) as u32;
-    let resolved = resolve_study_provider(state)?;
+    let resolved = resolve_web_ai_provider(state, payload)?;
     let system_prompt = r#"你是 Sip 伴读助手。请根据给定的网页/论文/视频字幕正文，输出唯一合法 JSON 对象（不要代码块、不要多余说明）：
 {
   "oneLiner": "用一句中文概括核心结论（<= 55字）",
@@ -614,8 +645,184 @@ pub async fn summarize_web_page(state: &SipState, payload: &Value) -> Result<Val
     Ok(result)
 }
 
-/// Grounded Q&A over the current browser page / video transcript.
-pub async fn ask_web_page(state: &SipState, payload: &Value) -> Result<Value> {
+/// Grounded Q&A over the current browser page / video transcript, honoring optional Sip model/CLI override, persona, global prompt, and extra quoted contexts.
+struct PreparedWebAsk {
+    resolved: settings::ResolvedProvider,
+    system_prompt: String,
+    messages: Vec<llm::Message>,
+    req_id: String,
+    fast_mode: bool,
+    cache_key: Option<String>,
+}
+
+struct WebAskCacheEntry {
+    at: std::time::Instant,
+    answer: String,
+    engine_label: String,
+    provider_id: String,
+    model: String,
+    is_cli: bool,
+}
+
+static WEB_ASK_CACHE: once_cell::sync::Lazy<
+    parking_lot::Mutex<(Vec<String>, std::collections::HashMap<String, WebAskCacheEntry>)>,
+> = once_cell::sync::Lazy::new(|| parking_lot::Mutex::new((Vec::new(), std::collections::HashMap::new())));
+const WEB_ASK_CACHE_MAX: usize = 60;
+const WEB_ASK_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn web_ask_cache_get(key: &str) -> Option<(String, String, String, String, bool)> {
+    let mut guard = WEB_ASK_CACHE.lock();
+    let now = std::time::Instant::now();
+    if let Some(entry) = guard.1.get(key) {
+        if now.duration_since(entry.at) < WEB_ASK_CACHE_TTL {
+            return Some((
+                entry.answer.clone(),
+                entry.engine_label.clone(),
+                entry.provider_id.clone(),
+                entry.model.clone(),
+                entry.is_cli,
+            ));
+        }
+    }
+    guard.1.remove(key);
+    guard.0.retain(|k| k != key);
+    None
+}
+
+fn web_ask_cache_put(
+    key: String,
+    answer: String,
+    engine_label: String,
+    provider_id: String,
+    model: String,
+    is_cli: bool,
+) {
+    if answer.trim().is_empty() {
+        return;
+    }
+    let mut guard = WEB_ASK_CACHE.lock();
+    guard.0.retain(|k| k != &key);
+    guard.0.push(key.clone());
+    guard.1.insert(
+        key,
+        WebAskCacheEntry {
+            at: std::time::Instant::now(),
+            answer,
+            engine_label,
+            provider_id,
+            model,
+            is_cli,
+        },
+    );
+    while guard.0.len() > WEB_ASK_CACHE_MAX {
+        let oldest = guard.0.remove(0);
+        guard.1.remove(&oldest);
+    }
+}
+
+fn wants_whole_page_context(question: &str) -> bool {
+    let low = question.to_ascii_lowercase();
+    [
+        "全文", "整篇", "整页", "总结", "概括", "大纲", "核心结论", "摘要",
+        "summary", "summarize", "overview", "tldr", "tl;dr", "takeaway",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+fn is_fast_sidebar_question(question: &str, has_quote: bool) -> bool {
+    let q_len = question.chars().count();
+    if q_len == 0 || wants_whole_page_context(question) {
+        return false;
+    }
+    if has_quote && q_len <= 100 {
+        return true;
+    }
+    q_len <= 32
+}
+
+fn slice_context_for_quote(raw_text: &str, quote: Option<&str>, question: &str) -> String {
+    let full_chars: Vec<char> = raw_text.chars().collect();
+    if full_chars.len() <= 3200 || wants_whole_page_context(question) {
+        return full_chars.into_iter().take(9000).collect();
+    }
+    let Some(q) = quote.map(str::trim).filter(|s| s.chars().count() >= 6) else {
+        return full_chars.into_iter().take(9000).collect();
+    };
+    let needle: String = q.chars().take(64).collect();
+    if let Some(byte_pos) = raw_text.find(&needle) {
+        let center_chars = raw_text[..byte_pos].chars().count();
+        let start = center_chars.saturating_sub(1500);
+        let end = (center_chars + q.chars().count() + 1500).min(full_chars.len());
+        return full_chars[start..end].iter().collect();
+    }
+    full_chars.into_iter().take(3200).collect()
+}
+
+fn build_web_page_messages(
+    title: &str,
+    url: &str,
+    context_text: &str,
+    extras: &[Value],
+    history: &[Value],
+    question: &str,
+) -> Vec<llm::Message> {
+    // Prefix-Cache-First: keep messages[0] strictly limited to immutable page context so every
+    // follow-up turn reuses KV-Cache. Dynamic quotes / memories attach ONLY to the final user turn.
+    let context_block = if context_text.is_empty() {
+        format!("当前网页参考资料：\n标题：{title}\n链接：{url}")
+    } else {
+        format!("当前网页参考资料：\n标题：{title}\n链接：{url}\n正文：\n{context_text}")
+    };
+
+    let mut messages = vec![
+        llm::Message {
+            role: "user".into(),
+            content: context_block,
+        },
+        llm::Message {
+            role: "assistant".into(),
+            content: "已读完当前页面内容，请直接提问。".into(),
+        },
+    ];
+
+    let start = history.len().saturating_sub(6);
+    for item in &history[start..] {
+        let role = item.get("role").and_then(Value::as_str).unwrap_or("");
+        let content = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
+        if (role == "user" || role == "assistant") && !content.is_empty() {
+            messages.push(llm::Message {
+                role: role.into(),
+                content: content.chars().take(1200).collect(),
+            });
+        }
+    }
+
+    let mut extra_lines = String::new();
+    for item in extras.iter().take(6) {
+        let label = item.get("label").and_then(Value::as_str).unwrap_or("引用").trim();
+        let quote = item.get("quote").and_then(Value::as_str).unwrap_or("").trim();
+        if quote.is_empty() {
+            continue;
+        }
+        let snippet: String = quote.chars().take(1200).collect();
+        extra_lines.push_str(&format!("\n- [{label}] {snippet}"));
+    }
+
+    let q_trimmed: String = question.chars().take(1000).collect();
+    let final_user = if extra_lines.is_empty() {
+        q_trimmed
+    } else {
+        format!("本轮参考选文 / 记忆：{extra_lines}\n\n问题：{q_trimmed}")
+    };
+    messages.push(llm::Message {
+        role: "user".into(),
+        content: final_user,
+    });
+    messages
+}
+
+fn prepare_web_page_ask(state: &SipState, payload: &Value) -> Result<PreparedWebAsk> {
     let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
     let url = payload.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let question = payload
@@ -625,56 +832,336 @@ pub async fn ask_web_page(state: &SipState, payload: &Value) -> Result<Value> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("请输入问题"))?;
     let raw_text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim();
-    let truncated: String = raw_text.chars().take(9000).collect();
+    let extras = payload
+        .get("extraContexts")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let history = payload
+        .get("history")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let first_quote = extras
+        .iter()
+        .find_map(|item| item.get("quote").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()));
+    let context_text = slice_context_for_quote(raw_text, first_quote, question);
 
-    let resolved = resolve_study_provider(state)?;
-    let system_prompt = "你是 Sip 伴读助手，只基于用户当前阅读的网页内容回答问题，简明直接、分点清晰，不编造原文没有的事实。如果原文未提及相关内容，请直说“原文未提及”。回答展示在窄侧栏中，用小标题和列表分段，不要使用 Markdown 表格（除非用户明确要求表格）。";
+    let resolved = resolve_web_ai_provider(state, payload)?;
+    let explicit_effort = payload
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|e| !e.is_empty() && !matches!(e, "auto" | "default"));
+    let fast_mode = !explicit_effort && is_fast_sidebar_question(question, first_quote.is_some());
 
-    let mut messages = vec![llm::Message {
-        role: "user".into(),
-        content: format!("当前网页参考资料：\n标题：{title}\n链接：{url}\n正文：\n{truncated}"),
-    }, llm::Message {
-        role: "assistant".into(),
-        content: "已读完当前页面内容，请直接提问。".into(),
-    }];
-
-    if let Some(history) = payload.get("history").and_then(Value::as_array) {
-        let start = history.len().saturating_sub(6);
-        for item in &history[start..] {
-            let role = item.get("role").and_then(Value::as_str).unwrap_or("");
-            let content = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
-            if (role == "user" || role == "assistant") && !content.is_empty() {
-                messages.push(llm::Message {
-                    role: role.into(),
-                    content: content.chars().take(1200).collect(),
-                });
-            }
-        }
+    let mut system_prompt = "你是 Sip 伴读助手，只基于用户当前阅读的网页内容及附带的参考引文回答问题，简明直接、分点清晰，不编造原文没有的事实。如果原文未提及相关内容，请直说“原文未提及”。回答展示在窄侧栏中，用小标题和列表分段，不要使用 Markdown 表格（除非用户明确要求表格）。".to_string();
+    if let Some(persona_prompt) = payload
+        .get("personaPrompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        system_prompt.push_str("\n\n表达风格要求：");
+        system_prompt.push_str(&persona_prompt.chars().take(600).collect::<String>());
+    }
+    if let Some(global_prompt) = payload
+        .get("globalPrompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        system_prompt.push_str("\n\n用户全局指令：");
+        system_prompt.push_str(&global_prompt.chars().take(1200).collect::<String>());
     }
 
-    messages.push(llm::Message {
-        role: "user".into(),
-        content: question.chars().take(1000).collect(),
-    });
+    let messages = build_web_page_messages(title, url, &context_text, extras, history, question);
+    let cache_key = if history.is_empty() {
+        let sig = format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            resolved.provider.id,
+            resolved.provider.model,
+            short_hash(&system_prompt, 12),
+            url,
+            short_hash(&context_text, 12),
+            short_hash(first_quote.unwrap_or(""), 10),
+            question
+        );
+        Some(format!("web-ask:{}", short_hash(&sig, 20)))
+    } else {
+        None
+    };
 
     let req_id = format!("ext-ask:{}", short_hash(&format!("{url}|{question}"), 12));
+    Ok(PreparedWebAsk {
+        resolved,
+        system_prompt,
+        messages,
+        req_id,
+        fast_mode,
+        cache_key,
+    })
+}
+
+/// Non-blocking warm endpoint for CLI/ACP process pools and API TLS/key caches.
+pub async fn warm_ai_backend(state: &std::sync::Arc<SipState>, payload: &Value) -> Value {
+    let resolved = resolve_web_ai_provider(state, payload)
+        .or_else(|_| settings::resolve_chat_provider(&state.subcast, None, None));
+    let Ok(resolved) = resolved else {
+        return json!({ "ok": false });
+    };
+    let pid = resolved.provider.id.clone();
+    if resolved.provider.protocol == "cli" {
+        if let Some(kind) = subcast_core::agents::Kind::parse(pid.trim_start_matches("cli-")) {
+            tokio::spawn(async move {
+                subcast_core::agents::warm_kind(kind).await;
+            });
+            return json!({ "ok": true, "kind": "cli", "providerId": pid });
+        }
+        return json!({ "ok": false, "providerId": pid });
+    }
+    let base_url = resolved.provider.base_url.clone();
+    let key_pid = pid.clone();
+    tokio::spawn(async move {
+        let _ = llm::get_key(&key_pid);
+        subcast_core::net::prewarm_origin(&base_url).await;
+    });
+    json!({ "ok": true, "kind": "api", "providerId": pid })
+}
+
+fn web_ask_meta(resolved: &settings::ResolvedProvider) -> (bool, String, String) {
+    let is_cli = resolved.provider.protocol == "cli";
+    let model_label = if resolved.provider.model.trim().is_empty() {
+        resolved.provider.id.clone()
+    } else {
+        resolved.provider.model.clone()
+    };
+    let engine_label = if is_cli {
+        format!("CLI · {model_label}")
+    } else {
+        format!("AI · {model_label}")
+    };
+    (is_cli, model_label, engine_label)
+}
+
+pub async fn ask_web_page(state: &SipState, payload: &Value) -> Result<Value> {
+    let started = std::time::Instant::now();
+    let prepared = prepare_web_page_ask(state, payload)?;
+    if let Some(ref ck) = prepared.cache_key {
+        if let Some((ans, eng, pid, mdl, is_cli)) = web_ask_cache_get(ck) {
+            return Ok(json!({
+                "answer": ans,
+                "engineLabel": eng,
+                "providerId": pid,
+                "model": mdl,
+                "isCli": is_cli,
+                "ttftMs": started.elapsed().as_millis() as u64,
+                "durationMs": started.elapsed().as_millis() as u64,
+                "cached": true,
+            }));
+        }
+    }
     let answer = ops::llm_chat(
         &state.subcast,
-        &req_id,
-        &resolved.provider,
-        system_prompt,
-        &messages,
+        &prepared.req_id,
+        &prepared.resolved.provider,
+        &prepared.system_prompt,
+        &prepared.messages,
         Some(900),
         None,
-        None,
+        Some(prepared.fast_mode),
         &NoopSink,
     )
     .await?;
 
+    let trimmed = answer.trim().to_string();
+    let (is_cli, _model_label, engine_label) = web_ask_meta(&prepared.resolved);
+    if let Some(ck) = prepared.cache_key {
+        web_ask_cache_put(
+            ck,
+            trimmed.clone(),
+            engine_label.clone(),
+            prepared.resolved.provider.id.clone(),
+            prepared.resolved.provider.model.clone(),
+            is_cli,
+        );
+    }
     Ok(json!({
-        "answer": answer.trim(),
-        "engineLabel": format!("AI · {}", resolved.provider.model),
+        "answer": trimmed,
+        "engineLabel": engine_label,
+        "providerId": prepared.resolved.provider.id,
+        "model": prepared.resolved.provider.model,
+        "isCli": is_cli,
+        "durationMs": started.elapsed().as_millis() as u64,
     }))
+}
+
+fn send_sse_event(
+    tx: &tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+    event: &str,
+    payload: &Value,
+) {
+    let frame = format!("event: {event}\ndata: {payload}\n\n");
+    let _ = tx.send(hyper::body::Bytes::from(frame));
+}
+
+struct SseDeltaSink {
+    tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    started: std::time::Instant,
+    ttft_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl SseDeltaSink {
+    fn record_ttft(&self) {
+        let elapsed = self.started.elapsed().as_millis().max(1) as u64;
+        let _ = self.ttft_ms.compare_exchange(
+            0,
+            elapsed,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
+impl subcast_core::ctx::ProgressSink for SseDeltaSink {
+    fn emit(&self, ev: subcast_core::ctx::ProgressEvent) {
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        match ev {
+            subcast_core::ctx::ProgressEvent::LlmDelta { delta, .. } if !delta.is_empty() => {
+                self.record_ttft();
+                send_sse_event(&self.tx, "delta", &json!({ "delta": delta }));
+            }
+            subcast_core::ctx::ProgressEvent::LlmThinkingDelta { delta, .. } if !delta.is_empty() => {
+                self.record_ttft();
+                send_sse_event(&self.tx, "think", &json!({ "delta": delta }));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub async fn ask_web_page_stream(
+    state: std::sync::Arc<SipState>,
+    payload: Value,
+    tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    let started = std::time::Instant::now();
+    let prepared = match prepare_web_page_ask(&state, &payload) {
+        Ok(p) => p,
+        Err(e) => {
+            send_sse_event(&tx, "error", &json!({ "ok": false, "error": e.to_string() }));
+            return;
+        }
+    };
+    if let Some(ref ck) = prepared.cache_key {
+        if let Some((ans, eng, pid, mdl, is_cli)) = web_ask_cache_get(ck) {
+            let elapsed = started.elapsed().as_millis().max(1) as u64;
+            send_sse_event(
+                &tx,
+                "meta",
+                &json!({
+                    "engineLabel": eng,
+                    "providerId": pid,
+                    "model": mdl,
+                    "isCli": is_cli,
+                    "cached": true,
+                }),
+            );
+            send_sse_event(&tx, "delta", &json!({ "delta": ans }));
+            send_sse_event(
+                &tx,
+                "done",
+                &json!({
+                    "ok": true,
+                    "answer": ans,
+                    "engineLabel": eng,
+                    "providerId": pid,
+                    "model": mdl,
+                    "isCli": is_cli,
+                    "ttftMs": elapsed,
+                    "durationMs": elapsed,
+                    "cached": true,
+                }),
+            );
+            return;
+        }
+    }
+    let (is_cli, _model_label, engine_label) = web_ask_meta(&prepared.resolved);
+    send_sse_event(
+        &tx,
+        "meta",
+        &json!({
+            "engineLabel": engine_label,
+            "providerId": prepared.resolved.provider.id,
+            "model": prepared.resolved.provider.model,
+            "isCli": is_cli,
+        }),
+    );
+
+    let ttft_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let sink = SseDeltaSink {
+        tx: tx.clone(),
+        cancel: cancel.clone(),
+        started,
+        ttft_ms: ttft_ms.clone(),
+    };
+    let result = ops::llm_chat_with_images(
+        &state.subcast,
+        &prepared.req_id,
+        &prepared.resolved.provider,
+        &prepared.system_prompt,
+        &prepared.messages,
+        Some(900),
+        None,
+        Some(prepared.fast_mode),
+        None,
+        &sink,
+        &[],
+        cancel.clone(),
+    )
+    .await;
+
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    match result {
+        Ok(answer) => {
+            let trimmed = answer.trim().to_string();
+            let total_ms = started.elapsed().as_millis() as u64;
+            let first_ms = ttft_ms.load(std::sync::atomic::Ordering::Relaxed);
+            if let Some(ck) = prepared.cache_key {
+                web_ask_cache_put(
+                    ck,
+                    trimmed.clone(),
+                    engine_label.clone(),
+                    prepared.resolved.provider.id.clone(),
+                    prepared.resolved.provider.model.clone(),
+                    is_cli,
+                );
+            }
+            send_sse_event(
+                &tx,
+                "done",
+                &json!({
+                    "ok": true,
+                    "answer": trimmed,
+                    "engineLabel": engine_label,
+                    "providerId": prepared.resolved.provider.id,
+                    "model": prepared.resolved.provider.model,
+                    "isCli": is_cli,
+                    "ttftMs": if first_ms > 0 { first_ms } else { total_ms },
+                    "durationMs": total_ms,
+                }),
+            );
+        }
+        Err(e) => {
+            send_sse_event(&tx, "error", &json!({ "ok": false, "error": e.to_string() }));
+        }
+    }
 }
 
 /// Styled AI batch translation with custom persona ("standard"|"tech"|"academic"|"qiaomu") and glossary enforcement.
@@ -1012,5 +1499,52 @@ mod tests {
         assert!(is_difficult_for_level(&gre_word, "cet6"));
         assert!(is_difficult_for_level(&gre_word, "toefl_ielts"));
         assert!(!is_difficult_for_level(&gre_word, "gre"));
+    }
+
+    #[test]
+    fn prefix_cache_keeps_leading_context_stable_across_dynamic_quotes() {
+        let m1 = build_web_page_messages(
+            "Title",
+            "https://example.invalid/a",
+            "Body text",
+            &[json!({"label": "引用", "quote": "first quote"})],
+            &[],
+            "啥意思",
+        );
+        let m2 = build_web_page_messages(
+            "Title",
+            "https://example.invalid/a",
+            "Body text",
+            &[json!({"label": "引用", "quote": "second quote"})],
+            &[],
+            "为啥这样翻",
+        );
+        assert_eq!(m1[0].content, m2[0].content);
+        assert!(!m1[0].content.contains("first quote"));
+        assert!(m1.last().unwrap().content.contains("first quote"));
+        assert!(m2.last().unwrap().content.contains("second quote"));
+    }
+
+    #[test]
+    fn local_quote_window_and_fast_routing() {
+        let prefix = "a".repeat(2500);
+        let suffix = "b".repeat(2500);
+        let doc = format!("{prefix}TARGET_QUOTE_SNIPPET{suffix}");
+        let sliced = slice_context_for_quote(&doc, Some("TARGET_QUOTE_SNIPPET"), "啥意思");
+        assert!(sliced.contains("TARGET_QUOTE_SNIPPET"));
+        assert!(sliced.chars().count() < 3500);
+        assert!(is_fast_sidebar_question("啥意思", true));
+        assert!(!is_fast_sidebar_question("总结全文核心观点", true));
+        assert!(!is_fast_sidebar_question("summary of this article", false));
+    }
+
+    #[test]
+    fn hot_web_ask_cache_roundtrip() {
+        let k = "unit-hot-ask-key".to_string();
+        web_ask_cache_put(k.clone(), "秒回".into(), "AI · fast".into(), "openai".into(), "gpt".into(), false);
+        let hit = web_ask_cache_get(&k).unwrap();
+        assert_eq!(hit.0, "秒回");
+        assert_eq!(hit.1, "AI · fast");
+        assert!(!hit.4);
     }
 }

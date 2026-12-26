@@ -927,6 +927,18 @@ impl ProgressSink for LlmStreamSink {
                     .or_default()
                     .push_str(&delta);
             }
+            ProgressEvent::LlmThinkingDelta { delta, .. } if !delta.is_empty() => {
+                let has_text = self
+                    .streams
+                    .lock()
+                    .get(key)
+                    .is_some_and(|s| !s.is_empty());
+                if !has_text {
+                    self.statuses
+                        .lock()
+                        .insert(key.clone(), "思考中…".to_string());
+                }
+            }
             ProgressEvent::Info { stage, message, .. } => {
                 if stage == "queued" && !message.is_empty() {
                     self.statuses.lock().insert(key.clone(), message);

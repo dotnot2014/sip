@@ -1,11 +1,11 @@
 /**
- * [INPUT]: depends on expect, test from "nsh/test"; ASSISTANT_PRESETS from ../src/utils/assistantPersonas; ASSISTANT_THINKING_BANKS, ASSISTANT_THINKING_STEP_SEC, allocateThinkingSeed, pickAssistantThinkingLine from ../src/utils/assistantThinking; ResolvedUiLocale from ../src/utils/i18n
- * [OUTPUT]: verifies 4-locale × 9-persona coverage, zero emojis, zero persona name prefixes, beat rotation without adjacent repeats, late-night copy gating, picks vs chat mode separation, unknown persona fallback, and unique consecutive seeds
+ * [INPUT]: depends on expect, test from "nsh/test"; ASSISTANT_PRESETS, ASSISTANT_TEMPLATES from ../src/utils/assistantPersonas; ASSISTANT_THINKING_BANKS, ASSISTANT_THINKING_STEP_SEC, allocateThinkingSeed, pickAssistantThinkingLine from ../src/utils/assistantThinking; ResolvedUiLocale from ../src/utils/i18n
+ * [OUTPUT]: verifies 4-locale × (3 core presets + 6 templates) coverage, zero emojis, zero persona name prefixes, beat rotation without adjacent repeats, late-night copy gating, picks vs chat mode separation, unknown persona fallback, and unique consecutive seeds
  * [POS]: Regression suite for Learning Assistant playful persona thinking copy
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, test } from "nsh/test";
-import { ASSISTANT_PRESETS } from "../src/utils/assistantPersonas";
+import { ASSISTANT_PRESETS, ASSISTANT_TEMPLATES } from "../src/utils/assistantPersonas";
 import {
   ASSISTANT_THINKING_BANKS,
   ASSISTANT_THINKING_STEP_SEC,
@@ -14,15 +14,17 @@ import {
 } from "../src/utils/assistantThinking";
 import type { ResolvedUiLocale } from "../src/utils/i18n";
 
+const ALL_SPECS = [...ASSISTANT_PRESETS, ...ASSISTANT_TEMPLATES];
 const LOCALES: readonly ResolvedUiLocale[] = ["zh-CN", "zh-TW", "en", "ja"];
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
-test("all 4 locales provide complete, non-empty, emoji-free, prefix-free banks for all 9 personas", () => {
-  expect(ASSISTANT_PRESETS.length).toBe(9);
+test("all 4 locales provide complete, non-empty, emoji-free, prefix-free banks for all 3 presets and 6 templates", () => {
+  expect(ASSISTANT_PRESETS.length).toBe(3);
+  expect(ASSISTANT_TEMPLATES.length).toBe(6);
 
   for (const loc of LOCALES) {
     const banks = ASSISTANT_THINKING_BANKS[loc];
-    for (const preset of ASSISTANT_PRESETS) {
+    for (const preset of ALL_SPECS) {
       const bank = banks[preset.id];
       expect(bank).toBeTruthy();
       expect(bank.opening.length).toBeGreaterThanOrEqual(3);
@@ -49,7 +51,7 @@ test("all 4 locales provide complete, non-empty, emoji-free, prefix-free banks f
 
 test("beat rotation progresses cleanly across elapsed seconds with no adjacent repeats", () => {
   const step = ASSISTANT_THINKING_STEP_SEC;
-  for (const preset of ASSISTANT_PRESETS) {
+  for (const preset of ALL_SPECS) {
     for (const loc of LOCALES) {
       const seen = [0, 1, 2, 3, 4, 5].map((beat) =>
         pickAssistantThinkingLine({

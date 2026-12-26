@@ -1,5 +1,5 @@
 //! [INPUT]: dialogue 提供共同语气。continuity 提供按日期核对的阅读、播放、标注和问答。
-//! [OUTPUT]: 短聊附上选材记录对应的资料。编辑草稿只取消自动消息。按本地自然日归档。复盘只用近七天可核实的阅读记录。主动推荐最多展示 1 条且优先保留模型实际引用的那一条。
+//! [OUTPUT]: 主动消息按选材记录来源。短聊附上选材记录对应的资料。编辑草稿只取消自动消息。按本地自然日归档。复盘只用近七天可核实的阅读记录。主动推荐最多展示 1 条且优先保留模型实际引用的那一条。
 //! [POS]: 短聊、选读和复盘共用额度和提交点。提交前重查学习记录。无材料时自动静默，手动返回 NO_EVIDENCE。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::continuity::{self, outreach};
@@ -546,9 +546,24 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
         (cfg, messages, kind, today_log)
     };
 
-    let resolved = settings::resolve_chat_provider(&state.subcast, None, None)
-        .ok()
-        .filter(settings::provider_ready);
+    let persona = resolve_persona(&cfg, None);
+    let resolved = persona
+        .provider_id
+        .as_deref()
+        .and_then(|pid| {
+            settings::resolve_chat_provider(
+                &state.subcast,
+                Some(pid),
+                persona.model.as_deref(),
+            )
+            .ok()
+            .filter(settings::provider_ready)
+        })
+        .or_else(|| {
+            settings::resolve_chat_provider(&state.subcast, None, None)
+                .ok()
+                .filter(settings::provider_ready)
+        });
     let plan = if !force && scheduled != Some("summary") && resolved.is_some() {
         outreach::reserve(state, &request, &cfg, &messages, &started)
     } else {
@@ -582,9 +597,9 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
     if kind == "daily_pick" && picks.is_empty() {
         return Ok(no_evidence(&cfg, &messages, force));
     }
-    let persona = resolve_persona(&cfg, None);
 
     // 模型可用时润色消息。不可用时保留本地推荐理由。
+    let mut memory_sources=vec![super::recall::Source::section(if kind=="daily_pick" {"picks"}else{"learning"})];
     let mut model_used: Option<String> = None;
     let mut body = String::new();
     if let Some(resolved) = resolved {
@@ -609,6 +624,8 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
             } else {
                 String::new()
             };
+            if !memory_md.trim().is_empty(){memory_sources.push(super::recall::Source::memory(&memory_md));}
+            if !earlier.is_empty(){memory_sources.push(super::recall::Source::material("learning",&earlier));}
             let pick_desc = picks
                 .iter()
                 .enumerate()
@@ -690,6 +707,7 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
         }
     }
     if body.is_empty() {
+        memory_sources.truncate(1);
         picks.truncate(1);
         body = fallback_proactive_copy(kind, &picks, &evidence);
     }
@@ -720,6 +738,7 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
         refs,
         tool_calls: Vec::new(),
         memory_diff: None,
+        memory_sources: Some(memory_sources),
         unread: !force,
     };
     finish_heartbeat(state, &request, force, kind, &started, &Local::now(), msg)

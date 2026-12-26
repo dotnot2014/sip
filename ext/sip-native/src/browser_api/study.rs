@@ -297,3 +297,259 @@ pub(super) async fn study_word_tips(state: &Arc<SipState>, body_bytes: &[u8]) ->
         ),
     };
 }
+
+/// Aligns Chrome extension word pronunciation with Sip desktop WordCard::PronounceButton:
+/// 1) Word Atlas human US/UK MP3, 2) Sip local system English TTS (Samantha / Daniel).
+pub(super) async fn vocab_speak(state: &Arc<SipState>, body_bytes: &[u8]) -> Reply {
+    let Ok(v) = serde_json::from_slice::<Value>(body_bytes) else {
+        return json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "Invalid JSON" }),
+        );
+    };
+    let word = v
+        .get("word")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if word.is_empty() || word.chars().count() > 80 {
+        return json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "Invalid word" }),
+        );
+    }
+    let accent = if v
+        .get("accent")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("uk"))
+    {
+        "uk"
+    } else {
+        "us"
+    };
+
+    // 1. Prefer Word Atlas human pronunciation when available
+    if let Ok(atlas) = crate::word_atlas::lookup_word(state, &word).await {
+        let found = atlas.get("found").and_then(Value::as_bool).unwrap_or(false);
+        let has_accent = if accent == "uk" {
+            atlas.get("hasUk").and_then(Value::as_bool).unwrap_or(false)
+        } else {
+            atlas.get("hasUs").and_then(Value::as_bool).unwrap_or(false)
+        };
+        if found && has_accent {
+            if let Some(id) = atlas.get("id").and_then(Value::as_str) {
+                if let Ok(audio) = crate::word_atlas::fetch_audio(state, id, accent).await {
+                    if let Some(fp) = audio.get("filePath").and_then(Value::as_str) {
+                        if let Ok(bytes) = std::fs::read(fp) {
+                            if !bytes.is_empty() {
+                                return json_reply(
+                                    StatusCode::OK,
+                                    json!({
+                                        "ok": true,
+                                        "source": "atlas",
+                                        "accent": accent,
+                                        "mime": "audio/mpeg",
+                                        "dataUrl": format!("data:audio/mpeg;base64,{}", BASE64_STANDARD.encode(bytes)),
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Try Edge Neural TTS with disk cache & short timeout before robotic system speech
+    let edge_cache_dir = state.data_dir.join("tts_cache");
+    let _ = std::fs::create_dir_all(&edge_cache_dir);
+    let edge_cache_path = edge_cache_dir.join(format!("{}.mp3", vocab_edge_cache_key(accent, &word)));
+    if edge_cache_path.is_file() {
+        if let Ok(bytes) = std::fs::read(&edge_cache_path) {
+            if !bytes.is_empty() {
+                return json_reply(
+                    StatusCode::OK,
+                    json!({
+                        "ok": true,
+                        "source": "edge-neural",
+                        "accent": accent,
+                        "mime": "audio/mpeg",
+                        "dataUrl": format!("data:audio/mpeg;base64,{}", BASE64_STANDARD.encode(bytes)),
+                    }),
+                );
+            }
+        }
+    }
+    if let Ok(Ok(val)) = tokio::time::timeout(
+        std::time::Duration::from_millis(3500),
+        crate::book_tools::synthesize_book_tts(
+            state,
+            &json!({
+                "engine": "edge",
+                "voice": edge_vocab_voice(accent),
+                "text": word,
+                "rate": 0.95,
+            }),
+        ),
+    )
+    .await
+    {
+        if let Some(fp) = val
+            .get("filePath")
+            .or_else(|| val.get("path"))
+            .and_then(Value::as_str)
+        {
+            if let Ok(bytes) = std::fs::read(fp) {
+                if !bytes.is_empty() {
+                    let _ = std::fs::write(&edge_cache_path, &bytes);
+                    let mime = infer_audio_mime(fp);
+                    return json_reply(
+                        StatusCode::OK,
+                        json!({
+                            "ok": true,
+                            "source": "edge-neural",
+                            "accent": accent,
+                            "mime": mime,
+                            "dataUrl": format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. Offline fallback to Sip local system English TTS (explicitly selecting Samantha / Daniel on macOS)
+    let engine = if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "system"
+    };
+    let preferred_voice = if cfg!(target_os = "macos") {
+        if accent == "uk" { "Daniel" } else { "Samantha" }
+    } else {
+        ""
+    };
+    let mut tts_res = crate::book_tools::synthesize_book_tts(
+        state,
+        &json!({
+            "engine": engine,
+            "voice": preferred_voice,
+            "text": word,
+            "rate": 0.9,
+        }),
+    )
+    .await;
+    if tts_res.is_err() && !preferred_voice.is_empty() {
+        tts_res = crate::book_tools::synthesize_book_tts(
+            state,
+            &json!({
+                "engine": engine,
+                "voice": "",
+                "text": word,
+                "rate": 0.9,
+            }),
+        )
+        .await;
+    }
+
+    match tts_res {
+        Ok(val) => {
+            let Some(fp) = val
+                .get("filePath")
+                .or_else(|| val.get("path"))
+                .and_then(Value::as_str)
+            else {
+                return json_reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "ok": false, "error": "No audio generated" }),
+                );
+            };
+            let mime = val
+                .get("mime")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| infer_audio_mime(fp));
+            match std::fs::read(fp) {
+                Ok(bytes) if !bytes.is_empty() => json_reply(
+                    StatusCode::OK,
+                    json!({
+                        "ok": true,
+                        "source": "system-tts",
+                        "accent": accent,
+                        "mime": mime,
+                        "dataUrl": format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)),
+                    }),
+                ),
+                Ok(_) => json_reply(
+                    StatusCode::NOT_FOUND,
+                    json!({ "ok": false, "error": "Audio empty" }),
+                ),
+                Err(e) => json_reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "ok": false, "error": e.to_string() }),
+                ),
+            }
+        }
+        Err(e) => json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": e.to_string() }),
+        ),
+    }
+}
+
+fn edge_vocab_voice(accent: &str) -> &'static str {
+    if accent.eq_ignore_ascii_case("uk") {
+        "en-GB-SoniaNeural"
+    } else {
+        "en-US-AriaNeural"
+    }
+}
+
+fn infer_audio_mime(path: &str) -> &'static str {
+    let low = path.to_ascii_lowercase();
+    if low.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if low.ends_with(".wav") {
+        "audio/wav"
+    } else if low.ends_with(".ogg") {
+        "audio/ogg"
+    } else {
+        "audio/mp4"
+    }
+}
+
+fn vocab_edge_cache_key(accent: &str, word: &str) -> String {
+    let acc = if accent.eq_ignore_ascii_case("uk") {
+        "uk"
+    } else {
+        "us"
+    };
+    let norm = word.trim().to_ascii_lowercase();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in acc.bytes().chain([b'|']).chain(norm.bytes()) {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("vocab_edge_{acc}_{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_vocab_helpers_pick_neural_voices_and_mime() {
+        assert_eq!(edge_vocab_voice("us"), "en-US-AriaNeural");
+        assert_eq!(edge_vocab_voice("uk"), "en-GB-SoniaNeural");
+        assert_eq!(infer_audio_mime("/tmp/a.mp3"), "audio/mpeg");
+        assert_eq!(infer_audio_mime("/tmp/a.WAV"), "audio/wav");
+        assert_eq!(infer_audio_mime("/tmp/a.ogg"), "audio/ogg");
+        assert_eq!(infer_audio_mime("/tmp/a.m4a"), "audio/mp4");
+        let k1 = vocab_edge_cache_key("us", "Reset");
+        let k2 = vocab_edge_cache_key("us", " reset ");
+        let k3 = vocab_edge_cache_key("uk", "reset");
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+        assert!(k1.starts_with("vocab_edge_us_"));
+    }
+}

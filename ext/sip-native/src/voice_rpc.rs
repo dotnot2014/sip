@@ -1,6 +1,6 @@
 //! [INPUT]: 桌面 SipEngine 请求、声源选择、麦克风独占录音和本地或云端识别。
 //! [OUTPUT]: /voice/ 提供就绪状态、开始、音量、完成与取消。完成只返回文字。
-//! [POS]: 仅桌面使用。校验录音令牌与自选服务地址摘要。结束采集后才向已选引擎提交音频。
+//! [POS]: 首次授权后等待前台稳定。仅桌面使用。校验录音令牌与自选服务地址摘要。结束采集后才向已选引擎提交音频。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{cohere, state::SipState};
 use anyhow::{Result, anyhow, bail, ensure};
@@ -23,7 +23,7 @@ use tokio::sync::Notify;
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn sip_authorize_microphone() -> bool;
+    fn sip_authorize_microphone(prompted: *mut bool) -> bool;
     fn sip_microphone_foreground() -> bool;
 }
 
@@ -160,6 +160,25 @@ impl Sessions {
 
 static SESSIONS: std::sync::LazyLock<Mutex<Sessions>> = std::sync::LazyLock::new(Mutex::default);
 
+// 授权回调和主窗口恢复焦点没有固定顺序。只在首次授权后等候，期间不开麦。
+#[cfg(any(target_os = "macos", test))]
+fn await_focus(
+    cancel: &AtomicBool,
+    mut focused: impl FnMut() -> bool,
+    mut tick: impl FnMut(),
+) -> Result<()> {
+    let mut stable = 0;
+    for _ in 0..100 {
+        ensure!(!cancel.load(Ordering::Acquire), "VOICE_EXPIRED");
+        stable = if focused() { stable + 1 } else { 0 };
+        if stable == 4 {
+            return Ok(());
+        }
+        tick();
+    }
+    bail!("VOICE_EXPIRED")
+}
+
 fn start(state: &SipState, token: &str, payload: &Value) -> Result<Value> {
     let cancel = SESSIONS.lock().reserve(token)?;
     // 权限面板和设备初始化期间不持有会话锁，允许窗口关闭时立即取消。
@@ -167,7 +186,18 @@ fn start(state: &SipState, token: &str, payload: &Value) -> Result<Value> {
         let chosen = selected(state, payload)?;
         ensure!(!cancel.flag.load(Ordering::Acquire), "VOICE_EXPIRED");
         #[cfg(target_os = "macos")]
-        ensure!(unsafe { sip_authorize_microphone() }, "VOICE_PERMISSION");
+        {
+            let mut prompted = false;
+            ensure!(
+                unsafe { sip_authorize_microphone(&mut prompted) },
+                "VOICE_PERMISSION"
+            );
+            if prompted {
+                await_focus(&cancel.flag, foreground, || {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                })?;
+            }
+        }
         ensure!(
             !cancel.flag.load(Ordering::Acquire) && foreground(),
             "VOICE_EXPIRED"
@@ -282,6 +312,17 @@ pub(crate) fn dispatch(route: &str, body: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_waits_for_stable_focus_and_obeys_cancellation() {
+        let cancel = AtomicBool::new(false);
+        let mut events = [false, true, false, true, true, true, true].into_iter();
+        let mut ticks = 0;
+        await_focus(&cancel, || events.next().unwrap(), || ticks += 1).unwrap();
+        assert_eq!(ticks, 6);
+        assert!(await_focus(&cancel, || false, || {}).is_err());
+        assert!(await_focus(&cancel, || true, || cancel.store(true, Ordering::Release)).is_err());
+    }
 
     #[test]
     fn pending_and_out_of_order_cancellations_are_isolated() {

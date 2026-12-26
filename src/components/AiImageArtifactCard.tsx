@@ -1,15 +1,14 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, ImageAspectRatio, InfographicStyleId, getImageStylePreset, normalizeInfographicStyle), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
- * [OUTPUT]: exports AiImageArtifactCard (clean generated-image card with single-line bottom toolbar: icon-only zoom/reveal/copy on left, "换风格重画" modal trigger & "做视频" on right), ImageGenProgressBar, and ImageGenErrorCard
- * [POS]: Image artifact presentation component mounted inside AiArtifactCard and AI chat panels across Article, Media, and Book readers
+ * [INPUT]: imageArtifacts 提供生图结果。mediaContextMenu 提供文件操作。
+ * [OUTPUT]: 点击原图预览。工具栏可下载、复制、定位和重画。另提供进度和失败重试。
+ * [POS]: 助理与三类伴读共用。缺少宿主回调时使用全局灯箱。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { desktopFiles, localFilePath } from "../utils/desktopFiles";
-import { Clipboard, Image, signal, Text, View } from "nsh";
-import { sipApi } from "../api/client";
-import { notify, openAiProviderSettings } from "../store/appStore";
+import { t } from "../utils/i18n";
+import { Image, signal, Text, View } from "nsh";
+import { openImageLightbox, openAiProviderSettings } from "../store/appStore";
 import { classifyAiError } from "../utils/aiErrorAction";
-import { showImageContextMenu } from "../utils/mediaContextMenu";
+import { showImageContextMenu, copyImageToClipboard, downloadMediaAsset, isLocalImage, revealImage } from "../utils/mediaContextMenu";
 import {
   getImageStylePreset,
   normalizeInfographicStyle,
@@ -19,7 +18,7 @@ import {
 } from "../utils/imageArtifacts";
 import { SIP_ACCENT } from "../utils/tokens";
 import {
-  Check,
+  Download,
   Clapperboard,
   Copy,
   FolderOpen,
@@ -49,7 +48,7 @@ function ratioToNumeric(ratio: ImageAspectRatio): number {
 export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
   const boxWidth = signal(340);
   const aspect = signal(ratioToNumeric(props.image().aspectRatio));
-  const copiedPath = signal(false);
+  const src = () => props.image().fileUrl;
 
   const imgHeight = () => {
     const w = Math.max(160, boxWidth());
@@ -69,29 +68,9 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
     return id ? getImageStylePreset(id).label : "";
   };
 
-  async function handleReveal() {
-    const img = props.image();
-    const target = img.path || img.fileUrl;
-    if (!target) return;
-    try {
-      await sipApi.revealChatVideo(target);
-    } catch (e) {
-      notify(`打开所在目录失败：${String(e).replace(/^Error:\s*/, "")}`, "error");
-    }
-  }
-
-  function handleCopyPath() {
-    const img = props.image();
-    const p = img.path || localFilePath(img.fileUrl);
-    if (!p) return;
-    void Clipboard.write({ text: p });
-    copiedPath.set(true);
-    notify("已复制图片本地路径");
-    setTimeout(() => copiedPath.set(false), 1600);
-  }
-
   function openLightbox() {
-    props.onImagePress?.({ image: { src: props.image().fileUrl } });
+    if (props.onImagePress) props.onImagePress({ image: { src: src() } });
+    else openImageLightbox([src()], 0, { captions: [props.image().title] });
   }
 
   return (
@@ -123,12 +102,13 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
         onLayout={(e) => {
           if (e.bounds.size.width > 80) boxWidth.set(Math.floor(e.bounds.size.width));
         }}
+        testID="image-card-preview" accessibilityLabel={t("imageAction.zoom")}
         onPress={openLightbox}
         onContextMenu={(e) => {
           const img = props.image();
           showImageContextMenu(
             {
-              src: img.path || img.fileUrl,
+              src: img.fileUrl,
               title: img.title || "AI 生成图解",
               onZoom: openLightbox,
             },
@@ -146,53 +126,38 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
               aspect.set(e.size.width / e.size.height);
             }
           }}
-          style={{ width: boxWidth(), height: imgHeight() }}
+          style={{ width: boxWidth(), height: imgHeight(), pointerEvents: "none" }}
           class="object-contain"
         />
       </View>
 
-      {/* Single clean action row (icon-only utilities left, modal redraw & video right) */}
-      <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-t border-border/50 bg-card">
+      <View class="flex-row flex-wrap items-center justify-between gap-1 px-2 py-2 border-t border-border/50 bg-card">
         <View class="flex-row items-center gap-0.5">
-          <View
-            role="button"
-            accessibilityLabel="放大预览"
-            style={{ width: 26, height: 26, cursor: "pointer" }}
-            onPress={openLightbox}
-            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
-          >
-            <SipTooltip label="放大预览" />
-            <Ico icon={Maximize2} size={13} class="text-muted-foreground" />
+          <View role="button" testID="image-card-zoom" accessibilityLabel={t("imageAction.zoom")}
+            tooltip={<SipTooltip label={t("imageAction.zoom")} />} onPress={openLightbox}
+            class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75" style={{ cursor: "pointer" }}>
+            <Ico icon={Maximize2} size={14} class="text-muted-foreground" />
           </View>
-
-          <View
-            role="button"
-            accessibilityLabel={`${desktopFiles.reveal}原图文件`}
-            style={{ width: 26, height: 26, cursor: "pointer" }}
-            onPress={() => void handleReveal()}
-            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
-          >
-            <SipTooltip label={`${desktopFiles.reveal}原图文件`} />
-            <Ico icon={FolderOpen} size={13} class="text-muted-foreground" />
+          <View role="button" testID="image-card-download" accessibilityLabel={t("imageAction.download")}
+            tooltip={<SipTooltip label={t("imageAction.download")} />}
+            onPress={() => void downloadMediaAsset({ url: src(), kind: "image", title: props.image().title })}
+            class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75" style={{ cursor: "pointer" }}>
+            <Ico icon={Download} size={14} class="text-muted-foreground" />
           </View>
-
-          <View
-            role="button"
-            accessibilityLabel={copiedPath() ? "已复制路径" : "复制本地路径"}
-            style={{ width: 26, height: 26, cursor: "pointer" }}
-            onPress={handleCopyPath}
-            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
-          >
-            <SipTooltip label={copiedPath() ? "已复制路径" : "复制本地路径"} />
-            <Ico
-              icon={copiedPath() ? Check : Copy}
-              size={13}
-              class={copiedPath() ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}
-            />
+          <View role="button" testID="image-card-copy" accessibilityLabel={t("imageAction.copy")}
+            tooltip={<SipTooltip label={t("imageAction.copy")} />} onPress={() => void copyImageToClipboard(src())}
+            class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75" style={{ cursor: "pointer" }}>
+            <Ico icon={Copy} size={14} class="text-muted-foreground" />
           </View>
+          <If when={isLocalImage(src())}>
+            <View role="button" testID="image-card-reveal" accessibilityLabel={t("imageAction.reveal")}
+              tooltip={<SipTooltip label={t("imageAction.reveal")} />} onPress={() => void revealImage(src())}
+              class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75" style={{ cursor: "pointer" }}>
+              <Ico icon={FolderOpen} size={14} class="text-muted-foreground" />
+            </View>
+          </If>
         </View>
-
-        <View class="flex-row items-center gap-1.5">
+        <View class="flex-row flex-wrap items-center gap-1.5">
           <If when={Boolean(props.onOpenRedrawDialog)}>
             <View
               role="button"

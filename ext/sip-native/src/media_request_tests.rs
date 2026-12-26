@@ -90,7 +90,10 @@ fn assistant_personas_share_history_without_unsolicited_picks() -> anyhow::Resul
     let state = Arc::new(make_test_state(dir.path()));
     let initial = get_state(&state)?;
     let presets = initial["presets"].as_array().unwrap();
-    assert_eq!(presets.len(), 9);
+    let templates = initial["templates"].as_array().unwrap();
+    assert_eq!(presets.len(), 3);
+    assert_eq!(templates.len(), 6);
+    let all_specs: Vec<&serde_json::Value> = presets.iter().chain(templates.iter()).collect();
     // 预留一集可推荐的播客，避免空库掩盖误推荐。
     let episode = Episode {
         id: "home".into(),
@@ -107,7 +110,7 @@ fn assistant_personas_share_history_without_unsolicited_picks() -> anyhow::Resul
     std::fs::write(&profile, saved_profile)?;
     let first = "今天听了播客，有点想家，想起了门口那棵枣树。";
     state.rt.block_on(async {
-        for (i, preset) in presets.iter().enumerate() {
+        for (i, preset) in all_specs.iter().enumerate() {
             let id = preset["id"].as_str().unwrap();
             let name = preset["defaultName"].as_str().unwrap();
             let server = TcpListener::bind("127.0.0.1:0").await?;
@@ -148,7 +151,7 @@ fn assistant_personas_share_history_without_unsolicited_picks() -> anyhow::Resul
     })?;
     assert_eq!(std::fs::read_to_string(&profile)?, saved_profile);
     let saved = get_state(&state)?;
-    for (i, preset) in presets.iter().enumerate() {
+    for (i, preset) in all_specs.iter().enumerate() {
         assert_eq!(saved["messages"][2 * i + 1]["personaId"], preset["id"]);
     }
     Ok(())

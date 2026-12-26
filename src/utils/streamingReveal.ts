@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on effect and signal from "nsh"; pure helpers (markComposerTyping, isComposerTypingRecently, advanceRevealLength) have zero external dependencies
- * [OUTPUT]: exports markComposerTyping, isComposerTypingRecently, advanceRevealLength, and createStreamingReveal (adaptive CJK-aware streaming text pacer that throttles while typing)
+ * [INPUT]: depends on effect and signal from "nsh"; pure helpers (markComposerTyping, isComposerTypingRecently, commonPrefixLength, advanceRevealLength) have zero external dependencies
+ * [OUTPUT]: exports markComposerTyping, isComposerTypingRecently, commonPrefixLength, advanceRevealLength, and createStreamingReveal (adaptive CJK-aware streaming text pacer that preserves common prefixes on in-place rewrites/contractions and throttles while typing)
  * [POS]: Shared streaming reveal stabilizer consumed by AiArtifactMessage and AiUnifiedComposer across Article, Media, and Book AI chat panels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -72,10 +72,20 @@ export function advanceRevealLength(
   return next;
 }
 
+/** Returns the UTF-16 length of the shared leading prefix between `a` and `b`. */
+export function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
 /**
  * Adaptive streaming reveal controller (inspired by Cindy's streamingReveal.ts).
  * - When `streaming()` is false, exposes `sourceText()` immediately with zero delay.
  * - While streaming, paces bursty network chunks smoothly at 55~720 chars/sec.
+ * - On in-place rewrites or tail contractions sharing a leading prefix (e.g. URL rewriting
+ *   or directive stripping), preserves the revealed prefix instead of replaying from char 0.
  * - When user is actively typing in the composer, reduces emit cadence to ~50ms.
  */
 export function createStreamingReveal(
@@ -84,6 +94,7 @@ export function createStreamingReveal(
 ): { text: () => string; dispose: () => void } {
   const revealedSig = signal("");
   let targetRef = "";
+  let revealedText = "";
   let revealedLen = 0;
   let lastTickAt = 0;
   let lastEmitAt = 0;
@@ -97,6 +108,12 @@ export function createStreamingReveal(
     }
   }
 
+  function emitRevealed(nextText: string) {
+    revealedText = nextText;
+    revealedLen = nextText.length;
+    if (revealedSig() !== nextText) revealedSig.set(nextText);
+  }
+
   function scheduleTick() {
     if (disposed || timer !== null) return;
     const delayMs = isComposerTypingRecently() ? 50 : 24;
@@ -106,7 +123,7 @@ export function createStreamingReveal(
       const now = Date.now();
       const target = targetRef;
       if (revealedLen >= target.length) {
-        if (revealedSig() !== target) revealedSig.set(target);
+        if (revealedSig() !== target) emitRevealed(target);
         return;
       }
       const typing = isComposerTypingRecently(now);
@@ -120,9 +137,8 @@ export function createStreamingReveal(
       const speed = Math.max(55, Math.min(720, backlog * 5.5));
       const nextLen = advanceRevealLength(revealedLen, target, dt, speed);
       if (nextLen !== revealedLen) {
-        revealedLen = nextLen;
         lastEmitAt = now;
-        revealedSig.set(nextLen >= target.length ? target : target.slice(0, nextLen));
+        emitRevealed(nextLen >= target.length ? target : target.slice(0, nextLen));
       }
       if (revealedLen < target.length) {
         scheduleTick();
@@ -136,28 +152,52 @@ export function createStreamingReveal(
     targetRef = target;
     if (!isLive) {
       clearTimer();
-      revealedLen = target.length;
       lastTickAt = 0;
-      if (revealedSig() !== target) revealedSig.set(target);
+      emitRevealed(target);
       return;
     }
-    if (target.length < revealedLen) {
-      revealedLen = 0;
-      lastTickAt = Date.now();
-      revealedSig.set("");
+    if (target.length === 0) {
+      clearTimer();
+      lastTickAt = 0;
+      emitRevealed("");
+      return;
     }
-    if (revealedLen === 0 && target.length > 0 && target.length <= 24) {
-      revealedLen = target.length;
+    if (revealedText.length > 0) {
+      const lcp = commonPrefixLength(revealedText, target);
+      if (lcp === revealedText.length) {
+        // Normal monotonic append — keep revealedLen unchanged.
+      } else if (lcp > 0) {
+        // In-place rewrite or tail contraction sharing a prefix (e.g. URL shortening
+        // or directive stripping): never replay from char 0.
+        if (target.length <= revealedLen) {
+          clearTimer();
+          emitRevealed(target);
+          return;
+        }
+        const keepLen = Math.max(lcp, Math.min(revealedLen, target.length));
+        emitRevealed(target.slice(0, keepLen));
+      } else {
+        // Completely different text from character 0 (e.g. a brand-new turn/round).
+        clearTimer();
+        revealedText = "";
+        revealedLen = 0;
+        lastTickAt = Date.now();
+        revealedSig.set("");
+      }
+    }
+    if (revealedLen === 0 && target.length > 0) {
       lastTickAt = Date.now();
       lastEmitAt = lastTickAt;
-      revealedSig.set(target);
+      const firstLen = target.length <= 32 ? target.length : advanceRevealLength(0, target, 24, 360);
+      emitRevealed(firstLen >= target.length ? target : target.slice(0, firstLen));
+      if (revealedLen < target.length) scheduleTick();
       return;
     }
     if (revealedLen < target.length) {
       if (lastTickAt === 0) lastTickAt = Date.now();
       scheduleTick();
     } else if (revealedSig() !== target) {
-      revealedSig.set(target);
+      emitRevealed(target);
     }
   });
 

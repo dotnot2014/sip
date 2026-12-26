@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Clipboard, computed, openUrl, signal, Text, View), Input from "nsh/base", sipApi from "../api/client", sipUiState (getSipUiCardState, recordSipUiBinding, updateSipUiCardState), sipUi parser/projections, tokens (SIP_ACCENT), fonts (resolveFontFamily), i18n (t), SipButton, SipTooltip, SipSpinner, Icons
- * [OUTPUT]: exports SipUiCard rendering the 5 native Sip Learning UI primitives (digest, compare, sequence, recall, lexicon) with responsive width switching (<460pt compact mode), offline in-place "考考我" quiz overlay, Socratic progressive hints, AnchorBus anti-hallucination pills, in-place v1/v2 evolution, and FSRS/note write-back
+ * [OUTPUT]: exports SipUiCard rendering the 5 native Sip Learning UI primitives (digest, compare, sequence, recall, lexicon) with responsive width switching (<460pt compact mode), Socratic progressive hints, AnchorBus anti-hallucination pills, in-place v1/v2 evolution, and FSRS/note write-back
  * [POS]: Zero-WebView native presentation layer invoked by AiArtifactCard for ```sip-ui blocks across Assistant, Article, Book, and Media AI chat surfaces
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -43,7 +43,6 @@ import {
   Circle,
   Columns2,
   Copy,
-  Eye,
   Feather,
   GitBranch,
   GraduationCap,
@@ -178,15 +177,7 @@ function DigestBody(props: {
     <View class="p-3 gap-2">
       <Each of={props.items} key="index">
         {(item, idx) => {
-          const masked = () =>
-            Boolean(props.state().quizOverlay) && !props.state().quizRevealed?.[item().id];
           const saved = () => Boolean(props.state().savedNotes?.[item().id]);
-          const revealOne = () => {
-            updateSipUiCardState(props.meta(), (prev) => ({
-              ...prev,
-              quizRevealed: { ...(prev.quizRevealed ?? {}), [item().id]: true },
-            }));
-          };
           return (
             <View
               testID={`sip-ui-digest-item-${idx()}`}
@@ -209,28 +200,11 @@ function DigestBody(props: {
                     {item().claim}
                   </Text>
                   <If when={Boolean(item().evidence)}>
-                    <If
-                      when={!masked()}
-                      else={
-                        <View
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          onPress={revealOne}
-                          class="rounded-lg bg-secondary/70 px-2.5 py-1.5 flex-row items-center gap-1.5 hover:bg-accent active:opacity-75"
-                        >
-                          <Ico icon={Eye} size={11.5} class="text-muted-foreground" />
-                          <Text class="text-[11.5px] text-muted-foreground">
-                            {t("sipUi.tapToRevealEvidence")}
-                          </Text>
-                        </View>
-                      }
-                    >
-                      <Text class="text-[12.5px] leading-[19px] text-foreground/85">
-                        {item().evidence}
-                      </Text>
-                    </If>
+                    <Text class="text-[12.5px] leading-[19px] text-foreground/85">
+                      {item().evidence}
+                    </Text>
                   </If>
-                  <If when={Boolean(item().caveat) && !masked()}>
+                  <If when={Boolean(item().caveat)}>
                     <View class="rounded-lg bg-secondary/50 px-2.5 py-1.5">
                       <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
                         {`${t("sipUi.caveatPrefix")}${item().caveat}`}
@@ -306,13 +280,6 @@ function CompareBody(props: {
   onLinkPress?: (event: { url: string }) => void;
   onDiscussItem?: (prompt: string, sourceQuote?: string) => void;
 }) {
-  const revealCell = (key: string) => {
-    updateSipUiCardState(props.meta(), (prev) => ({
-      ...prev,
-      quizRevealed: { ...(prev.quizRevealed ?? {}), [key]: true },
-    }));
-  };
-
   return (
     <If
       when={!props.compact()}
@@ -327,46 +294,22 @@ function CompareBody(props: {
                 </Text>
                 <View class="gap-1.5">
                   <Each of={props.data.columns} key="index">
-                    {(col, cIdx) => {
-                      const maskKey = `${row().id}:${cIdx()}`;
-                      const masked = () =>
-                        Boolean(props.state().quizOverlay) &&
-                        cIdx() > 0 &&
-                        !props.state().quizRevealed?.[maskKey];
-                      return (
-                        <View class="rounded-lg bg-secondary/45 px-2.5 py-2 gap-1">
-                          <Text class="text-[10.5px] font-medium text-muted-foreground">
-                            {col()}
-                          </Text>
-                          <If
-                            when={!masked()}
-                            else={
-                              <View
-                                role="button"
-                                style={{ cursor: "pointer" }}
-                                onPress={() => revealCell(maskKey)}
-                                class="flex-row items-center gap-1 active:opacity-75"
-                              >
-                                <Ico icon={Eye} size={11} class="text-muted-foreground" />
-                                <Text class="text-[11.5px] text-muted-foreground">
-                                  {t("sipUi.tapToReveal")}
-                                </Text>
-                              </View>
-                            }
-                          >
-                            <Text class="text-[12px] leading-[18px] text-foreground/90">
-                              {row().cells[cIdx()] || "—"}
-                            </Text>
-                            <AnchorPills
-                              anchors={row().cellAnchors[cIdx()] ?? []}
-                              onSeekSeconds={props.onSeekSeconds}
-                              onOpenSourceIndex={props.onOpenSourceIndex}
-                              onLinkPress={props.onLinkPress}
-                            />
-                          </If>
-                        </View>
-                      );
-                    }}
+                    {(col, cIdx) => (
+                      <View class="rounded-lg bg-secondary/45 px-2.5 py-2 gap-1">
+                        <Text class="text-[10.5px] font-medium text-muted-foreground">
+                          {col()}
+                        </Text>
+                        <Text class="text-[12px] leading-[18px] text-foreground/90">
+                          {row().cells[cIdx()] || "—"}
+                        </Text>
+                        <AnchorPills
+                          anchors={row().cellAnchors[cIdx()] ?? []}
+                          onSeekSeconds={props.onSeekSeconds}
+                          onOpenSourceIndex={props.onOpenSourceIndex}
+                          onLinkPress={props.onLinkPress}
+                        />
+                      </View>
+                    )}
                   </Each>
                 </View>
                 <If when={Boolean(row().note)}>
@@ -432,43 +375,19 @@ function CompareBody(props: {
                   </If>
                 </View>
                 <Each of={props.data.columns} key="index">
-                  {(_, cIdx) => {
-                    const maskKey = `${row().id}:${cIdx()}`;
-                    const masked = () =>
-                      Boolean(props.state().quizOverlay) &&
-                      cIdx() > 0 &&
-                      !props.state().quizRevealed?.[maskKey];
-                    return (
-                      <View class="flex-1 min-w-0 gap-1">
-                        <If
-                          when={!masked()}
-                          else={
-                            <View
-                              role="button"
-                              style={{ cursor: "pointer" }}
-                              onPress={() => revealCell(maskKey)}
-                              class="rounded-md bg-secondary/70 px-2 py-1 flex-row items-center gap-1 hover:bg-accent active:opacity-75"
-                            >
-                              <Ico icon={Eye} size={11} class="text-muted-foreground" />
-                              <Text class="text-[11px] text-muted-foreground">
-                                {t("sipUi.tapToReveal")}
-                              </Text>
-                            </View>
-                          }
-                        >
-                          <Text class="text-[12px] leading-[19px] text-foreground/90">
-                            {row().cells[cIdx()] || "—"}
-                          </Text>
-                          <AnchorPills
-                            anchors={row().cellAnchors[cIdx()] ?? []}
-                            onSeekSeconds={props.onSeekSeconds}
-                            onOpenSourceIndex={props.onOpenSourceIndex}
-                            onLinkPress={props.onLinkPress}
-                          />
-                        </If>
-                      </View>
-                    );
-                  }}
+                  {(_, cIdx) => (
+                    <View class="flex-1 min-w-0 gap-1">
+                      <Text class="text-[12px] leading-[19px] text-foreground/90">
+                        {row().cells[cIdx()] || "—"}
+                      </Text>
+                      <AnchorPills
+                        anchors={row().cellAnchors[cIdx()] ?? []}
+                        onSeekSeconds={props.onSeekSeconds}
+                        onOpenSourceIndex={props.onOpenSourceIndex}
+                        onLinkPress={props.onLinkPress}
+                      />
+                    </View>
+                  )}
                 </Each>
               </View>
               <If when={Boolean(row().note)}>
@@ -500,20 +419,12 @@ function SequenceBody(props: {
       checked: { ...(prev.checked ?? {}), [id]: !prev.checked?.[id] },
     }));
   };
-  const revealOne = (id: string) => {
-    updateSipUiCardState(props.meta(), (prev) => ({
-      ...prev,
-      quizRevealed: { ...(prev.quizRevealed ?? {}), [id]: true },
-    }));
-  };
 
   return (
     <View class="p-3 gap-2">
       <Each of={props.data.items} key="index">
         {(item, idx) => {
           const checked = () => Boolean(props.state().checked?.[item().id]);
-          const masked = () =>
-            Boolean(props.state().quizOverlay) && !props.state().quizRevealed?.[item().id];
           const color = () => BADGE_COLORS[idx() % BADGE_COLORS.length]!;
           const canSeek = () =>
             typeof item().timeSec === "number" && Boolean(props.onSeekSeconds);
@@ -565,26 +476,9 @@ function SequenceBody(props: {
                   {item().head}
                 </Text>
                 <If when={Boolean(item().detail)}>
-                  <If
-                    when={!masked()}
-                    else={
-                      <View
-                        role="button"
-                        style={{ cursor: "pointer" }}
-                        onPress={() => revealOne(item().id)}
-                        class="rounded-md bg-secondary/70 px-2 py-1 flex-row items-center gap-1 hover:bg-accent active:opacity-75"
-                      >
-                        <Ico icon={Eye} size={11} class="text-muted-foreground" />
-                        <Text class="text-[11px] text-muted-foreground">
-                          {t("sipUi.tapToReveal")}
-                        </Text>
-                      </View>
-                    }
-                  >
-                    <Text class="text-[12px] leading-[18px] text-foreground/85">
-                      {item().detail}
-                    </Text>
-                  </If>
+                  <Text class="text-[12px] leading-[18px] text-foreground/85">
+                    {item().detail}
+                  </Text>
                 </If>
                 <AnchorPills
                   anchors={item().anchors}
@@ -943,15 +837,7 @@ function LexiconBody(props: {
     <View class="p-3 gap-2">
       <Each of={props.items} key="index">
         {(item) => {
-          const masked = () =>
-            Boolean(props.state().quizOverlay) && !props.state().quizRevealed?.[item().id];
           const savedVocab = () => Boolean(props.state().savedVocab?.[item().id]);
-          const revealOne = () => {
-            updateSipUiCardState(props.meta(), (prev) => ({
-              ...prev,
-              quizRevealed: { ...(prev.quizRevealed ?? {}), [item().id]: true },
-            }));
-          };
           return (
             <View class="rounded-xl border border-border/65 bg-card/85 px-3 py-2.5 gap-1.5">
               <View class="flex-row items-center justify-between gap-2">
@@ -982,51 +868,34 @@ function LexiconBody(props: {
                   />
                 </View>
               </View>
-              <If
-                when={!masked()}
-                else={
-                  <View
-                    role="button"
-                    style={{ cursor: "pointer" }}
-                    onPress={revealOne}
-                    class="rounded-lg bg-secondary/70 px-2.5 py-1.5 flex-row items-center gap-1.5 hover:bg-accent active:opacity-75"
-                  >
-                    <Ico icon={Eye} size={11.5} class="text-muted-foreground" />
-                    <Text class="text-[11.5px] text-muted-foreground">
-                      {t("sipUi.tapToRevealMeaning")}
-                    </Text>
-                  </View>
-                }
-              >
-                <Text class="text-[12.5px] leading-[19px] text-foreground/90">
-                  {item().meaning}
-                </Text>
-                <If when={Boolean(item().quote)}>
-                  <View class="rounded-lg bg-secondary/45 px-2.5 py-1.5">
-                    <Text class="text-[12px] leading-[18px] text-foreground/80">
-                      {item().quote}
-                    </Text>
-                  </View>
-                </If>
-                <If when={Boolean(item().nuance)}>
-                  <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
-                    {`${t("sipUi.nuancePrefix")}${item().nuance}`}
+              <Text class="text-[12.5px] leading-[19px] text-foreground/90">
+                {item().meaning}
+              </Text>
+              <If when={Boolean(item().quote)}>
+                <View class="rounded-lg bg-secondary/45 px-2.5 py-1.5">
+                  <Text class="text-[12px] leading-[18px] text-foreground/80">
+                    {item().quote}
                   </Text>
-                </If>
-                <If when={Boolean(dictResults()[item().id])}>
-                  <View class="rounded-lg bg-secondary/55 px-2.5 py-1.5">
-                    <Text class="text-[11.5px] leading-[17px] text-foreground/85">
-                      {`${t("sipUi.dictPrefix")}${dictResults()[item().id]}`}
-                    </Text>
-                  </View>
-                </If>
-                <AnchorPills
-                  anchors={item().anchors}
-                  onSeekSeconds={props.onSeekSeconds}
-                  onOpenSourceIndex={props.onOpenSourceIndex}
-                  onLinkPress={props.onLinkPress}
-                />
+                </View>
               </If>
+              <If when={Boolean(item().nuance)}>
+                <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
+                  {`${t("sipUi.nuancePrefix")}${item().nuance}`}
+                </Text>
+              </If>
+              <If when={Boolean(dictResults()[item().id])}>
+                <View class="rounded-lg bg-secondary/55 px-2.5 py-1.5">
+                  <Text class="text-[11.5px] leading-[17px] text-foreground/85">
+                    {`${t("sipUi.dictPrefix")}${dictResults()[item().id]}`}
+                  </Text>
+                </View>
+              </If>
+              <AnchorPills
+                anchors={item().anchors}
+                onSeekSeconds={props.onSeekSeconds}
+                onOpenSourceIndex={props.onOpenSourceIndex}
+                onLinkPress={props.onLinkPress}
+              />
             </View>
           );
         }}
@@ -1079,8 +948,6 @@ export function SipUiCard(props: SipUiCardProps) {
   });
 
   const info = () => kindMeta(displayCard().kind);
-  const canQuizOverlay = () => displayCard().kind !== "recall" && !displayCard().streaming;
-  const quizActive = () => Boolean(state().quizOverlay);
   const allVersions = () => {
     const revs = state().revisions ?? [];
     return revs.length > 0 ? [1, ...revs.map((r) => r.version)] : [];
@@ -1229,23 +1096,6 @@ export function SipUiCard(props: SipUiCardProps) {
                 }}
               </Each>
             </View>
-          </If>
-
-          {/* Offline in-place Quiz Me toggle */}
-          <If when={canQuizOverlay()}>
-            <SipButton
-              testID={`sip-ui-quiz-toggle-${displayCard().kind}`}
-              size="xs"
-              variant={() => (quizActive() ? "primary" : "secondary")}
-              label={() => (quizActive() ? t("sipUi.exitQuiz") : t("sipUi.quizMe"))}
-              onPress={() =>
-                updateSipUiCardState(meta(), (prev) => ({
-                  ...prev,
-                  quizOverlay: !prev.quizOverlay,
-                  quizRevealed: prev.quizOverlay ? prev.quizRevealed : {},
-                }))
-              }
-            />
           </If>
 
           {/* In-place Evolve */}

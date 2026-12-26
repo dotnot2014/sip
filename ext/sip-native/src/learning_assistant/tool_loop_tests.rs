@@ -421,3 +421,50 @@ fn discover_web_formatter_preserves_content_items_over_many_creators() {
     assert!(formatted.contains("abc123"));
     assert!(formatted.chars().count() <= 6_000);
 }
+
+#[test]
+fn generate_image_tool_is_registered_and_parsed() {
+    assert_eq!(tool_display_label("sip_generate_image"), "调用生图模型");
+    assert!(is_write_tool("sip_generate_image"));
+    let parsed = extract_tool_calls(
+        r#"[SIP_TOOL] sip_generate_image {"prompt":"T-Rex","aspectRatio":"16:9"}"#,
+    );
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].0, "sip_generate_image");
+    assert_eq!(parsed[0].1["prompt"], "T-Rex");
+    assert_eq!(parsed[0].1["aspectRatio"], "16:9");
+}
+
+#[test]
+fn append_turn_persists_image_turn_with_monotonic_ids() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let first = crate::learning_assistant::append_turn(
+        &state,
+        &json!({
+            "userContent": "画一只霸王龙",
+            "assistantContent": "```sip-image\n{\"id\":\"img-1\",\"fileUrl\":\"file:///tmp/t.png\",\"aspectRatio\":\"1:1\"}\n```",
+            "model": "cli-codex · codex-builtin (2.1s)"
+        }),
+    )?;
+    assert_eq!(first["ok"], true);
+    let msgs = load_messages(dir.path());
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].role, "user");
+    assert_eq!(msgs[1].role, "assistant");
+    assert!(msgs[1].created_at > msgs[0].created_at);
+    assert!(msgs[1].content.contains("sip-image"));
+
+    let _second = crate::learning_assistant::append_turn(
+        &state,
+        &json!({
+            "userContent": "再画一只梁龙",
+            "assistantContent": "```sip-image\n{\"id\":\"img-2\",\"fileUrl\":\"file:///tmp/d.png\",\"aspectRatio\":\"16:9\"}\n```"
+        }),
+    )?;
+    let msgs2 = load_messages(dir.path());
+    assert_eq!(msgs2.len(), 4);
+    assert!(msgs2[2].created_at > msgs2[1].created_at);
+    assert!(msgs2[3].created_at > msgs2[2].created_at);
+    Ok(())
+}

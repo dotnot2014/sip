@@ -40,6 +40,11 @@ pub enum ProgressEvent {
         request_id: String,
         delta: String,
     },
+    LlmThinkingDelta {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        delta: String,
+    },
     Download {
         #[serde(rename = "episodeId")]
         episode_id: String,

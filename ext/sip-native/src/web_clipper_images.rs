@@ -10,7 +10,7 @@ use markdown::mdast::{Image, Node};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use reqwest::Url;
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 fn remote(raw: &str) -> Option<Url> {
     let mut url = Url::parse(raw).ok()?;
@@ -49,52 +49,7 @@ async fn download(
     folder: &Path,
     index: usize,
 ) -> Option<String> {
-    let mut response = state
-        .http()
-        .get(url)
-        .header("User-Agent", DESKTOP_SAFARI_UA)
-        .header("Referer", referer)
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_IMAGE_BYTES as u64)
-    {
-        return None;
-    }
-    let ct = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_ascii_lowercase);
-    if ct
-        .as_ref()
-        .is_some_and(|s| s.contains("text/html") || s.contains("application/json"))
-    {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if bytes.is_empty() {
-        return None;
-    }
-    let mime = crate::readability::detect_image_mime(ct.as_deref(), &bytes, url)?;
-    let ext = if mime == "image/bmp" {
-        "bmp"
-    } else {
-        guess_image_ext(url, Some(mime))
-    };
-    let name = format!("img-{index:02}.{ext}");
-    std::fs::create_dir_all(folder).ok()?;
-    std::fs::write(folder.join(&name), bytes).ok()?;
-    Some(name)
+    download_with_client(&state.http(), url, referer, folder, index).await
 }
 
 fn image_target(node: &Node) -> Option<(&Image, Option<Url>)> {
@@ -190,6 +145,156 @@ pub(super) async fn localize_markdown_images(
     }
     output.push_str(&md[cursor..]);
     (output, saved)
+}
+
+/// Downloads remote Markdown images concurrently (max 6 in flight) for background patch-in-place.
+/// Returns `(remote_url_in_markdown, relative_local_path)` pairs.
+pub(super) async fn download_markdown_image_replacements(
+    state: &SipState,
+    md: &str,
+    referer_url: &str,
+    clip_dir: &Path,
+    asset_slug: &str,
+) -> Vec<(String, String)> {
+    #[cfg(test)]
+    if std::env::var_os("SIP_CLIP_REPLAY").is_some() {
+        return Vec::new();
+    }
+    if !md.contains("![") {
+        return Vec::new();
+    }
+    let Ok(tree) = markdown::to_mdast(md, &markdown::ParseOptions::gfm()) else {
+        return Vec::new();
+    };
+
+    let mut targets: Vec<(String, String)> = Vec::new(); // (raw_md_url, normalized_download_url)
+    let mut seen_norm: HashMap<String, usize> = HashMap::new();
+    let mut stack = vec![&tree];
+    while let Some(node) = stack.pop() {
+        let Some((image, orig)) = image_target(node) else {
+            if let Some(children) = node.children() {
+                stack.extend(children.iter().rev());
+            }
+            continue;
+        };
+        let Some(thumb) = remote(&image.url) else {
+            continue;
+        };
+        let chosen = orig.unwrap_or(thumb);
+        let norm = normalize_clip_image_download_url(chosen.as_str());
+        if let Some(&idx) = seen_norm.get(&norm) {
+            // Still record raw URL alias if identical normalized target appears under another raw URL
+            if targets.iter().all(|(r, _)| r != &image.url) {
+                let _ = idx;
+                targets.push((image.url.clone(), norm));
+            }
+            continue;
+        }
+        if seen_norm.len() >= MAX_CLIP_IMAGES {
+            break;
+        }
+        let next_idx = seen_norm.len() + 1;
+        seen_norm.insert(norm.clone(), next_idx);
+        targets.push((image.url.clone(), norm));
+    }
+    if seen_norm.is_empty() {
+        return Vec::new();
+    }
+
+    let folder = clip_dir.join("assets").join(asset_slug);
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let mut join_set = tokio::task::JoinSet::new();
+    let mut unique_jobs: Vec<(usize, String)> = seen_norm.into_iter().map(|(u, i)| (i, u)).collect();
+    unique_jobs.sort_by_key(|(i, _)| *i);
+
+    for (idx, url) in unique_jobs {
+        let http = state.http();
+        let ref_url = referer_url.to_string();
+        let out_dir = folder.clone();
+        let permit_sem = Arc::clone(&sem);
+        join_set.spawn(async move {
+            let Ok(_permit) = permit_sem.acquire_owned().await else {
+                return (url, None);
+            };
+            let local = download_with_client(&http, &url, &ref_url, &out_dir, idx).await;
+            (url, local)
+        });
+    }
+
+    let mut downloaded: HashMap<String, String> = HashMap::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok((url, Some(fname))) = res {
+            downloaded.insert(url, format!("assets/{asset_slug}/{fname}"));
+        }
+    }
+
+    let mut replacements: Vec<(String, String)> = Vec::new();
+    for (raw_url, norm_url) in targets {
+        if let Some(rel) = downloaded.get(&norm_url) {
+            if raw_url != norm_url && replacements.iter().all(|(r, _)| r != &norm_url) {
+                replacements.push((norm_url, rel.clone()));
+            }
+            if replacements.iter().all(|(r, _)| r != &raw_url) {
+                replacements.push((raw_url, rel.clone()));
+            }
+        }
+    }
+    replacements
+}
+
+async fn download_with_client(
+    client: &reqwest::Client,
+    url: &str,
+    referer: &str,
+    folder: &Path,
+    index: usize,
+) -> Option<String> {
+    let mut response = client
+        .get(url)
+        .header("User-Agent", DESKTOP_SAFARI_UA)
+        .header("Referer", referer)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|n| n > MAX_IMAGE_BYTES as u64)
+    {
+        return None;
+    }
+    let ct = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_ascii_lowercase);
+    if ct
+        .as_ref()
+        .is_some_and(|s| s.contains("text/html") || s.contains("application/json"))
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return None;
+    }
+    let mime = crate::readability::detect_image_mime(ct.as_deref(), &bytes, url)?;
+    let ext = if mime == "image/bmp" {
+        "bmp"
+    } else {
+        guess_image_ext(url, Some(mime))
+    };
+    let name = format!("img-{index:02}.{ext}");
+    std::fs::create_dir_all(folder).ok()?;
+    std::fs::write(folder.join(&name), bytes).ok()?;
+    Some(name)
 }
 
 #[cfg(test)]

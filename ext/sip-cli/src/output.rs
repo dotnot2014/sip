@@ -209,7 +209,9 @@ impl ProgressSink for CliProgressSink {
                             format!("[yt:{stage}] {:.0}%", (progress * 100.0).clamp(0.0, 100.0))
                         }
                         ProgressEvent::SharedUpload { action } => format!("[shared] {action}"),
-                        ProgressEvent::LlmDelta { .. } | ProgressEvent::ShadowLevel { .. } => {
+                        ProgressEvent::LlmDelta { .. }
+                        | ProgressEvent::LlmThinkingDelta { .. }
+                        | ProgressEvent::ShadowLevel { .. } => {
                             return;
                         }
                     };

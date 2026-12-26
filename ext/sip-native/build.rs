@@ -1,5 +1,5 @@
 /**
- * [INPUT]: release.sh 指定发布版本。仅在缺少覆盖值时跟踪并读取 nsh.json。macOS 的麦克风、媒体控制、文字识别、Cookie、PDF、WebKit 视频捕获、原生分镜及图层头文件。
+ * [INPUT]: release.sh 指定发布版本。仅在缺少覆盖值时跟踪并读取 nsh.json。macOS 的本机句向量、麦克风、媒体控制、文字识别、Cookie、PDF、WebKit 视频捕获、原生分镜及图层头文件。
  * [OUTPUT]: 为各端提供 SIP_APP_VERSION。编译 libsip_macos_cookies.a，链接系统框架。
  * [POS]: 只在 macOS 目标编译 Objective-C。Rust 通过 C ABI 调用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -46,6 +46,7 @@ fn main() {
         .arg(out_dir.join("libsip_macos_cookies.a"));
     for module in [
         "macos_cookies",
+        "macos_embedding",
         "macos_microphone",
         "macos_pdf",
         "macos_video_render",
@@ -76,6 +77,7 @@ fn main() {
         "WebKit",
         "AppKit",
         "CoreGraphics",
+        "NaturalLanguage",
         "Foundation",
         "AVFoundation",
         "CoreVideo",

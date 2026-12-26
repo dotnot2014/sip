@@ -14,7 +14,7 @@ src/macos_vision_ocr.m: 从 PDF 首页生成 JPEG。PDFKit 绘制书页。Vision
 src/macos_media_session.m: 把朗读状态送到系统媒体控制器。
 src/everyinfra.rs: 使用独立 45 秒客户端、断连重试与直连兜底查询内容和订阅，并返回中文错误原因。缓存结果十分钟。
 Cargo.toml: 三端通过 unicode-normalization 归一化助理检索文本。助理和阅读器共用 markdown-rs 1.0。三平台共用 unicode-segmentation 1.14 切分原句。macOS 用 objc2-app-kit 读取 NSEvent。macOS 用 read-fonts 解析打印字体。lopdf 与 unicode-normalization 修正系统字体检索。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
-build.rs: macOS 链接 Vision、PDFKit 和 MediaPlayer。优先读取发布目标版本。仅在未指定时跟踪 nsh.json 中的版本。仅在 macOS 编译麦克风授权、Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
+build.rs: 会话检索链接 NaturalLanguage。macOS 链接 Vision、PDFKit 和 MediaPlayer。优先读取发布目标版本。仅在未指定时跟踪 nsh.json 中的版本。仅在 macOS 编译麦克风授权、Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
 assets/starter-books/covers/catalog.json: 记录六张封面的来源、许可与哈希。
 src/hackerbooks.rs: 离线读取精简目录与榜单；单本详情（`fetch_detail`）与封面（`fetch_cover`）首次浏览按需拉取并永久缓存本地磁盘。
@@ -35,8 +35,9 @@ src/ted.rs: 从媒体资料目录解析 FFmpeg。Windows 以 WebView2 同步片�
 src/youtube.rs: 原生 YouTube 账号与搜索扩展（复用 WebKit Cookie 会话与离屏兜底实现「我的 YouTube 订阅频道」一键导入，以及频道/单条视频双模式搜索直达 MediaWorkspace）。RSS 不可用时用频道页 / InnerTube 兜底未订阅频道预览（`preview_channel_fallback`），并解析新版 `lockupViewModel` 视频卡片。
 src/system_fonts.rs: 使用 `cosmic_text::fontdb` 扫描本机已安装字体，解析中/英家族名、按用户自装与 CJK 支持度分级缓存，并提供受白名单约束的本地路径查询供 WKWebView 安全加载。
 src/http_client.rs: 5 秒 TTL 动态系统代理感知 HTTP 客户端中心（对接 `subcast_core::net::effective_proxy`，`socks5`→`socks5h` 远端 DNS、`NoProxy` 与失效缓存刷新），供 RSS、社交、WebDAV、书籍刮削与卡片绘制共用。
-src/voice_rpc.rs: 桌面专用 /voice/ 按令牌隔离录音与取消。自定义地址变化后换用新的服务标识。先关麦再识别。只将非静音送入指定引擎，结果只返回文字。
-src/macos_microphone.m: 首次请求麦克风授权。在主队列观察前台与焦点状态，录音线程只读状态。
+src/voice_rpc.rs: 首次授权后等待稳定前台。超时和取消不开麦。桌面专用 /voice/ 按令牌隔离录音与取消。自定义地址变化后换用新的服务标识。先关麦再识别。只将非静音送入指定引擎，结果只返回文字。
+src/macos_embedding.m: 串行读取系统句向量。没有模型时返回零。
+src/macos_microphone.m: 向调用方区分首次弹窗和已有权限。首次请求麦克风授权。在主队列观察前台与焦点状态，录音线程只读状态。
 src/shadow_rpc.rs: 暴露 `/media/shadow/{status,start,level,clear,hear,stop,open-mic-settings}` 接口，桥接 `subcast_core::shadow` 本地与云端（DeepSeek/豆包/OpenAI）跟读打分。
 src/macos_pdf.m: 在隔离环境等待打印字体就绪。macOS Objective-C 离屏 `WKWebView` + `NSPrintOperation` A4 PDF 渲染桥接（禁用页面脚本、44pt 页边距、主队列安全释放与 30s 超时保护）。
 src/briefing_video.rs: 预热日报素材。按日期启动制片、查询版本和导出封面。将本次风格与复用请求交给 briefing_video_reuse。
@@ -101,9 +102,9 @@ src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁
 src/windows_pdf.rs: 检查内嵌字体状态。用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
 src/browser_reading.rs: 核对批量保存的回执、来源和本地文件。通过回环核对短摘录、代码缩进和首发时间。验证重存剪藏补齐视频并保留批注。用网址索引预选路径，再核对大小写与查询串。剪藏绑定同页全部未关联网页划线。事务内按原译文换译。保留定位、标签与批注。用原文前后文区分重复引文。测试从真实 Chromium 扩展剪藏。验证助理抽题、指定练习和回跳。
-src/learning_assistant.rs: 主动短聊附上标题、原句和站内入口。九位助理共用对话原则与按需学习回顾。按原句反馈返回另一篇未读文章。追问保留原文入口与答题时的前后文。选读卡保留原因编号和原词。汇合助理状态、用户偏好、剪藏和文章原句对照及问答。按真实阅读行为给出主动建议。
+src/learning_assistant.rs: 按会话生成摘要与记忆回执。当前会话独立读写消息和摘录。主动短聊附上标题、原句和站内入口。九位助理共用对话原则与按需学习回顾。按原句反馈返回另一篇未读文章。追问保留原文入口与答题时的前后文。选读卡保留原因编号和原词。汇合助理状态、用户偏好、剪藏和文章原句对照及问答。按真实阅读行为给出主动建议。
 src/learning_assistant/: [助理模块](src/learning_assistant/AGENTS.md)按阅读时间、记忆和反馈选择下一步。正文、推荐卡和工具共用多语站内预览。入库前分离本轮追问预测。对读分开核实两段引文。按学习轮次复用已保存的短答。重试可更换模型和流编号。
-src/router.rs: 分发书库插件、传书、术语、批注与读书笔记导出。Pinterest 搜索和关注列表由本机读取。文章问答转发本轮创作意图。/social/pinterest-session 仅返回会话标记与窗口状态。网页全文返回正文、视频与封面。分发同主题续读、助理问答、划线原文定位、指定练习、抽题与复习动作。桌面休眠时只取主动打开请求。转发独立社交登录窗的会话编号。交由推荐模块写入偏好并刷新画像。/wechat/circuit-status 只读进程内冷却秒数。 /export/pdf 传递本次导出字体。简报首屏支持 deferTranslation。/fonts/catalog/{preview,add} 分开预览与入库。/agents/detect 支持后台发现。通过回环连接实测 MCP。发现目录沿用首屏接口。可选 offset 读取后续页。回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
+src/router.rs: /assistant/search-sessions 返回带原消息编号的问答。/assistant/session 新建或恢复助理对话。分发书库插件、传书、术语、批注与读书笔记导出。Pinterest 搜索和关注列表由本机读取。文章问答转发本轮创作意图。/social/pinterest-session 仅返回会话标记与窗口状态。网页全文返回正文、视频与封面。分发同主题续读、助理问答、划线原文定位、指定练习、抽题与复习动作。桌面休眠时只取主动打开请求。转发独立社交登录窗的会话编号。交由推荐模块写入偏好并刷新画像。/wechat/circuit-status 只读进程内冷却秒数。 /export/pdf 传递本次导出字体。简报首屏支持 deferTranslation。/fonts/catalog/{preview,add} 分开预览与入库。/agents/detect 支持后台发现。通过回环连接实测 MCP。发现目录沿用首屏接口。可选 offset 读取后续页。回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
 src/state.rs: 临时预览按编号与链接补齐订阅媒体。下载任务附带精确字节、速度与起始时间。持有当前媒体库的标题快照。打开单集库后注册快照触发器；`#[cfg(test)]` 下 `sip_data_dir()` 自动隔离至进程独立临时目录并跳过旧库迁移/文件监听/MCP 端口占用，杜绝单测污染真实用户库。Process-global Tokio runtime, SipRssDb WAL 读写分离连接池（`rss_db` + 3 只读连接 `rss_read()`）, SubCast CoreCtx, 0600 local API key store (`keys.local.json`), bounded 512-entry in-memory preview article cache & unified `resolve_article`/`resolve_article_or_cache` resolver, live LLM delta（`read_stream_from`）& queue status stream hub (`LlmStreamSink` / `streams` / `stream_statuses`), translation abort registry, and background task progress registry.
 src/rss_unsubscribe.rs: 单条、批量和同步退订共用事务。保留用户收藏、批注或讨论过的原文。
 src/rss_fts.rs: 打开写库时用事务升级文档号。按文档号维护文章和划线的 trigram 索引。更新非检索字段时跳过分词。
@@ -243,7 +244,7 @@ src/download_progress.rs: 计量字节、速度、字幕句数与阶段。由任
 src/download_font.rs: 根据行序绘制单语或双语预览。校验内置字族。预览与 FFmpeg 烧录共用同一行宽、换行和透明背景。
 src/download_pairs.rs: 清理字幕换行标记。匹配同段双语标点。仅在逐词校验通过时使用词头时间。未翻译的段落保留原文。
 src/download_captions.rs: 预览与导出共用逐句校时。取当前句、邻句、长句、首尾和四分点。按下载行序输出可开关字幕或烧录字幕。
-src/media_save_tests.rs: Windows 用合成短片回读双语轨和烧录画面。验证播放时间选句、缺译统计和字幕回读。覆盖错误页拒收、进度、取消与同名文件保护。
+src/media_save_tests.rs: 验证文件地址解码、原图复制与无损下载。Windows 用合成短片回读双语轨和烧录画面。验证播放时间选句、缺译统计和字幕回读。覆盖错误页拒收、进度、取消与同名文件保护。
 src/library_transfer.rs: 识别稍后读导出格式并导入书库。
 src/briefing_audio_export.rs: 按栏目插入停顿。合并旁白并导出早报音频。
 

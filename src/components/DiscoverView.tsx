@@ -4,16 +4,16 @@
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, computed, effect, Image, List, Picker, Scroll, type ScrollRef, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, List, Picker, Scroll, type ScrollRef, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
   type DiscoverReturnState,
   activeTasks,
-  feedFolders,
-  folderParents,
+  exportOpmlToFile,
   importLocalMediaViaPicker,
+  importOpmlContent,
   mediaShows,
   notify,
   openSettingsPage,
@@ -1116,13 +1116,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (!xml || opmlBusy()) return;
     opmlBusy.set(true);
     try {
-      const res = await sipApi.importOpml(xml);
-      personalFeeds.set(res.personalFeeds);
-      if (res.folders) feedFolders.set(res.folders);
-      if (res.folderParents) folderParents.set(res.folderParents);
+      await importOpmlContent(xml);
       opmlText.set("");
       opmlOpen.set(false);
-      notify(`已导入 ${res.added} 个新 RSS 订阅`);
     } catch (e) {
       notify(`导入失败：${String(e)}`, "error");
     } finally {
@@ -1131,13 +1127,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   }
 
   async function handleExportOpml() {
-    try {
-      const { xml } = await sipApi.exportOpml();
-      await Clipboard.write({ text: xml });
-      notify("已导出订阅列表到剪贴板");
-    } catch (e) {
-      notify(`导出失败：${String(e)}`, "error");
-    }
+    await exportOpmlToFile();
   }
 
   function QiaomuSourceCard(p: { src: QiaomuSource }) {
@@ -2099,20 +2089,20 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       <View class="rounded-xl border border-border bg-sidebar p-3 flex-col gap-2">
                         <View class="flex-row items-center justify-between gap-2">
                           <Text class="text-[12px] text-muted-foreground">
-                            选择 OPML 文件或粘贴备份 XML 批量导入
+                            选择 OPML / 链接列表文件，或直接粘贴内容批量导入
                           </Text>
                           <View class="flex-row items-center gap-1.5">
                             <SipButton
                               size="xs"
                               variant="primary"
                               icon={FolderOpen}
-                              label="选择 OPML 文件…"
+                              label="选择文件…"
                               loading={opmlBusy}
                               onPress={async () => {
                                 const picked = await Picker.pickFiles({
                                   multiple: false,
                                   maxSize: 10 * 1024 * 1024,
-                                  filters: [{ name: "OPML 订阅文件", extensions: ["opml", "xml"] }],
+                                  filters: [{ name: "OPML / 订阅列表", extensions: ["opml", "xml", "txt"] }],
                                 }).catch(() => []);
                                 const first = picked[0];
                                 if (!first || first.status !== "read" || !first.file) return;
@@ -2124,7 +2114,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                               size="xs"
                               variant="secondary"
                               icon={Download}
-                              label="复制备份"
+                              label="导出 OPML"
                               onPress={() => void handleExportOpml()}
                             />
                           </View>
@@ -2135,7 +2125,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                               value={opmlText()}
                               multiline
                               style={{ minHeight: 56 }}
-                              placeholder="或粘贴 OPML 订阅备份内容…"
+                              placeholder="或粘贴 OPML 内容 / 每行一个订阅链接…"
                               onChange={(e) => opmlText.set(e.value)}
                               class="w-full text-[12px] text-foreground"
                             />

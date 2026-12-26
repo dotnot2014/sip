@@ -1,11 +1,13 @@
 /**
  * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), markdownTable (ParsedMarkdownTable, splitMarkdownTables), ChatMarkdownTable, streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
- * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + responsive table + Artifact renderer for Article, Media, Book, and Assistant AI Q&A)
+ * [OUTPUT]: 无宿主回调时按回答收集可翻页图片。统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + responsive table + Artifact renderer for Article, Media, Book, and Assistant AI Q&A)
  * [POS]: Shared AI Artifact presentation layer mounted inside all 3 AI chat panels; clicking expand opens global AiArtifactModal
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, Clipboard, colorScheme, effect, Image, signal, Text, View, WebView } from "nsh";
 import { TextView, type TextViewContextMenuSelectEvent, type TextViewMenuItem, type TextViewSelectionEvent } from "nsh/base";
+import { showImageContextMenu } from "../utils/mediaContextMenu";
+import { openDocumentImageLightbox, prepareDocumentImages, type ArticleImageItem } from "../utils/articleImages";
 import { notify, openAiArtifactModal, sipSettings } from "../store/appStore";
 import { bookAppearance, bookServer } from "../store/bookStore";
 import {
@@ -547,22 +549,30 @@ type MessageChunk =
   | { kind: "image"; alt: string; src: string }
   | { kind: "table"; table: ParsedMarkdownTable };
 
-const LOCAL_MD_IMAGE_RE = /!\[([^\]]*)\]\((file:\/\/[^\n)]+\.(?:png|jpe?g|webp|gif))\)/gi;
+// 独占一行的网络配图也使用原生菜单。保留行内图、链接、徽标与代码示例的排版。
+const CHAT_IMAGE_RE = /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*|!\[([^\]\n]{0,512})\]\((file:\/\/[^\n)]+\.(?:png|jpe?g|webp|gif|avif))\)|^[ \t]{0,3}!\[([^\]\n]{0,512})\]\((https?:\/\/[^\s)]+)\)[ \t]*$/gim;
 
 function encodeFileUrl(raw: string): string {
   return raw.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-function splitTextAndLocalImages(markdown: string): MessageChunk[] {
+function splitChatImages(markdown: string): MessageChunk[] {
   const out: MessageChunk[] = [];
   let lastIndex = 0;
-  LOCAL_MD_IMAGE_RE.lastIndex = 0;
+  CHAT_IMAGE_RE.lastIndex = 0;
+  let fence = "";
   let m: RegExpExecArray | null;
-  while ((m = LOCAL_MD_IMAGE_RE.exec(markdown)) !== null) {
+  while ((m = CHAT_IMAGE_RE.exec(markdown)) !== null) {
+    if (m[1]) {
+      if (!fence) fence = m[1];
+      else if (m[1].startsWith(fence) && m[0].trim() === m[1]) fence = "";
+      continue;
+    }
+    if (fence) continue;
     const before = markdown.slice(lastIndex, m.index).trim();
     if (before) out.push({ kind: "text", content: before });
-    const alt = (m[1] ?? "").trim();
-    const src = encodeFileUrl((m[2] ?? "").trim());
+    const alt = (m[2] ?? m[4] ?? "").trim();
+    const src = m[5] ?? encodeFileUrl((m[3] ?? "").trim());
     if (src) out.push({ kind: "image", alt, src });
     lastIndex = m.index + m[0].length;
   }
@@ -577,7 +587,7 @@ function splitMarkdownChunks(markdown: string): MessageChunk[] {
     if (part.kind === "table") {
       out.push(part);
     } else {
-      out.push(...splitTextAndLocalImages(part.content));
+      out.push(...splitChatImages(part.content));
     }
   }
   return out.length > 0 ? out : [{ kind: "text", content: markdown }];
@@ -601,7 +611,9 @@ function ChatGeneratedImageCard(props: {
       onLayout={(e) => {
         if (e.bounds.size.width > 80) boxWidth.set(Math.floor(e.bounds.size.width));
       }}
+      testID="chat-markdown-image"
       onPress={props.onPress}
+      onContextMenu={e => showImageContextMenu({ src: props.src(), title: props.alt(), onZoom: props.onPress }, e.pagePosition)}
       role="button"
       style={{ cursor: "pointer" }}
       class="w-full rounded-xl overflow-hidden border border-border bg-muted/40 my-1 active:opacity-90"
@@ -613,7 +625,7 @@ function ChatGeneratedImageCard(props: {
             aspect.set(e.size.width / e.size.height);
           }
         }}
-        style={{ width: boxWidth(), height: imgHeight() }}
+        style={{ width: boxWidth(), height: imgHeight(), pointerEvents: "none" }}
         class="object-contain"
       />
     </View>
@@ -637,6 +649,26 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
       Boolean(props.streaming?.()),
       props.cardScope?.anchorValidator
     );
+
+  // 点击时再解析这一条回答。排除思考区、代码块和其他会话的图片。
+  function openImage(event: { image: { src: string } }) {
+    if (props.onImagePress) return props.onImagePress(event);
+    const items: ArticleImageItem[] = [];
+    for (const segment of segments()) {
+      if (segment.kind === "artifact") {
+        const image = segment.artifact.image;
+        if (image) items.push({ src: image.fileUrl, caption: image.title ?? null });
+      } else if (segment.content.includes("![")) {
+        for (const chunk of splitMarkdownChunks(segment.content)) {
+          if (chunk.kind === "image") items.push({ src: chunk.src, caption: chunk.alt });
+          if (chunk.kind === "text" && chunk.content.includes("![")) {
+            items.push(...prepareDocumentImages(TextView.parse(chunk.content)).images);
+          }
+        }
+      }
+    }
+    openDocumentImageLightbox(items, event.image.src);
+  }
 
   const mergedStyles = () => ({
     ...(props.styles ?? {}),
@@ -682,7 +714,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                                   markdown={(chunk() as { kind: "text"; content: string }).content}
                                   selectable
                                   options={{ streaming: Boolean(props.streaming?.() && isLastChunk()) }}
-                                  onImagePress={props.onImagePress}
+                                  onImagePress={openImage}
                                   onLinkPress={props.onLinkPress}
                                   contextMenu={props.contextMenu}
                                   onContextMenuSelect={props.onContextMenuSelect}
@@ -718,7 +750,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                             src={() => (chunk() as { kind: "image"; src: string }).src}
                             alt={() => (chunk() as { kind: "image"; alt: string }).alt}
                             onPress={() =>
-                              props.onImagePress?.({
+                              openImage({
                                 image: { src: (chunk() as { kind: "image"; src: string }).src },
                               })
                             }
@@ -738,7 +770,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                 onOpenSourceIndex={props.onOpenSourceIndex}
                 onLinkPress={props.onLinkPress}
                 onDiscussItem={props.onDiscussItem}
-                onImagePress={props.onImagePress}
+                onImagePress={openImage}
                 onEditVideo={props.onEditVideo}
                 onOpenImageRedraw={props.onOpenImageRedraw}
                 onImageToVideo={props.onImageToVideo}

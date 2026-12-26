@@ -207,6 +207,14 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   // 5. 通过「+」菜单轻量新建分组弹窗创建新分组
   await app.press("id:sidebar-add-btn");
   await app.wait(120);
+  await app.chooseMenuItem("导入 OPML / 订阅列表…");
+  await app.wait(80);
+  await app.press("id:sidebar-more-btn");
+  await app.wait(120);
+  await app.chooseMenuItem("导出 OPML…");
+  await app.wait(80);
+  await app.press("id:sidebar-add-btn");
+  await app.wait(120);
   await app.chooseMenuItem("新建分组…");
   await app.waitFor("id:subscription-action-input");
   await app.type("id:subscription-action-input", "深度研究");

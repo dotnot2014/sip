@@ -16,6 +16,7 @@ import {
   filterQuickPrompts,
   listQuickPromptCategories,
   readQuickPrompts,
+  refreshQuickPromptsFromBackend,
   upsertQuickPrompt,
   type QuickPromptItem,
   type QuickPromptScope,
@@ -131,7 +132,9 @@ export function QuickPromptsPopover(props: {
         style={{ cursor: props.disabled?.() ? "not-allowed" : "pointer", width: 26, height: 26 }}
         onPress={() => {
           if (props.disabled?.()) return;
-          open.update((v) => !v);
+          const willOpen = !open();
+          open.set(willOpen);
+          if (willOpen) void refreshQuickPromptsFromBackend();
         }}
         class={
           open()

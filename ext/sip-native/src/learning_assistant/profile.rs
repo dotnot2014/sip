@@ -1,5 +1,5 @@
 //! [INPUT]: 从本地三库与设置提取读者资料。仅显式生成档案时调用模型。
-//! [OUTPUT]: 拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效。统一读者自述和原句反馈的匹配入口。按词界核对推荐理由和显式反馈的原词。
+//! [OUTPUT]: 持有数据库锁时核对待改记忆原文。拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效。统一读者自述和原句反馈的匹配入口。按词界核对推荐理由和显式反馈的原词。
 //! [POS]: 对话、工具和偏好页共用读者档案。快照不含凭据。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::feedback_topics::{FeedbackTopics, has_anchor};
@@ -12,11 +12,13 @@ use subcast_core::{agents, llm, ops, settings};
 // -- 偏好页和对话共用一次读改写。只在可用于选文的主题变化时重排。 --
 pub(super) fn edit_memory(
     state: &SipState,
+    expected: Option<&str>,
     edit: impl FnOnce(&str) -> String,
 ) -> Result<(String, bool)> {
     let (before, after) = {
         let db = state.rss_db.lock();
         let mut settings = db.get_sip_settings();
+        anyhow::ensure!(expected.is_none_or(|s|s==settings.ai_memory_markdown),"Memory changed");
         let next = edit(&settings.ai_memory_markdown);
         if next == settings.ai_memory_markdown {
             return Ok((next, false));

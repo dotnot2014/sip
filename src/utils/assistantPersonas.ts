@@ -1,6 +1,6 @@
 /**
  * [INPUT]: static imports of the 9 compressed 256×256 JPEG avatars in assets/assistant-avatars/
- * [OUTPUT]: exports ASSISTANT_PRESETS (with editable defaultPrompt), ASSISTANT_REPLY_LENGTH_OPTIONS, ASSISTANT_STYLE_TRAIT_OPTIONS, ASSISTANT_PRESET_AVATARS, normalizeReplyLength, isPersonaStyleCustomized, resolveAssistantAvatarSource, resolveActivePersonaDisplay
+ * [OUTPUT]: exports ASSISTANT_PRESETS (3 core defaults), ASSISTANT_TEMPLATES (6 starter templates), ASSISTANT_AVATAR_GALLERY (9 built-in avatars), MAX_CUSTOM_PERSONAS, ASSISTANT_REPLY_LENGTH_OPTIONS, ASSISTANT_STYLE_TRAIT_OPTIONS, ASSISTANT_PRESET_AVATARS, normalizeReplyLength, isPersonaStyleCustomized, isCustomPersona, findAssistantPreset, findAssistantTemplate, resolveAssistantAvatarSource, resolveActivePersonaDisplay
  * [POS]: Shared registry mapping preset IDs (preset:shiba-editor etc.) and custom file/data URLs to NSH Image sources
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -72,12 +72,26 @@ export const ASSISTANT_PRESET_AVATARS: Record<string, string | ImageAsset> = {
   "preset:otter-angler": otterAnglerImg,
 };
 
+export const MAX_CUSTOM_PERSONAS = 5;
+
+export const ASSISTANT_AVATAR_GALLERY: readonly { key: string; id: string; label: string }[] = [
+  { key: "preset:shiba-editor", id: "shiba-editor", label: "柴犬" },
+  { key: "preset:cat-scholar", id: "cat-scholar", label: "橘猫" },
+  { key: "preset:capybara-zen", id: "capybara-zen", label: "水豚" },
+  { key: "preset:fox-host", id: "fox-host", label: "狐狸" },
+  { key: "preset:owl-night", id: "owl-night", label: "猫头鹰" },
+  { key: "preset:clockwork-bot", id: "clockwork-bot", label: "机器人" },
+  { key: "preset:panda-kungfu", id: "panda-kungfu", label: "熊猫" },
+  { key: "preset:corgi-scout", id: "corgi-scout", label: "柯基" },
+  { key: "preset:otter-angler", id: "otter-angler", label: "海獭" },
+];
+
 export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
   {
     id: "shiba-editor",
     defaultName: "柴主编",
     avatar: "preset:shiba-editor",
-    tag: "毒舌清醒 · 专砍水文",
+    tag: "犀利精炼 · 先给结论",
     greeting:
       "我是柴主编。平时帮你把信息里的水分挤干，只挑真正值得花时间看的。要给我换个名字或头像随时说。",
     defaultPrompt:
@@ -87,12 +101,25 @@ export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
     id: "cat-scholar",
     defaultName: "橘博士",
     avatar: "preset:cat-scholar",
-    tag: "记性极好 · 爱翻旧账",
+    tag: "温和严谨 · 串联笔记",
     greeting:
       "我是橘博士。我记性不错，你划过的重点、听过的片段我都会留意着，帮你把新东西和旧笔记串起来。",
     defaultPrompt:
       "说话温润严谨、善于联想对比，尤其擅长把用户当前的问题和他过去的划线、书籍、笔记连接起来。",
   },
+  {
+    id: "capybara-zen",
+    defaultName: "卡皮巴拉",
+    avatar: "preset:capybara-zen",
+    tag: "松弛平和 · 陪你慢读",
+    greeting:
+      "我是卡皮巴拉。别急着追完所有更新，每天真正吃透一两样就挺好。想聊什么慢慢说。",
+    defaultPrompt:
+      "说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。",
+  },
+];
+
+export const ASSISTANT_TEMPLATES: readonly AssistantPreset[] = [
   {
     id: "fox-host",
     defaultName: "狐台长",
@@ -112,16 +139,6 @@ export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
       "我是夜航。平时不怎么吵，适合深夜一起把这一周读过、想过的散碎念头理成清晰的脉络。",
     defaultPrompt:
       "说话沉静、克制、有结构感，擅长梳理问题本质、提出反方视角与周度复盘。",
-  },
-  {
-    id: "capybara-zen",
-    defaultName: "卡皮巴拉",
-    avatar: "preset:capybara-zen",
-    tag: "情绪稳定 · 专治焦虑",
-    greeting:
-      "我是卡皮巴拉。别急着追完所有更新，每天真正吃透一两样就挺好。想聊什么慢慢说。",
-    defaultPrompt:
-      "说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。",
   },
   {
     id: "clockwork-bot",
@@ -165,8 +182,22 @@ export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
   },
 ];
 
+export function findAssistantTemplate(id?: string | null): AssistantPreset | undefined {
+  if (!id) return undefined;
+  return ASSISTANT_TEMPLATES.find((p) => p.id === id);
+}
+
 export function findAssistantPreset(id?: string | null): AssistantPreset {
-  return ASSISTANT_PRESETS.find((p) => p.id === id) ?? ASSISTANT_PRESETS[0]!;
+  return (
+    ASSISTANT_PRESETS.find((p) => p.id === id) ??
+    ASSISTANT_TEMPLATES.find((p) => p.id === id) ??
+    ASSISTANT_PRESETS[0]!
+  );
+}
+
+export function isCustomPersona(cfg: AssistantConfig, id?: string | null): boolean {
+  if (!id) return false;
+  return Boolean(cfg.customPersonas?.some((c) => c.id === id));
 }
 
 /**
@@ -193,7 +224,29 @@ export function resolveActivePersonaDisplay(cfg: AssistantConfig): {
   avatar: string;
   tag: string;
   greeting: string;
+  templateId?: string;
+  providerId?: string;
+  model?: string;
 } {
+  const custom = cfg.customPersonas?.find((c) => c.id === cfg.activePersonaId);
+  if (custom) {
+    const tpl = findAssistantTemplate(custom.templateId);
+    const name = custom.name?.trim() || tpl?.defaultName || "自定义助理";
+    const avatar = custom.avatar?.trim() || tpl?.avatar || "preset:shiba-editor";
+    const tag = custom.tag?.trim() || tpl?.tag || "自定义助理";
+    const greeting =
+      tpl?.greeting || `我是${name}。随时告诉我你想读什么，或者从最近的笔记聊起。`;
+    return {
+      id: custom.id,
+      name,
+      avatar,
+      tag,
+      greeting,
+      templateId: custom.templateId || undefined,
+      providerId: custom.providerId?.trim() || undefined,
+      model: custom.model?.trim() || undefined,
+    };
+  }
   const preset = findAssistantPreset(cfg.activePersonaId);
   const ov = cfg.personas?.[preset.id];
   const name = ov?.name?.trim() || preset.defaultName;
@@ -204,5 +257,7 @@ export function resolveActivePersonaDisplay(cfg: AssistantConfig): {
     avatar,
     tag: preset.tag,
     greeting: preset.greeting,
+    providerId: ov?.providerId?.trim() || undefined,
+    model: ov?.model?.trim() || undefined,
   };
 }

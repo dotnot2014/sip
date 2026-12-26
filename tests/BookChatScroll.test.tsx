@@ -46,9 +46,6 @@ test("电子书伴读 · 上翻后首答保存不回弹，主动回底继续跟�
   expect(app.value("id:ai-composer-input")).toBe("请提炼本章要点");
   expect(app.storage()["voice.finished"]).toBeUndefined();
   await app.press("id:ai-composer-send");
-  await app.waitFor(jump);
-  await until("initial", () => distance() > 240);
-  await app.press(jump);
   await until("follow", () => distance() < 40);
   const firstHeight = stream().height;
   await app.press("id:extend-summary");

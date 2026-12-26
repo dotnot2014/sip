@@ -183,7 +183,7 @@ export function SettingsImageGenCard() {
           <Ico icon={ImageIcon} size={14} class={SIP_ACCENT.icon} />
           <Text class="text-[14px] font-semibold text-foreground">对话生图与视觉图解</Text>
           <Text class="text-[12px] text-muted-foreground">
-            · 在文章、播客和电子书问答中直接生成概念图与配图
+            · 在学习助理、文章、播客和电子书问答中直接生成概念图与配图
           </Text>
         </View>
       </View>

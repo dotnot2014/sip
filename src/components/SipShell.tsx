@@ -66,7 +66,6 @@ import {
   posterDraft,
   readerReturnStack,
   registerDialogEpochReader,
-  registerHighlightPractice,
   reloadFilteredStream,
   resumeToastTimer,
   previewSession,
@@ -119,7 +118,7 @@ import type { DiscoverFinder } from "./DiscoverHeader";
 import { DiscoverView } from "./DiscoverView";
 import { ForYouView } from "./ForYouView";
 import { LearningAssistantView } from "./LearningAssistantView";
-import { loadAssistantState, practiceSavedHighlight, startAssistantHeartbeatLoop } from "../store/assistant";
+import { loadAssistantState, startAssistantHeartbeatLoop } from "../store/assistant";
 import { KnowledgeHub } from "./KnowledgeHub";
 import { MediaLightbox } from "./MediaLightbox";
 import { MediaWorkspace } from "./MediaWorkspace";
@@ -188,7 +187,6 @@ export function SipShell(props: PosterOptions = {}) {
   if (!booted) {
     booted = true;
     registerDialogEpochReader(() => sipDialogEpoch());
-    registerHighlightPractice(practiceSavedHighlight);
     activeDialogToastSlot.set(() => (
       <SipToastLayer
         testID="sip-toast-modal"

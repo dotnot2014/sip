@@ -22,13 +22,18 @@ export function createStudyExcerpt(text: () => string, round?: () => string) {
   return { long, collapsed, toggle };
 }
 
-export function StudyExcerptToggle(props: { excerpt: ReturnType<typeof createStudyExcerpt>; testID: string; onFold?: () => void }) {
+export function StudyExcerptToggle(props: {
+  excerpt: ReturnType<typeof createStudyExcerpt>;
+  testID: string;
+  onFold?: () => void;
+  onToggle?: () => void;
+}) {
   const { long, collapsed, toggle } = props.excerpt;
   return (
     <If when={long()}>
       <View class="flex-row items-center">
         <SipButton testID={props.testID} size="xs" variant="ghost"
-          onPress={() => { toggle(); if (collapsed()) props.onFold?.(); }}
+          onPress={() => { props.onToggle?.(); toggle(); if (collapsed()) props.onFold?.(); }}
           label={() => t(collapsed() ? "assistant.expandExcerpt" : "assistant.collapseExcerpt")} />
       </View>
     </If>

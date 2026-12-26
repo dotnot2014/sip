@@ -1,10 +1,10 @@
 /**
  * [INPUT]: revealFileLabel 按系统显示文件位置。videoDownload 统一视频选择。播放时间和 sipSettings 提供字幕预览起点与双语初值。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
- * [OUTPUT]: exports resolveCleanPublicMediaUrl, copyImageToClipboard, downloadMediaAsset, downloadEpisodeMedia, buildImageContextMenu, showImageContextMenu, buildVideoContextMenu, showVideoContextMenu, buildEpisodeMediaContextMenu, and showEpisodeMediaContextMenu
+ * [OUTPUT]: 本机图片另可定位文件、复制路径。exports resolveCleanPublicMediaUrl, copyImageToClipboard, downloadMediaAsset, downloadEpisodeMedia, buildImageContextMenu, showImageContextMenu, buildVideoContextMenu, showVideoContextMenu, buildEpisodeMediaContextMenu, and showEpisodeMediaContextMenu
  * [POS]: Single zero-clutter native context-menu & media action hub powering images, inline social videos/GIFs, lightbox media, and MediaWorkspace audio/video players with SF Symbols and 120ms deduplication
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { revealFileLabel } from "./desktopFiles";
+import { revealFileLabel, localFilePath } from "./desktopFiles";
 import { Clipboard, openUrl } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { requestVideoDownload } from "../store/videoDownload";
@@ -100,9 +100,9 @@ export async function copyImageToClipboard(
       ...(opts?.referer ? { referer: opts.referer } : {}),
     });
     await Clipboard.writeImage(res.dataUrl);
-    notify("已复制图片");
+    notify(t("imageAction.copied"));
   } catch (e) {
-    notify(`复制图片失败：${String(e)}`, "error");
+    notify(t("imageAction.failed", { error: String(e) }), "error");
   }
 }
 
@@ -149,10 +149,10 @@ async function saveAsset(opts: AssetRequest) {
       return;
     }
     if (res.path) {
-      notifyFileSaved(`已保存${label}：${res.fileName || ""}`, res.path);
+      notifyFileSaved(opts.kind === "image" ? t("imageAction.saved", { name: res.fileName || "" }) : `已保存${label}：${res.fileName || ""}`, res.path);
     }
   } catch (e) {
-    notify(`下载${label}失败：${String(e)}`, "error");
+    notify(opts.kind === "image" ? t("imageAction.failed", { error: String(e) }) : `下载${label}失败：${String(e)}`, "error");
   }
 }
 
@@ -200,6 +200,16 @@ async function startEpisode(ep: Pick<MediaEpisode, "id" | "title">, choices?: Vi
   }
 }
 
+export function isLocalImage(src: string) {
+  return /^(?:file:\/\/|\/|[a-z]:[\\/])/i.test(src.trim());
+}
+
+export async function revealImage(src: string) {
+  if (!isLocalImage(src)) return;
+  try { await sipApi.revealChatVideo(src); }
+  catch (e) { notify(t("imageAction.failed", { error: String(e) }), "error"); }
+}
+
 export interface ImageContextMenuOptions {
   src: string;
   title?: string;
@@ -219,7 +229,7 @@ export function buildImageContextMenu(opts: ImageContextMenuOptions): MenuItem[]
 
   const group1: MenuItem[] = [
     {
-      label: "复制图片",
+      label: t("imageAction.copy"),
       symbol: "doc.on.doc",
       onSelect: () => {
         if (opts.onCopy) opts.onCopy();
@@ -227,7 +237,7 @@ export function buildImageContextMenu(opts: ImageContextMenuOptions): MenuItem[]
       },
     },
     {
-      label: "下载图片",
+      label: t("imageAction.download"),
       symbol: "arrow.down.circle",
       onSelect: () => {
         if (opts.onDownload) opts.onDownload();
@@ -244,29 +254,43 @@ export function buildImageContextMenu(opts: ImageContextMenuOptions): MenuItem[]
   ];
 
   const group2: MenuItem[] = [];
+  if (isLocalImage(opts.src)) {
+    group2.push({
+      label: t("imageAction.reveal"), symbol: "folder",
+      onSelect: () => void revealImage(opts.src),
+    }, {
+      label: t("imageAction.path"), symbol: "doc.on.clipboard",
+      onSelect: () => {
+        void Clipboard.write({ text: localFilePath(opts.src) }).then(
+          () => notify(t("imageAction.copiedPath")),
+          error => notify(t("imageAction.failed", { error: String(error) }), "error")
+        );
+      },
+    });
+  }
   if (cleanImgUrl) {
     group2.push({
-      label: "复制图片链接",
+      label: t("imageAction.link"),
       symbol: "link",
       onSelect: () => {
         if (opts.onCopyLink) opts.onCopyLink(cleanImgUrl);
         else {
           void Clipboard.write({ text: cleanImgUrl });
-          notify("已复制图片链接");
+          notify(t("imageAction.copiedLink"));
         }
       },
     });
   }
   if (opts.onZoom) {
     group2.push({
-      label: "查看大图",
+      label: t("imageAction.zoom"),
       symbol: "arrow.up.left.and.arrow.down.right",
       onSelect: opts.onZoom,
     });
   }
   if (openHref) {
     group2.push({
-      label: "在浏览器打开",
+      label: t("imageAction.browser"),
       symbol: "safari",
       onSelect: () => {
         if (opts.onOpenExternal) opts.onOpenExternal(openHref);

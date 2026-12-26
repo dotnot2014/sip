@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AVFoundation 读取麦克风授权。AppKit 通知桌面前后台切换。
- * [OUTPUT]: sip_authorize_microphone 按需请求授权。sip_microphone_foreground 只读前台状态。
+ * [OUTPUT]: sip_authorize_microphone 标记首次请求并等待授权。sip_microphone_foreground 只读前台状态。
  * [POS]: 桌面语音输入由阻塞线程发起。音频线程不直接调用 AppKit。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,13 +18,14 @@ bool sip_microphone_foreground(void) {
     return atomic_load(&foreground);
 }
 
-bool sip_authorize_microphone(void) {
+bool sip_authorize_microphone(bool *prompted) {
     @autoreleasepool {
         if ([NSThread isMainThread]) return false;
         NSString *usage = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
         if (!usage.length) return false;
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (status == AVAuthorizationStatusNotDetermined) {
+            *prompted = true;
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
                 dispatch_semaphore_signal(done);

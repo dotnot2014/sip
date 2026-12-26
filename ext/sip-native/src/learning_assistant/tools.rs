@@ -73,6 +73,7 @@ pub(super) fn tool_display_label(tool: &str) -> String {
         "sip_research" => "跨平台调研".to_string(),
         "sip_fetch_content" => "抓取内容详情".to_string(),
         "sip_update_user_profile" => "更新读者档案".to_string(),
+        "sip_generate_image" => "调用生图模型".to_string(),
         "sip_get_learning_stats" => "查看学习统计".to_string(),
         "sip_trigger_sync" => "触发云端同步".to_string(),
         other => other.to_string(),
@@ -80,7 +81,10 @@ pub(super) fn tool_display_label(tool: &str) -> String {
 }
 
 pub(super) fn is_write_tool(tool: &str) -> bool {
-    if matches!(tool, "sip_update_settings" | "sip_update_user_profile") {
+    if matches!(
+        tool,
+        "sip_update_settings" | "sip_update_user_profile" | "sip_generate_image"
+    ) {
         return true;
     }
     crate::capabilities::find_capability(tool)

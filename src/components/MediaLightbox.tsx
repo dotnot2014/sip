@@ -1,12 +1,12 @@
 /**
  * [INPUT]: globalShortcuts 显示本机组合键。depends on Image/keymap/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", copyImageToClipboard/downloadMediaAsset/showImageContextMenu/showVideoContextMenu from "../utils/mediaContextMenu", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
- * [OUTPUT]: 多来源图库按当前页打开原帖。Pinterest 大图失败时回退到预览图。exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
+ * [OUTPUT]: 放大后拖动图片。工具栏复制和下载当前页。多来源图库按当前页打开原帖。Pinterest 大图失败时回退到预览图。exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
  * [POS]: Shared full-screen Dialog lightbox mounted globally in SipShell and for video playback in SocialVideoPlayer
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { t } from "../utils/i18n";
 import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
-import { effect, Image, keymap, openUrl, signal, Text, Video, View, WebView } from "nsh";
+import { effect, Image, keymap, PanResponder, windowSize, openUrl, signal, Text, Video, View, WebView } from "nsh";
 import { Dialog } from "nsh/base";
 import { escapeDismissTick, lightboxActionTick, lightboxNavTick } from "../store/appStore";
 import type { SocialVideoMeta } from "../types";
@@ -17,7 +17,7 @@ import {
   showVideoContextMenu,
 } from "../utils/mediaContextMenu";
 import { MAC_SAFARI_UA, pinterestThumbnail, resolveSocialMediaUrl, unwrapSocialProxyUrl } from "../utils/socialMeta";
-import { ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X } from "./Icons";
+import { Copy, Download, ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X } from "./Icons";
 import { SipTooltip } from "./SipTooltip";
 
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
@@ -40,6 +40,22 @@ export function MediaLightbox(props: MediaLightboxProps) {
   const webFallback = signal(false);
   const webError = signal(false);
   const zoom = signal(1);
+  const narrow = () => windowSize().width < 580;
+  const pan = signal({ x: 0, y: 0 });
+  let origin = pan();
+  let frame = { width: 0, height: 0 };
+  const drag = PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponderCapture: (_e, g) => zoom() > 1 && Math.hypot(g.dx, g.dy) > 3,
+    onPanResponderGrant: () => { origin = pan(); },
+    onPanResponderMove: (_e, g) => {
+      const limit = (d: number, size: number) => {
+        const edge = size * (zoom() - 1) / 2;
+        return Math.min(edge, Math.max(-edge, d));
+      };
+      pan.set({ x: limit(origin.x + g.dx, frame.width), y: limit(origin.y + g.dy, frame.height) });
+    },
+  });
 
   const imageList = () => props.images?.() ?? [];
   const activeVideo = () => props.video?.() ?? null;
@@ -56,6 +72,21 @@ export function MediaLightbox(props: MediaLightboxProps) {
     return failedImage() === src ? (pinterestThumbnail(src) ?? src) : src;
   };
   const activeCaption = () => (props.captions?.()[activeIdx()] ?? "").trim();
+
+  function copyCurrent() {
+    const src = activeImageSrc();
+    if (src) void copyImageToClipboard(src, { referer: props.originUrl?.() ?? undefined });
+  }
+  function saveCurrent() {
+    const src = activeImageSrc();
+    if (src) void downloadMediaAsset({ url: src, kind: "image", title: activeCaption() || props.title?.(), originUrl: props.originUrl?.() ?? null });
+  }
+  function imageMenu(pos: { x: number; y: number }) {
+    const src = activeImageSrc();
+    if (!activeVideo() && src) showImageContextMenu({ src, title: activeCaption() || props.title?.(), originUrl: props.originUrl?.() ?? null }, pos);
+  }
+
+  effect(() => { void zoom(); pan.set({ x: 0, y: 0 }); });
 
   let lastNavN = lightboxNavTick().n;
   let lastActionN = lightboxActionTick().n;
@@ -93,6 +124,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
     const _o = props.open();
     const _i = activeIdx();
     zoom.set(1);
+    failedImage.set("");
   });
 
   effect(() => {
@@ -143,8 +175,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
       {
         "mod+c": () => {
           if (activeVideo()) return;
-          const src = activeImageSrc();
-          if (src) void copyImageToClipboard(src, { referer: props.originUrl?.() ?? undefined });
+          copyCurrent();
         },
         "mod+s": () => {
           const v = activeVideo();
@@ -158,15 +189,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
             });
             return;
           }
-          const src = activeImageSrc();
-          if (src) {
-            void downloadMediaAsset({
-              url: src,
-              kind: "image",
-              title: activeCaption() || props.title?.(),
-              originUrl: props.originUrl?.() ?? null,
-            });
-          }
+          saveCurrent();
         },
       },
       { when: "always" }
@@ -226,19 +249,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
       <View
         testID="media-lightbox-backdrop"
         onPress={props.onClose}
-        onContextMenu={(e) => {
-          if (activeVideo()) return;
-          const src = activeImageSrc();
-          if (!src) return;
-          showImageContextMenu(
-            {
-              src,
-              title: activeCaption() || props.title?.(),
-              originUrl: props.originUrl?.() ?? null,
-            },
-            e.pagePosition
-          );
-        }}
+        onContextMenu={(e) => imageMenu(e.pagePosition)}
         focusable={false}
         class="absolute inset-0"
       />
@@ -252,6 +263,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
           class="w-full flex-row items-center justify-between gap-4"
           style={{ pointerEvents: "box-none" }}
         >
+          <If when={!narrow()}>
           <View
             class="flex-row items-center gap-2.5 rounded-full bg-white/12 px-3 py-1 border border-white/15"
             style={{ pointerEvents: "auto" }}
@@ -265,13 +277,14 @@ export function MediaLightbox(props: MediaLightboxProps) {
               {activeVideo()
                 ? "视频全屏播放"
                 : totalImages() > 1
-                  ? `图片预览 · ${activeIdx() + 1} / ${totalImages()}`
-                  : "图片预览"}
+                  ? `${t("imageAction.preview")} · ${activeIdx() + 1} / ${totalImages()}`
+                  : t("imageAction.preview")}
             </Text>
           </View>
+          </If>
 
           <View
-            class="flex-row items-center gap-2"
+            class="flex-row items-center gap-1.5"
             style={{ pointerEvents: "auto" }}
             onPress={() => {}}
             focusable={false}
@@ -319,7 +332,19 @@ export function MediaLightbox(props: MediaLightboxProps) {
                 </View>
               </View>
             </If>
-            <If when={Boolean(externalHref())}>
+            <If when={!activeVideo() && !!activeImageSrc()}>
+              <View testID="media-lightbox-copy" role="button" accessibilityLabel={t("imageAction.copy")}
+                tooltip={<SipTooltip label={t("imageAction.copy")} placement="bottom" />} onPress={copyCurrent}
+                style={{ cursor: "pointer" }} class="w-8 h-8 rounded-full bg-white/14 hover:bg-white/24 items-center justify-center">
+                <Ico icon={Copy} size={15} class="text-white" />
+              </View>
+              <View testID="media-lightbox-download" role="button" accessibilityLabel={t("imageAction.download")}
+                tooltip={<SipTooltip label={t("imageAction.download")} placement="bottom" />} onPress={saveCurrent}
+                style={{ cursor: "pointer" }} class="w-8 h-8 rounded-full bg-white/14 hover:bg-white/24 items-center justify-center">
+                <Ico icon={Download} size={15} class="text-white" />
+              </View>
+            </If>
+            <If when={Boolean(externalHref()) && !narrow()}>
               <View
                 onPress={() => {
                   const target = externalHref();
@@ -349,7 +374,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
 
         {/* Center Fullscreen Media Stage */}
         <View
-          class="flex-1 w-full items-center justify-center py-4 px-8 min-h-0"
+          class="flex-1 w-full items-center justify-center py-2 min-h-0 overflow-hidden"
           style={{ pointerEvents: "box-none" }}
         >
           <If
@@ -357,7 +382,10 @@ export function MediaLightbox(props: MediaLightboxProps) {
             else={
               <View
                 class="items-center justify-center relative"
-                style={{ width: "88%", height: "84%", pointerEvents: "box-none" }}
+                {...drag.panHandlers}
+                onLayout={e => { frame = e.bounds.size; }}
+                onContextMenu={e => imageMenu(e.pagePosition)}
+                style={{ width: "100%", height: "100%", pointerEvents: zoom() > 1 ? "auto" : "box-none" }}
               >
                 <If when={Boolean(activeImageSrc())}>
                   <Image
@@ -370,7 +398,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
                     class="w-full h-full object-contain rounded-xl"
                     style={{
                       pointerEvents: "none",
-                      ...(zoom() !== 1 ? { scale: zoom() } : {}),
+                      transform: [{ translateX: pan().x }, { translateY: pan().y }, { scale: zoom() }],
                     }}
                   />
                 </If>

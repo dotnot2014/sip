@@ -18,7 +18,9 @@ use crate::state::SipState;
 use anyhow::{Result, anyhow};
 use candidates::{add_articles, add_media, add_vocab, non_empty};
 use parking_lot::Mutex;
-pub use practice::{highlight_practice, highlight_source};
+#[cfg(test)]
+pub use practice::highlight_practice;
+pub use practice::highlight_source;
 pub use related::related_passage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

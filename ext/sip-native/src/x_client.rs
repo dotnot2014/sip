@@ -3212,66 +3212,102 @@ async fn fetch_x_single_via_cookie(
 }
 
 /// Clips a single X status URL into a structured `RssArticle` (preserving MP4 video, photos, quote, avatar, and link cards).
-/// Tier order: 1. FxTwitter public API -> 2. X official Syndication API -> 3. Logged-in X Cookie GraphQL `TweetResultByRestId`.
+/// Tier order: 0. Local cache (<1ms) -> 1+2. FxTwitter + Syndication hedged concurrent race -> 3. Logged-in X Cookie GraphQL.
 pub(crate) async fn clip_x_single_post(state: &SipState, raw_url: &str) -> Result<Value> {
     let (handle_opt, tweet_id) =
         extract_x_status_target(raw_url).ok_or_else(|| anyhow!("非单条 X 推文链接"))?;
     let handle_seg = handle_opt.as_deref().unwrap_or("i");
 
-    // Tier 1: FxTwitter (fast, zero Cookie risk, supports full Note Tweets, X Articles, MP4 videos & quotes)
-    let fx_url = format!("https://api.fxtwitter.com/{handle_seg}/status/{tweet_id}");
-    if let Ok(resp) = state
-        .http()
-        .get(&fx_url)
-        .header("User-Agent", "Sip/1.0")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-    {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<Value>().await {
-                if let Some((author_name, author_feed_url, article)) =
-                    parse_fxtwitter_tweet(normalize_social_media_url, &v, raw_url)
-                {
-                    state.cache_preview_article(article.clone());
-                    return Ok(json!({
-                        "article": article,
-                        "authorFeedUrl": author_feed_url,
-                        "authorName": author_name,
-                        "platform": "x",
-                    }));
-                }
-            }
+    // Tier 0: Local memory preview cache or SQLite social article (zero network round-trip)
+    let cached = state
+        .get_preview_article(&format!("clip:x:{tweet_id}"))
+        .or_else(|| state.rss_read().get_article(&format!("social:x:{tweet_id}")).ok().flatten());
+    if let Some(article) = cached {
+        if !needs_x_article_hydration(&article)
+            && article.content_html.as_deref().is_some_and(|s| !s.trim().is_empty())
+        {
+            let meta = article
+                .social_meta_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<SocialPostMeta>(s).ok());
+            let author_name = meta
+                .as_ref()
+                .map(|m| m.author.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(article.source_name.as_str())
+                .to_string();
+            let handle_for_feed = meta
+                .as_ref()
+                .map(|m| m.handle.trim().trim_start_matches('@').to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("x.com"))
+                .or_else(|| handle_opt.clone());
+            let author_feed_url = handle_for_feed.map(|h| format!("https://x.com/{h}"));
+            return Ok(json!({
+                "article": article,
+                "authorFeedUrl": author_feed_url,
+                "authorName": author_name,
+                "platform": "x",
+            }));
         }
     }
 
-    // Tier 2: X official Syndication CDN (first-party, zero Cookie risk, full MP4 video_info/variants)
+    // Tier 1 + 2: Hedged concurrent race (FxTwitter starts immediately; Syndication starts after 350ms)
+    let fx_url = format!("https://api.fxtwitter.com/{handle_seg}/status/{tweet_id}");
     let syn_url = format!(
         "https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&lang=zh&token=a"
     );
-    if let Ok(resp) = state
-        .http()
-        .get(&syn_url)
-        .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-    {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<Value>().await {
-                if let Some((author_name, author_feed_url, article)) =
-                    parse_syndication_tweet(normalize_social_media_url, &v, raw_url)
-                {
-                    state.cache_preview_article(article.clone());
-                    return Ok(json!({
-                        "article": article,
-                        "authorFeedUrl": author_feed_url,
-                        "authorName": author_name,
-                        "platform": "x",
-                    }));
-                }
-            }
+    let fx_fut = async {
+        let resp = state
+            .http()
+            .get(&fx_url)
+            .header("User-Agent", "Sip/1.0")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
         }
+        let v = resp.json::<Value>().await.ok()?;
+        parse_fxtwitter_tweet(normalize_social_media_url, &v, raw_url)
+    };
+    let syn_fut = async {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let resp = state
+            .http()
+            .get(&syn_url)
+            .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let v = resp.json::<Value>().await.ok()?;
+        parse_syndication_tweet(normalize_social_media_url, &v, raw_url)
+    };
+
+    tokio::pin!(fx_fut);
+    tokio::pin!(syn_fut);
+    let raced = tokio::select! {
+        res = &mut fx_fut => match res {
+            Some(hit) => Some(hit),
+            None => syn_fut.await,
+        },
+        res = &mut syn_fut => match res {
+            Some(hit) => Some(hit),
+            None => fx_fut.await,
+        },
+    };
+    if let Some((author_name, author_feed_url, article)) = raced {
+        state.cache_preview_article(article.clone());
+        return Ok(json!({
+            "article": article,
+            "authorFeedUrl": author_feed_url,
+            "authorName": author_name,
+            "platform": "x",
+        }));
     }
 
     // Tier 3: Logged-in X Cookie GraphQL TweetResultByRestId (handles protected/age-gated tweets)

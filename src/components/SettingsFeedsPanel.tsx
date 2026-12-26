@@ -1,16 +1,16 @@
 /**
  * [INPUT]: FeedGroups 编辑分组与管理预设状态。SubscriptionManager 提供跨模态订阅整理台。appStore 提供 RSS 与 OPML 读写。SipDialog 提供统一弹窗壳。
- * [OUTPUT]: SettingsFeedsSection 管理全类型订阅（内嵌 SubscriptionManager + 分组管理 + OPML 导入导出）。FeedGroupDialog 提供 860×620 订阅整理台与分组管理双标签工作台。
+ * [OUTPUT]: SettingsFeedsSection 管理全类型订阅（内嵌 SubscriptionManager + 分组管理 + OPML / 订阅列表导入与文件导出）。FeedGroupDialog 提供 860×620 订阅整理台与分组管理双标签工作台。
  * [POS]: 侧栏直达弹窗与设置页共用的订阅及分组管理容器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, computed, effect, Picker, signal, Text, View } from "nsh";
+import { computed, effect, Picker, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { sipApi } from "../api/client";
 import {
+  exportOpmlToFile,
   feedFolders,
-  folderParents,
+  importOpmlContent,
   notify,
   obsidianSources,
   personalFeeds,
@@ -157,16 +157,12 @@ export function SettingsFeedsSection() {
     }
   }
 
-  const opmlCopied = signal(false);
+  const opmlExported = signal(false);
   async function handleExportOpml() {
-    try {
-      const { xml } = await sipApi.exportOpml();
-      await Clipboard.write({ text: xml });
-      opmlCopied.set(true);
-      setTimeout(() => opmlCopied.set(false), 2000);
-      notify("已复制 OPML");
-    } catch (e) {
-      notify(`导出失败：${String(e)}`, "error");
+    const ok = await exportOpmlToFile();
+    if (ok) {
+      opmlExported.set(true);
+      setTimeout(() => opmlExported.set(false), 2000);
     }
   }
 
@@ -175,21 +171,11 @@ export function SettingsFeedsSection() {
     if (!xml || importingOpml()) return;
     importingOpml.set(true);
     try {
-      const res = await sipApi.importOpml(xml);
-      personalFeeds.set(res.personalFeeds);
-      if (res.folders) {
-        feedFolders.set(res.folders);
-        if (res.folderParents) folderParents.set(res.folderParents);
-      } else {
-        const listed = await sipApi.listFolders();
-        feedFolders.set(listed.folders);
-        if (listed.folderParents) folderParents.set(listed.folderParents);
-      }
+      await importOpmlContent(xml);
       opmlXml.set("");
       opmlOpen.set(false);
-      notify(`已导入 ${res.added} 个 RSS 订阅源`);
     } catch (e) {
-      notify(`OPML 导入失败：${String(e)}`, "error");
+      notify(`导入失败：${String(e)}`, "error");
     } finally {
       importingOpml.set(false);
     }
@@ -209,7 +195,7 @@ export function SettingsFeedsSection() {
           <Text class={groupTitle}>添加 RSS</Text>
           <View class="flex-row items-center gap-2">
             <SipButton size="xs" variant="ghost" label="导入 OPML" onPress={() => opmlOpen.set(true)} />
-            <SipButton size="xs" variant="ghost" label="复制 OPML" done={opmlCopied} doneLabel="已复制" onPress={handleExportOpml} />
+            <SipButton size="xs" variant="ghost" label="导出 OPML" done={opmlExported} doneLabel="已导出" onPress={handleExportOpml} />
           </View>
         </View>
         <View class="flex-row items-center gap-2">
@@ -238,13 +224,13 @@ export function SettingsFeedsSection() {
               size="xs"
               variant="secondary"
               icon={FolderOpen}
-              label="选择 OPML 文件…"
+              label="选择 OPML / 订阅列表…"
               loading={importingOpml}
               onPress={async () => {
                 const picked = await Picker.pickFiles({
                   multiple: false,
                   maxSize: 10 * 1024 * 1024,
-                  filters: [{ name: "OPML 订阅文件", extensions: ["opml", "xml"] }],
+                  filters: [{ name: "OPML / 订阅列表", extensions: ["opml", "xml", "txt"] }],
                 }).catch(() => []);
                 const first = picked[0];
                 if (!first || first.status !== "read" || !first.file) return;
@@ -252,13 +238,13 @@ export function SettingsFeedsSection() {
                 await handleImportOpml();
               }}
             />
-            <Text class="text-[11px] text-muted-foreground">或直接粘贴 OPML 内容</Text>
+            <Text class="text-[11px] text-muted-foreground">或粘贴 OPML / 链接列表</Text>
           </View>
           <Input
             class={inputClass}
             multiline
             style={{ minHeight: 80 }}
-            placeholder="粘贴 OPML 内容"
+            placeholder="粘贴 OPML 内容或每行一个订阅链接"
             value={opmlXml()}
             onChange={(e) => opmlXml.set(e.value)}
           />
