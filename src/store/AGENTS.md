@@ -27,7 +27,7 @@ xBookmarks.ts: 仅最新状态请求更新 X 书签计数。维护 X 书签状�
 activity.ts: PDF 任务仅在请求时传递字体。按来源和标题隔离 A4 导出状态。保留任务、来源和保存位置。PDF 文件不归入 AI 图片。旧记录按本机文件管理器显示位置。任务行与浮窗按下载开始时间排列。两处同步显示阶段与百分比。统一「生成产出」与「后台任务」状态源，聚合后端异步任务（含转写/翻译停止回调）、前端追踪任务与 SQLite 持久化历史（含磁盘富化 `previewUrl`/`fileSizeBytes`/`durationSec`/`aspectRatio`/`hasKit`/`fileExists`），导出 `isDeliverableActivity`、`cleanDeliverableTitle`、`formatActivityMessage`、`dismissActivityEntry`、`clearTaskActivities` 与智能 Tab 路由 `openActivityCenter`。
 aiMemory.ts: 透明可编辑的 AI 阅读记忆（MEMORY.md）状态与持久化封装。
 featureTips.ts: 持久化语境式轻提示已关闭状态（`dismissedTips`）。
-updater.ts: 手动和后台检查遵守同一下载偏好。会话内合并偏好读取。updaterPhase 隔离进度刷新。下载后进入不可取消的安装准备。Windows 手动查询正式版，使用 ZIP 完整包。全局单例自动更新状态机（与页面卸载解耦、NSH 单并发锁、每 6 小时静默周期检查、自动后台下载与 `installOnQuit` 退出静默安装、Stable/Beta 频道切换、平滑下载速度与 ETA、跳过此版本持久化、分类错误诊断与断点续传重试）。
+updater.ts: 外壳查询失败时保留空版本。手动和后台检查遵守同一下载偏好。会话内合并偏好读取。updaterPhase 隔离进度刷新。下载后进入不可取消的安装准备。Windows 手动查询正式版，使用 ZIP 完整包。全局单例自动更新状态机（与页面卸载解耦、NSH 单并发锁、每 6 小时静默周期检查、自动后台下载与 `installOnQuit` 退出静默安装、Stable/Beta 频道切换、平滑下载速度与 ETA、跳过此版本持久化、分类错误诊断与断点续传重试）。
 agentUpdates.ts: 保存本机目录。仅在设置页手动检查更新。逐个工具记录执行状态和诊断日志。
 briefingVideo.ts: 今日细品视频早报与实时画报状态及三级预热调度（L1 静默原图预热、L2 每日至多一次自动预制护栏、L3 非阻塞后台制片轮询与活动中心联动）。
 

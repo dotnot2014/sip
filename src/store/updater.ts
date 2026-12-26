@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shouldAutoDownload 和 createUpdateProgress 统一手动与后台检查。desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
- * [OUTPUT]: updaterPhase 区分传输和不可取消的解包验签。exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
+ * [OUTPUT]: 无法获取外壳版本时返回未知值。updaterPhase 区分传输和不可取消的解包验签。exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
  * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, silent background downloads, installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -131,7 +131,7 @@ export function updaterShellInfo(): ShellInfo {
   try {
     return shellInfo();
   } catch {
-    return { version: "0.4.0", build: 20, nshVersion: "0.10.0", packages: false };
+    return { nshVersion: "", packages: false };
   }
 }
 
