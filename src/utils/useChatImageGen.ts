@@ -15,6 +15,7 @@ import {
   extractImageRatioFromText,
   getImageStylePreset,
   hydrateImagePrefsFromSettings,
+  isInfographicLikePrompt,
   resolveEffectiveImageStyle,
   serializeImageArtifactBlock,
   setSharedImageRatio,
@@ -77,6 +78,12 @@ function setJobForTarget(targetKey: string, next: ChatImageJobState | null) {
     else delete copy[targetKey];
     return copy;
   });
+}
+
+function clipPromptPreview(raw: string, maxChars = 24): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  return clean.slice(0, maxChars - 1).trimEnd() + "…";
 }
 
 let settingsHydratedOnce = false;
@@ -159,9 +166,28 @@ export function useChatImageGen(getTargetKey?: () => string) {
       isInfographic: input.isInfographic,
       isDrawMode: input.isDrawMode,
     });
+    const directPrompt =
+      effectiveStyle === "auto" &&
+      !input.visualBrief &&
+      !input.isInfographic &&
+      !isInfographicLikePrompt(rawPrompt) &&
+      Boolean(input.skipContextEnrich || input.isDrawMode || !input.body);
+    const promptPreview = clipPromptPreview(rawPrompt, 24);
     const styleBadge =
       effectiveStyle !== "auto" ? `「${getImageStylePreset(effectiveStyle).label}」` : "";
-    const mediaNoun = input.visualBrief ? "新图" : effectiveStyle !== "auto" ? "信息图" : "图解";
+    const mediaNoun = input.visualBrief
+      ? "新图"
+      : effectiveStyle !== "auto"
+        ? "信息图"
+        : directPrompt
+          ? "图片"
+          : "图解";
+    const runningMessage = directPrompt
+      ? `正在后台按你的提示词生成 ${effectiveRatio} 图片：「${promptPreview}」`
+      : `正在后台绘制${styleBadge}${effectiveRatio} ${mediaNoun}…`;
+    const activityRunningMessage = directPrompt
+      ? `正在按提示词生成 ${effectiveRatio} 图片：「${promptPreview}」`
+      : `正在生成${styleBadge}${effectiveRatio} ${mediaNoun}…`;
 
     const displayTitle = input.title?.trim() || "当前内容";
     const requestId = `image:${key}:${Date.now().toString(36)}`;
@@ -174,7 +200,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
       prompt: rawPrompt,
       aspectRatio: effectiveRatio,
       style: effectiveStyle,
-      stageMessage: `正在后台绘制${styleBadge}${effectiveRatio} ${mediaNoun}…`,
+      stageMessage: runningMessage,
       status: "running",
       retryInput: { ...input, aspectRatio: effectiveRatio, style: effectiveStyle },
     });
@@ -183,7 +209,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
       id: activityId,
       kind: "ai",
       title: `AI 生图 · ${displayTitle}`,
-      message: `正在生成${styleBadge}${effectiveRatio} ${mediaNoun}…`,
+      message: activityRunningMessage,
       status: "running",
       progress: 0.35,
       targetKey: key,
@@ -205,6 +231,7 @@ export function useChatImageGen(getTargetKey?: () => string) {
       const res = await sipApi.generateChatImage({
         prompt: finalPrompt,
         visualBrief: input.visualBrief,
+        directPrompt: directPrompt || undefined,
         requestId,
         aspectRatio: effectiveRatio,
         style: effectiveStyle !== "auto" ? effectiveStyle : undefined,

@@ -9,8 +9,13 @@ build.mjs: 用 Binaryen 移除 OpenJPEG 对 Relaxed SIMD 的依赖。Foliate 等
 pdfjs-patch-plugin.mjs: esbuild 构建期插件，对 `pdfjs-dist/legacy/build/pdf.mjs` 精确应用对象级 `pageColors.mapColor`（保留 RGB 位图/渐变原色）、Knockout 透明组直绘与常量 Alpha 透明组原地绘制补丁。将 OpenJPEG、JBIG2 的备用模块编入离线脚本。WebAssembly 初始化失败时按需启用。
 src/pdf-theme.js: PDF 对象级配色映射器（深色/浅色纸张自适应 + 4096 项缓存）。
 src/pdf-annot-export.js: 基于 PDF.js `annotationStorage` + `saveDocument()` 的无损增量批注写回引擎（含 macOS 预览 1.5pt 下划线细条与图表区域批注）。
-src/pdf-layout.js: 零等待本地 PDF 几何版面解析器（单/双栏检测、页眉页脚过滤、标题/正文/图注/公式块切分与稳定 `blockId`）。
-src/pdf-bilingual-view.js: PDF 四视图控制器（原文/对照/重排/译文、停稳对齐、双向 hover 联动与按页/单段翻译）。
+package-lock.json: 固定 KaTeX 与 Binaryen 的安装版本。
+package.json: 管理离线 KaTeX（MathML 输出，零额外字体体积）及构建期 `binaryen` 依赖。
+src/pdf-math.js: 离线 KaTeX MathML 渲染、Unicode 数学符转 TeX 与翻译前公式占位保护/还原。
+src/pdf-xrefs.js: 无内链 PDF 的正则交叉引用补全（Fig/Table/Eq/Sec/`[N]`）与双向引用回跳索引。
+src/pdf-markup.js: 免按 Alt 的 PDF 涂画与文字批注引擎（平滑 SVG 笔迹、页内可拖拽/编辑文本框、橡皮擦、撤销/重做与防抖归一化持久化）。
+src/pdf-layout.js: 零等待本地 PDF 几何版面解析器（单/双栏检测、页眉页脚过滤、参考文献免译识别、表格行提取与防公式注入 CSV 导出、跨页断句合并、标题/正文/图注/公式块切分与稳定 `blockId`）。
+src/pdf-bilingual-view.js: PDF 四视图控制器（原文/对照/重排/译文、停稳对齐、双向 hover 联动、跨页续段归并、参考文献免译、KaTeX 公式保护与渲染、表格导出 CSV、图表/公式灯箱与文档术语表行内改译全文联动）。
 生成的 book-engine.js 含内嵌数据。保留原始字节。提交前执行 node --check ext/sip-native/assets/book-engine/book-engine.js。用 gzip -n -9 同步 .js.gz 并更新资产摘要。
 src/index.html: 载入阅读画布与本地脚本。
 test_pdf_scans.py: Playwright 分别启用和禁用 WebAssembly，以合成图像校验 JPX、JBIG2 和 CCITT 离线绘制。

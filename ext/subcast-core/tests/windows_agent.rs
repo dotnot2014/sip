@@ -1,4 +1,4 @@
-//! [INPUT]: Claude 模拟版本与登录查询。用 npm 启动实际 Node。Python 观察窗口并模拟两种协议。
+//! [INPUT]: 使用常规请求参数。Claude 模拟版本与登录查询。用 npm 启动实际 Node。Python 观察窗口并模拟两种协议。
 //! [OUTPUT]: 只枚举安装位置不启动助手。手动查询也不显示终端。验证 Windows 路径、参数和 Codex、dsh 预热与重启时的窗口。
 //! [POS]: 在独立进程中覆盖 Sip 与 OAR 在 Windows 上的调用边界。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -162,6 +162,7 @@ async fn codex_and_dsh_start_and_restart_without_a_visible_node_console() {
                     model: Some("sample"),
                     effort: None,
                     json: false,
+                    quick: false,
                 };
                 agents::complete(kind, &shim, request, Default::default(), |_| {}).await
             })

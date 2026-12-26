@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubCast 的 SQLite 译文缓存、分片工具、免费翻译和指定模型。
- * [OUTPUT]: 简报复用免费翻译的缓存键。 translate 按需返回漫步标题和摘要的中文译文；translate_lines_batch、translate_paragraphs 与 translate_titles_with_llm 提供 AI 优先+Google 兜底的批量翻译（适配本机 CLI Agent 冷启动与推理超时预算），允许单项成功。
+ * [OUTPUT]: 按本书术语表翻译段落。简报复用免费翻译的缓存键。 translate 按需返回漫步标题和摘要的中文译文；translate_lines_batch、translate_paragraphs 与 translate_titles_with_llm 提供 AI 优先+Google 兜底的批量翻译（适配本机 CLI Agent 冷启动与推理超时预算），允许单项成功。
  * [POS]: 漫步、文章和评论共用。逐片缓存，齐全后按原段落交付。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -32,6 +32,56 @@ fn ai_cache_key(text: &str, precision: bool) -> String {
     } else {
         short_hash(&format!("bilingual-ai-v2|zh-CN|{text}"), 24)
     }
+}
+
+fn glossary_hash(glossary: &[(String, String)]) -> String {
+    if glossary.is_empty() {
+        return String::new();
+    }
+    let mut pairs: Vec<String> = glossary
+        .iter()
+        .map(|(en, zh)| format!("{}={}", en.trim().to_ascii_lowercase(), zh.trim()))
+        .collect();
+    pairs.sort();
+    short_hash(&pairs.join("|"), 10)
+}
+
+fn ai_cache_key_with_glossary(text: &str, precision: bool, g_hash: &str) -> String {
+    if g_hash.is_empty() {
+        ai_cache_key(text, precision)
+    } else if precision {
+        short_hash(&format!("bilingual-ai-v3-precision|g:{g_hash}|zh-CN|{text}"), 24)
+    } else {
+        short_hash(&format!("bilingual-ai-v2|g:{g_hash}|zh-CN|{text}"), 24)
+    }
+}
+
+fn format_glossary_prompt(glossary: &[(String, String)]) -> String {
+    if glossary.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = glossary
+        .iter()
+        .take(60)
+        .map(|(en, zh)| format!("- {en} -> {zh}"))
+        .collect();
+    format!("术语对照表（翻译时请严格保持译法一致）：\n{}\n", lines.join("\n"))
+}
+
+fn apply_glossary_fallback(text: &str, glossary: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (en, zh) in glossary {
+        let term = en.trim();
+        let repl = zh.trim();
+        if term.len() < 2 || repl.is_empty() {
+            continue;
+        }
+        let pat = format!(r"(?i)\b{}\b", regex::escape(term));
+        if let Ok(re) = regex::Regex::new(&pat) {
+            out = re.replace_all(&out, repl).into_owned();
+        }
+    }
+    out
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -273,6 +323,7 @@ async fn translate_paragraphs_with_llm(
     author: &str,
     lines: &[String],
     precision: bool,
+    glossary: &[(String, String)],
 ) -> Option<Vec<String>> {
     if lines.is_empty() {
         return Some(Vec::new());
@@ -287,6 +338,7 @@ async fn translate_paragraphs_with_llm(
         (true, false) => format!("上下文参考：标题「{title}」\n"),
         (true, true) => String::new(),
     };
+    let glossary_header = format_glossary_prompt(glossary);
     let system_prompt = if precision {
         "你是秉持「翻译即改写」理念的资深中文出版主译，将输入数组中的每一项外文重铸为地道、利落、无翻译腔的简体中文：\n\
         1. 意合优先：彻底摆脱英语被动语态、冗长定语和抽象名词堆砌，按母语中文的逻辑和语序重构句式；\n\
@@ -305,7 +357,7 @@ async fn translate_paragraphs_with_llm(
         .map(|(i, s)| json!({ "i": i, "text": s }))
         .collect();
     let user_prompt = format!(
-        "{ctx_header}请逐项翻译以下 {} 条内容，严格输出 {{\"translations\": [...]}}：\n{}",
+        "{ctx_header}{glossary_header}请逐项翻译以下 {} 条内容，严格输出 {{\"translations\": [...]}}：\n{}",
         lines.len(),
         serde_json::to_string_pretty(&numbered).unwrap_or_default()
     );
@@ -468,6 +520,17 @@ pub(crate) async fn translate_lines_batch(
     raw_list: &[String],
     force: bool,
 ) -> (Vec<Option<String>>, String) {
+    translate_lines_batch_with_glossary(state, title, author, raw_list, force, &[]).await
+}
+
+pub(crate) async fn translate_lines_batch_with_glossary(
+    state: &SipState,
+    title: &str,
+    author: &str,
+    raw_list: &[String],
+    force: bool,
+    glossary: &[(String, String)],
+) -> (Vec<Option<String>>, String) {
     let ctx = &state.subcast;
     let cfg = settings::load_effective(ctx).unwrap_or_default();
     let force_google = cfg["bilingualTranslateMode"].as_str() == Some("google")
@@ -490,6 +553,7 @@ pub(crate) async fn translate_lines_batch(
     };
     let prefer_ai = ai_provider.is_some();
     let precision = state.rss_read().get_sip_settings().bilingual_translate_style == "precision";
+    let g_hash = glossary_hash(glossary);
 
     let hosted = ai_provider.as_ref().is_some_and(|p| llm::is_hosted_index_translate(&p.provider));
     let chars = if hosted { core_translate::INDEX_TRANSLATE_BATCH_CHARS } else { 2400 };
@@ -504,12 +568,12 @@ pub(crate) async fn translate_lines_batch(
             let trimmed = text.as_str();
             if !force {
                 let hit = if prefer_ai {
-                    db::tr_get(&conn, &ai_cache_key(trimmed, precision))
+                    db::tr_get(&conn, &ai_cache_key_with_glossary(trimmed, precision, &g_hash))
                         .ok()
                         .flatten()
                         .filter(|s| usable(s, trimmed))
                 } else {
-                    db::tr_get(&conn, &ai_cache_key(trimmed, precision))
+                    db::tr_get(&conn, &ai_cache_key_with_glossary(trimmed, precision, &g_hash))
                         .ok()
                         .flatten()
                         .or_else(|| db::tr_get(&conn, &cache_key(trimmed)).ok().flatten())
@@ -550,7 +614,7 @@ pub(crate) async fn translate_lines_batch(
                 let result = timeout(Duration::from_secs(limit), async {
                     if engine == Model {
                         if let Some(ref prov) = ai_provider {
-                            translate_paragraphs_with_llm(ctx, prov, title, author, lines, precision).await
+                            translate_paragraphs_with_llm(ctx, prov, title, author, lines, precision, glossary).await
                         } else {
                             None
                         }
@@ -565,10 +629,16 @@ pub(crate) async fn translate_lines_batch(
                 used_engine = if engine == Model { "model" } else { "free" }.to_string();
                 let conn = ctx.db.lock();
                 for ((idx, original), zh) in chunk.iter().zip(translated) {
-                    let clean_zh = zh.trim();
+                    let raw_zh = zh.trim();
+                    let adjusted = if engine == Google && !glossary.is_empty() {
+                        apply_glossary_fallback(raw_zh, glossary)
+                    } else {
+                        raw_zh.to_string()
+                    };
+                    let clean_zh = adjusted.trim();
                     if usable(clean_zh, original) {
                         let key = if engine == Model {
-                            ai_cache_key(original, precision)
+                            ai_cache_key_with_glossary(original, precision, &g_hash)
                         } else {
                             cache_key(original)
                         };
@@ -600,8 +670,28 @@ pub async fn translate_paragraphs(state: &SipState, payload: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    let glossary: Vec<(String, String)> = payload
+        .get("glossary")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| {
+                    let en = v.get("en").and_then(Value::as_str)?.trim();
+                    let zh = v.get("zh").and_then(Value::as_str)?.trim();
+                    if en.is_empty() || zh.is_empty() {
+                        None
+                    } else {
+                        Some((en.to_string(), zh.to_string()))
+                    }
+                })
+                .take(60)
+                .collect()
+        })
+        .unwrap_or_default();
 
-    let (results, used_engine) = translate_lines_batch(state, title, author, &raw_list, force).await;
+    let (results, used_engine) =
+        translate_lines_batch_with_glossary(state, title, author, &raw_list, force, &glossary)
+            .await;
 
     json!({
         "translations": results,
@@ -654,5 +744,24 @@ mod tests {
             Some(vec!["第一段".into(), "第二段".into()])
         );
         assert_eq!(parse_llm_translation_array(obj, 3), None);
+    }
+
+    #[test]
+    fn glossary_cache_key_isolated_and_fallback_applies() {
+        let g = vec![("Attention".to_string(), "注意力机制".to_string())];
+        let gh = glossary_hash(&g);
+        assert!(!gh.is_empty());
+        assert_eq!(
+            ai_cache_key_with_glossary("Hello", false, ""),
+            ai_cache_key("Hello", false)
+        );
+        assert_ne!(
+            ai_cache_key_with_glossary("Hello", false, &gh),
+            ai_cache_key("Hello", false)
+        );
+        assert_eq!(
+            apply_glossary_fallback("使用 attention 模型", &g),
+            "使用 注意力机制 模型"
+        );
     }
 }

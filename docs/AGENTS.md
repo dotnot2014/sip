@@ -1,6 +1,9 @@
 # docs/
 > L2 | Parent: ../AGENTS.md
 
+ASSISTANT-CONTEXT.md: 对照 Cindy 的摘要、历史检索、记忆回执与灯箱。说明数据边界和复验入口。
+BOOK-PLUGINS.md: 说明 OPDS 目录、插件清单、授权与测试。
+perf/: 记录 SQLite 合成数据基准。
 RELEASING.md: 主干混合 CI 安装、预传、复验、公开与恢复。记录 Homebrew 双架构同步。Sip 发布、Apple 公证与 Windows 成品验证手册。说明 Windows 四语剪藏、窄窗听写与深色开关的截图验收、四语更新日志、三端并行构建、候选包预备、公证与差分缓存验收、草稿复制、续跑和官网同步。
 UX_REVIEW_RUBRIC.md: Sip 屏幕与交互 UX 审查清单（按耗时分层反馈、静默退场、折叠箭头居左、Modal×Toast 层级、文案零夸大与直达补齐）。
 images/hero-workspace.webp: README 主图，三栏双语精读 + AI 对话内嵌可缩放思维导图 Artifact（2400×1543）。

@@ -1,16 +1,17 @@
 /**
- * [INPUT]: AudioSubtitles 复用播放器时间和句子跳转。mediaReading 决定可见标签和专注状态。MediaFocusBar 复用原播放器。 desktopFiles 提供本机路径或文件操作文案。appStore 按单集提交收藏并公开写入状态。workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
+ * [INPUT]: SavedBookmark 仅在当前条目收到收藏回执后播放。sipWorkspaceMotion 统一专注与换栏过渡。AudioSubtitles 复用播放器时间和句子跳转。mediaReading 决定可见标签和专注状态。MediaFocusBar 复用原播放器。 desktopFiles 提供本机路径或文件操作文案。appStore 按单集提交收藏并公开写入状态。workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
  * [OUTPUT]: 换位不改变栏宽。专注时保留同一播放会话。 播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
  * [POS]: Right main pane of SipShell when browsing Video & Podcast (SubCast) channels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { SavedBookmark } from "./ActionMotion";
 import { toFileUrl } from "../utils/desktopFiles";
 import { t } from "../utils/i18n";
 import { StudyDialog } from "./StudyDialog";
 import { LookupSentence, wordCardsEnabled, wordCardVisible, type WordSource } from "./WordCard";
 import { listeningSession } from "../store/listening";
 import { timedLines,upNext,pane,editLine,playhead,findTick,finding,loopLine } from "../store/study";
-import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
+import { sipWorkspaceMotion, sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import {
   AudioPlayer,
@@ -18,7 +19,6 @@ import {
   Clipboard,
   colorScheme,
   computed,
-  createMotion,
   effect,
   Image,
   openUrl,
@@ -121,7 +121,6 @@ const videoWatchUrl = (vid: string, startSec = 0): string => {
   return `https://www.youtube.com/watch?v=${vid}${startSec > 5 ? `&t=${Math.floor(startSec)}s` : ""}`;
 };
 import {
-  Bookmark,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -186,15 +185,12 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   const shownTab = computed(() => visibleMediaTab(activeTab(), companionPrefs().mediaTabs, transcriptTab()));
   const left = () => companionPrefs().mediaPanelLeft;
   const reversed = () => left() && panelOpen() && !mediaFullscreen() && !focused();
-  const motion = createMotion();
-  function transition() {
-    void motion.play({keyframes:{opacity:[0.74,1]},duration:180});
-  }
+  const motion = sipWorkspaceMotion();
   function toggleFocus() {
     // 上下布局的字幕在播放器下方。进入专注时保持当前正在看的页。
     activeTab.set(shownTab());
     mediaFocus.set(focused() ? "off" : "reading");
-    transition();
+    motion.play(focused() ? "enter" : "leave");
   }
   cleanup(() => mediaFocus.set("off"));
   const navigationVisible = () => props.sidebarInline ?? sidebarVisible();
@@ -2547,22 +2543,8 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                             : "p-1.5 rounded-md hover:bg-accent"
                       }
                     >
-                      <If
-                        when={favSaving()}
-                        else={
-                          <Ico
-                            icon={Bookmark}
-                            size={15}
-                            class={
-                              det().isFavorite
-                                ? SIP_ACCENT.text
-                                : "text-muted-foreground"
-                            }
-                          />
-                        }
-                      >
-                        <SipSpinner size={14} color={SIP_ACCENT.mark} trackColor="rgba(128,128,128,0.22)" />
-                      </If>
+                      <SavedBookmark kind="episodes" item={() => det().episode.id}
+                        active={() => det().isFavorite} busy={favSaving}/>
                     </View>
 
                     <View ref={moreMenuOpenAnchor.ref}
@@ -2847,7 +2829,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                 reserveWindowButtons={() => reversed() && isFromWalk() && !navigationVisible()}
                 onSwap={() => {
                   void updateCompanionPrefs({mediaPanelLeft:!left()});
-                  transition();
+                  motion.play("swap");
                 }}
                 onFocus={toggleFocus}
                 activeTab={shownTab}

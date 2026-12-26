@@ -1,10 +1,11 @@
 /**
- * [INPUT]: assistant 提供按划线编号练习的入口。mediaReading 提供节目专注状态。 CLI 更新状态留在设置页。VideoDownloadDialog 统一视频下载确认。BookshelfView 注册书架查找和逐层退出。SubscriptionRemoveDialog 统一确认侧栏和发现页的退订。DiscoverHeader 和 SettingsView 注册当前查找框。navigation 提供栏目历史方向。workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
- * [OUTPUT]: 灯箱按当前图片传入原帖地址。节目专注期间收起导航与列表。Esc 逐层关闭小画面和专注。 设置内 Mod+F 查找设置，Esc 先清空查询。侧栏和键盘共用后退与前进。优先返回关联文章、设置、预览和漫步。专注和全屏期间推迟更新建议。专注阅读保留当前文章和伴读状态。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。Mod+F 重新聚焦列表搜索。输入结束后可用 J/K 浏览结果，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
+ * [INPUT]: 活动、图表、灯箱和登录只在首次使用时挂载。sipEnterMotion 根据系统动效偏好显示剪贴板提示。appIcons 监听挑战回执。orderedDownloads 判断右下角占用。mediaReading 提供节目专注状态。 CLI 更新状态留在设置页。VideoDownloadDialog 统一视频下载确认。BookshelfView 注册书架查找和逐层退出。SubscriptionRemoveDialog 统一确认侧栏和发现页的退订。DiscoverHeader 和 SettingsView 注册当前查找框。navigation 提供栏目历史方向。workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
+ * [OUTPUT]: 专注、弹窗和后台期间推迟图标奖励。灯箱按当前图片传入原帖地址。节目专注期间收起导航与列表。Esc 逐层关闭小画面和专注。 设置内 Mod+F 查找设置，Esc 先清空查询。侧栏和键盘共用后退与前进。优先返回关联文章、设置、预览和漫步。专注和全屏期间推迟更新建议。专注阅读保留当前文章和伴读状态。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。Mod+F 重新聚焦列表搜索。输入结束后可用 J/K 浏览结果，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
  * [POS]: Top-level UI shell orchestrating full-height 3-pane layout, Knowledge Studio views, global keymap, and modals
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, cleanup, colorScheme, computed, createMotion, effect, keymap, lifecycle, openUrl, signal, Text, View, windowSize } from "nsh";
+import { Clipboard, cleanup, colorScheme, computed, effect, keymap, lifecycle, openUrl, signal, Text, View, windowSize } from "nsh";
+import { sipEnterMotion } from "../utils/motion";
 import { Window } from "nsh/desktop";
 import { activeThemePalette, SIP_LAYOUT } from "../utils/tokens";
 import { fitWorkspace } from "../utils/workspaceLayout";
@@ -19,6 +20,7 @@ import { openBookReader, openBookshelf, triggerBookReaderNav } from "../store/bo
 import {
   activeArticle,
   activeChannel,
+  activeTasks,
   activeEpisodeDetail,
   aiArtifactModal,
   finishAndAdvance,
@@ -66,7 +68,6 @@ import {
   posterDraft,
   readerReturnStack,
   registerDialogEpochReader,
-  registerHighlightPractice,
   reloadFilteredStream,
   resumeToastTimer,
   previewSession,
@@ -102,12 +103,14 @@ import { walk } from "../store/walk";
 import { isFromWalk, WalkView } from "./WalkView";
 import { ArticleReader } from "./ArticleReader";
 import { BookMetaScraperModal } from "./BookMetaScraperModal";
+import { BookPluginManagerModal } from "./BookPluginManagerModal";
 import { BookSourceManagerModal } from "./BookSourceManagerModal";
 import { SystemFontModal } from "./FontPicker";
 import { BookReaderWorkspace } from "./BookReaderWorkspace";
 import type { ShelfFinder } from "./shelfSession";
 import { BookshelfView } from "./BookshelfView";
 import { CalibreImportModal, KindleSendModal } from "./CalibreKindleModals";
+import { WeReadSendModal } from "./WeReadSendModal";
 import { WebDavBrowserModal } from "./WebDavBrowserModal";
 import { CommandModal, dismissCommandStep } from "./CommandModal";
 import { closeTopPopup, openPopupCount } from "./Popup";
@@ -117,7 +120,7 @@ import type { DiscoverFinder } from "./DiscoverHeader";
 import { DiscoverView } from "./DiscoverView";
 import { ForYouView } from "./ForYouView";
 import { LearningAssistantView } from "./LearningAssistantView";
-import { loadAssistantState, practiceSavedHighlight, startAssistantHeartbeatLoop } from "../store/assistant";
+import { loadAssistantState, startAssistantHeartbeatLoop } from "../store/assistant";
 import { KnowledgeHub } from "./KnowledgeHub";
 import { MediaLightbox } from "./MediaLightbox";
 import { MediaWorkspace } from "./MediaWorkspace";
@@ -135,7 +138,7 @@ import { AiArtifactModal } from "./AiArtifactModal";
 import { GlobalMiniPlayer } from "./GlobalMiniPlayer";
 import { ReadAloudMiniBar } from "./ReadAloudMiniBar";
 import { BriefingPictorialDialog } from "./BriefingPictorialDialog";
-import { openActivityCenter } from "../store/activity";
+import { activityCenterOpen, openActivityCenter } from "../store/activity";
 import {
   initGlobalClipNotifications,
   triggerGlobalClipboardClip,
@@ -175,19 +178,35 @@ import { BilibiliLoginDialog } from "./BilibiliLoginDialog";
 import { TedLoginDialog } from "./TedLoginDialog";
 import { YouTubeLoginDialog } from "./YouTubeLoginDialog";
 import { SocialStreamView } from "./SocialStreamView";
+import { listenForIconRewards, scheduleIconCheck } from "../store/appIcons";
+import { IconReward } from "./IconReward";
+import { orderedDownloads } from "../utils/downloadProgress";
 import { Splitter } from "./Splitter";
 import { StreamList } from "./StreamList";
 
 let booted = false;
 
+// 首次使用后保留宿主，让关闭时的清理和后续异步回执继续按原顺序执行。
+function afterFirstOpen(open: () => unknown) {
+  let mounted = false;
+  return computed(() => {
+    if (!mounted && open()) mounted = true;
+    return mounted;
+  });
+}
+
 export function SipShell(props: PosterOptions = {}) {
+  const showActivity = afterFirstOpen(activityCenterOpen);
+  const showArtifact = afterFirstOpen(aiArtifactModal);
+  const showGallery = afterFirstOpen(imageLightbox);
+  const showSignIn = afterFirstOpen(socialLoginPrompt);
+  cleanup(listenForIconRewards());
   useFolderScan();
   useWebDavSync();
   useNativeAppMenu();
   if (!booted) {
     booted = true;
     registerDialogEpochReader(() => sipDialogEpoch());
-    registerHighlightPractice(practiceSavedHighlight);
     activeDialogToastSlot.set(() => (
       <SipToastLayer
         testID="sip-toast-modal"
@@ -460,6 +479,7 @@ export function SipShell(props: PosterOptions = {}) {
     const becameActive = state === "active" && prevLifecycle !== "active";
     prevLifecycle = state;
     if (!becameActive) return;
+    scheduleIconCheck();
     void Clipboard.readText()
       .then((text) => {
         const clean = text.trim();
@@ -613,7 +633,7 @@ export function SipShell(props: PosterOptions = {}) {
     if (drawerOpen() && channel !== drawerChannel) closeDrawer();
     drawerChannel = channel;
   });
-  const overlayBlocked = () =>
+  const overlayBlocked = (allowSettings = false) =>
     Boolean(
       drawerOpen() ||
       isRecordingShortcut() ||
@@ -627,7 +647,7 @@ export function SipShell(props: PosterOptions = {}) {
       commandOpen() ||
       posterDraft() ||
       aiArtifactModal() ||
-      settingsOpen() ||
+      (!allowSettings && settingsOpen()) ||
       groupDialogOpen() ||
       onboardingOpen() ||
       socialLoginPrompt()
@@ -1230,12 +1250,14 @@ export function SipShell(props: PosterOptions = {}) {
         focused: readingFocus(),
         media: isEffectiveMediaView(),
       }} />
-      <ActivityCenterDialog />
+      <If when={showActivity()}><ActivityCenterDialog /></If>
       <AiMemoryDialog />
       <PosterModal renderPoster={props.renderPoster} />
-      <AiArtifactModal />
+      <If when={showArtifact()}><AiArtifactModal /></If>
       <CalibreImportModal />
       <KindleSendModal />
+      <WeReadSendModal />
+      <BookPluginManagerModal />
       <WebDavBrowserModal />
       <BookSourceManagerModal />
       <BookMetaScraperModal />
@@ -1245,29 +1267,33 @@ export function SipShell(props: PosterOptions = {}) {
       <XBookmarkDeleteDialog />
       <GlobalShortcutHud />
       <OnboardingOverlay />
-      <MediaLightbox
-        open={() => Boolean(imageLightbox())}
-        images={() => imageLightbox()?.images ?? []}
-        captions={() => imageLightbox()?.captions ?? []}
-        index={() => imageLightbox()?.index ?? 0}
-        originUrl={() => {
-          const box = imageLightbox();
-          return box?.originUrls?.[box.index] || box?.originUrl || null;
-        }}
-        preferOrigin={() => Boolean(imageLightbox()?.originUrls)}
-        onIndexChange={(next) => setImageLightboxIndex(next)}
-        onClose={() => closeImageLightbox()}
-      />
-      <SocialLoginDialog
-        platform={() => socialLoginPrompt()?.platform ?? null}
-        reason={() => socialLoginPrompt()?.reason ?? null}
-        onClose={() => socialLoginPrompt.set(null)}
-        onSuccess={() => {
-          const cb = socialLoginPrompt()?.onSuccess;
-          socialLoginPrompt.set(null);
-          if (cb) void cb();
-        }}
-      />
+      <If when={showGallery()}>
+        <MediaLightbox
+          open={() => Boolean(imageLightbox())}
+          images={() => imageLightbox()?.images ?? []}
+          captions={() => imageLightbox()?.captions ?? []}
+          index={() => imageLightbox()?.index ?? 0}
+          originUrl={() => {
+            const box = imageLightbox();
+            return box?.originUrls?.[box.index] || box?.originUrl || null;
+          }}
+          preferOrigin={() => Boolean(imageLightbox()?.originUrls)}
+          onIndexChange={(next) => setImageLightboxIndex(next)}
+          onClose={() => closeImageLightbox()}
+        />
+      </If>
+      <If when={showSignIn()}>
+        <SocialLoginDialog
+          platform={() => socialLoginPrompt()?.platform ?? null}
+          reason={() => socialLoginPrompt()?.reason ?? null}
+          onClose={() => socialLoginPrompt.set(null)}
+          onSuccess={() => {
+            const cb = socialLoginPrompt()?.onSuccess;
+            socialLoginPrompt.set(null);
+            if (cb) void cb();
+          }}
+        />
+      </If>
       <YouTubeLoginDialog />
       <BilibiliLoginDialog />
       <TedLoginDialog />
@@ -1275,7 +1301,7 @@ export function SipShell(props: PosterOptions = {}) {
       {/* Magic Clipboard Smart Floating Capsule (appears silently when returning to Sip with a supported URL) */}
       <If when={magicClip()}>
         {(clip) => {
-          const motion = createMotion({ enter: "fadeInUp", duration: 220 });
+          const motion = sipEnterMotion({ y: 5, scale: 1, duration: 160 });
           const isPost = () => clip()?.kind === "single_post" || clip()?.kind === "article";
           return (
             <View
@@ -1360,6 +1386,12 @@ export function SipShell(props: PosterOptions = {}) {
       {/* Bottom-right floating media download progress dock (only mounted during active downloads) */}
       <VideoDownloadDialog />
       <MediaDownloadDock walking={walking} magicClipVisible={() => Boolean(magicClip())} />
+
+      <IconReward
+        blocked={() => lifecycle() !== "active" || overlayBlocked(true) ||
+          mediaFullscreen() || hideColumns() || !!postUpdateNotice() || !!magicClip()}
+        bottom={() => orderedDownloads(activeTasks()).length ? null : walking() ? 162 : 84}
+      />
 
       {/* Theme-Adaptive Floating Toast with Smooth Spring Entrance & Accessible Dark-Mode Contrast */}
       <SipToastLayer

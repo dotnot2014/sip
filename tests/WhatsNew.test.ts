@@ -237,6 +237,28 @@ test("0.5.4 的公开说明、离线卡片和关于页共用五条四语文案",
   }
 });
 
+test("0.5.5 的公开说明、离线卡片和关于页共用五条四语文案", () => {
+  const previous = currentUiLanguage();
+  const current = { version: "0.5.5", build: 36, kind: "app" as const, releaseKey: "0.5.5#36" };
+  const entry = changelogThrough(current.version)[0];
+  expect(entry.ver).toBe("v0.5.5");
+  expect(changelogThrough("0.5.4")[0].ver).toBe("v0.5.4");
+  try {
+    for (const [lang, dict] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW], ["ja", ja]] as const) {
+      applySipUiLanguage(lang);
+      const notes = Object.values(dict.release055);
+      expect(notes.length).toBe(5);
+      expect(parseReleaseNotes(notes.map((line) => "- " + line).join("\n"))).toEqual(notes);
+      const update = evaluatePostUpdateNotice({ current, lastSeenKey: "0.5.4#35", pending: null });
+      expect(update.payload?.notes).toEqual(notes);
+      expect(buildCurrentVersionNotice(current).notes).toEqual(notes);
+      expect(entry.notes).toEqual(notes);
+    }
+  } finally {
+    applySipUiLanguage(previous);
+  }
+});
+
 test("没有内置说明时，手动查看不借用其他版本的功能", () => {
   const note = buildCurrentVersionNotice({
     version: "0.3.99", build: 99, kind: "app", releaseKey: "0.3.99#99",

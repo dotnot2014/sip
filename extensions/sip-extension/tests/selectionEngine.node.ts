@@ -10,7 +10,7 @@ import test from "node:test";
 import { comparisonEngine, SelectionEngineChoice } from "../src/lib/selectionEngineChoice.ts";
 import { currentTranslation } from "../src/lib/selectionPopoverModel.ts";
 import { loadSettings, saveSettings } from "../src/lib/storage.ts";
-import { DEFAULT_EXT_SETTINGS, type ExtSettings } from "../src/lib/types.ts";
+import { DEFAULT_EXT_SETTINGS, normalizeSelectionEngines, type ExtSettings } from "../src/lib/types.ts";
 
 test("对比避开当前请求及实际来源，同服务的备用接口也视为同一译者", () => {
   assert.equal(comparisonEngine("auto"), "google");
@@ -137,4 +137,51 @@ test("旧设置与无效值跟随网页，并发保存互不覆盖，失败后�
   fail = false;
   assert.equal((await saveSettings({ selectionTranslateEngine: null })).selectionTranslateEngine, null);
   assert.equal((await loadSettings()).translateEngine, "bilibili");
+});
+
+test("Bob 式多引擎勾选支持并行添加、最少保留一项与持久化规范化", async () => {
+  assert.deepEqual(normalizeSelectionEngines(["google", "microsoft", "google", "bad"]), ["google", "microsoft"]);
+  assert.equal(normalizeSelectionEngines([]), null);
+  assert.equal(normalizeSelectionEngines("google"), null);
+
+  let settings: ExtSettings = { ...DEFAULT_EXT_SETTINGS, translateEngine: "microsoft", selectionEngines: null };
+  const persisted: Array<ExtSettings["selectionEngines"]> = [];
+  const choice = new SelectionEngineChoice(
+    () => settings,
+    async (engine) => {
+      settings = { ...settings, selectionTranslateEngine: engine };
+    },
+    async (engines) => {
+      persisted.push(engines);
+      settings = { ...settings, selectionEngines: engines };
+    },
+  );
+  choice.begin();
+  assert.deepEqual(choice.activeEngines, ["microsoft"]);
+  // 只剩一项时禁止取消勾选
+  assert.equal(choice.toggleEngine("microsoft").changed, false);
+  // 添加第二个引擎
+  const addRes = choice.toggleEngine("google");
+  assert.equal(addRes.changed, true);
+  assert.equal(addRes.added, true);
+  assert.deepEqual(choice.activeEngines, ["microsoft", "google"]);
+  assert.deepEqual(persisted.at(-1), ["microsoft", "google"]);
+
+  // 新打开选区时自动恢复两项勾选
+  choice.begin();
+  assert.deepEqual(choice.activeEngines, ["microsoft", "google"]);
+
+  // 选用第二项后移除第一项
+  assert.equal(choice.setPrimary("google"), true);
+  assert.equal(choice.current, "google");
+  const rmRes = choice.toggleEngine("microsoft");
+  assert.equal(rmRes.changed, true);
+  assert.deepEqual(choice.activeEngines, ["google"]);
+  assert.equal(choice.current, "google");
+
+  // 恢复到只剩默认项时存储为 null（跟随默认）
+  choice.toggleEngine("microsoft");
+  choice.toggleEngine("google");
+  assert.deepEqual(choice.activeEngines, ["microsoft"]);
+  assert.equal(persisted.at(-1), null);
 });

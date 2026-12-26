@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pdf_fonts 将阅读字体写入打印页。pdf_text 校对系统字体的文字映射。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
- * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
+ * [OUTPUT]: 将表格 CSV 写入下载目录。export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -163,6 +163,38 @@ pub fn save_annotated_pdf_to_downloads(payload: &Value) -> Result<Value> {
         &downloads,
         &sanitize_pdf_filename(title),
         "pdf",
+    )?;
+    Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len() }))
+}
+
+pub fn save_csv_to_downloads(payload: &Value) -> Result<Value> {
+    let raw_name = payload
+        .get("filename")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("sip-table");
+    let stem = raw_name
+        .strip_suffix(".csv")
+        .or_else(|| raw_name.strip_suffix(".CSV"))
+        .unwrap_or(raw_name);
+    let csv = payload
+        .get("csv")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| anyhow!("CSV 内容为空"))?;
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
+    // Prepend UTF-8 BOM so Excel/Numbers opens CJK cells cleanly
+    let mut bytes = Vec::with_capacity(3 + csv.len());
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(csv.as_bytes());
+    let dest = crate::desktop_files::save_named(
+        bytes.as_slice(),
+        &downloads,
+        &sanitize_pdf_filename(stem),
+        "csv",
     )?;
     Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len() }))
 }

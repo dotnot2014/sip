@@ -74,6 +74,7 @@ import {
   socialFeeds,
   socialPlatformFilter,
   streamError,
+  streamErrorRetryRemote,
   streamFilter,
   setStreamFilterFromUser,
   streamLoading,
@@ -2501,13 +2502,17 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 size="xs"
                 variant="secondary"
                 icon={RefreshCw}
-                onPress={() => void loadCurrentStream(false)}
+                loading={streamLoading}
+                onPress={() => void loadCurrentStream(streamErrorRetryRemote())}
               />
               <SipButton
                 label="关闭"
                 size="xs"
                 variant="ghost"
-                onPress={() => streamError.set(null)}
+                onPress={() => {
+                  streamError.set(null);
+                  streamErrorRetryRemote.set(false);
+                }}
               />
             </View>
           </View>

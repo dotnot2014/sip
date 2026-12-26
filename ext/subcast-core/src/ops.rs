@@ -3129,6 +3129,7 @@ pub async fn llm_chat_with_images(
                 model: Some(provider.model.as_str()).filter(|m| !m.is_empty() && *m != "default"),
                 effort: cli_effort,
                 json: json_mode.unwrap_or(false),
+                quick: quick.unwrap_or(false),
             },
             cancel.clone(),
             |d| {
@@ -3150,7 +3151,7 @@ pub async fn llm_chat_with_images(
         let mode = explicit_mode
             .or(provider_effort)
             .unwrap_or_else(|| if quick.unwrap_or(false) { "off" } else { "auto" });
-        llm::chat_with_images(
+        llm::chat_with_images_ext(
             provider,
             images,
             system,
@@ -3165,6 +3166,13 @@ pub async fn llm_chat_with_images(
                     delta: d.to_string(),
                 });
             },
+            |t| {
+                sink.emit(ProgressEvent::LlmThinkingDelta {
+                    request_id: rid.clone(),
+                    delta: t.to_string(),
+                });
+            },
+            |_cache_read, _prompt_total| {},
         )
         .await
     }

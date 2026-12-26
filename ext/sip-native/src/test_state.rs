@@ -44,6 +44,7 @@ pub(crate) fn make_test_state(dir: &Path) -> SipState {
         stream_rank_order: Mutex::new(std::collections::VecDeque::new()),
         stream_profile_cache: Mutex::new(None),
         media_titles: Default::default(),
+        rearview: Arc::new(crate::rearview::RearviewLedger::new(dir)),
         data_dir: dir.to_path_buf(),
     }
 }

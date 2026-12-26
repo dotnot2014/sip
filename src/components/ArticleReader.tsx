@@ -1,16 +1,18 @@
 /**
- * [INPUT]: wantsDerivedImage 识别读图后创作。输入框用当前会话标识隔离听写。companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 问答仅在打开或切换内容时回到底部。从助理或扩展回看时，定位当前正文中的原句。文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏采用极淡 `bg-sip-companion` 底色（与音视频、电子书伴读栏统一）并保持方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [INPUT]: SavedBookmark 仅在当前条目收到收藏回执后播放。sipWorkspaceMotion 响应专注与换栏。knowledge 按当前来源提供划线。wantsDerivedImage 识别读图后创作。输入框用当前会话标识隔离听写。companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。从助理或扩展回看时，定位当前正文中的原句。文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏采用极淡 `bg-sip-companion` 底色（与音视频、电子书伴读栏统一）并保持方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，问答选区浮条复用 `createAiAnswerSelectionState` 防止点击失焦误销毁，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { SavedBookmark } from "./ActionMotion";
+import { highlightsForSource } from "../store/knowledge";
 import { formatGlobalShortcutLabel, resolveReadingFocusShortcut } from "../utils/globalShortcuts";
 import { desktopFiles } from "../utils/desktopFiles";
 import { createReadingPosition, ReadingProgress } from "./ReadingProgress";
 import { readingProgressMode } from "../store/readingProgress";
 import { ArticleHeading, ArticleEnd } from "./ArticleFlow";
 import { noteReadingPosition } from "../store/navigation";
-import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
+import { sipWorkspaceMotion, sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { Popup, popupAnchor } from "./Popup";
 import {
   AudioPlayer,
@@ -18,8 +20,6 @@ import {
   cleanup,
   Clipboard,
   computed,
-  createMotion,
-  Easing,
   effect,
   Image,
   type InputRef,
@@ -101,7 +101,6 @@ import {
   fulltextLoadingArticleId,
   hasAiReady,
   articleSequence,
-  highlights,
   hydrateArticleFulltext,
   INSPECTOR_DEFAULT_WIDTH,
   INSPECTOR_MIN_WIDTH,
@@ -232,6 +231,7 @@ import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
+  createAiAnswerSelectionState,
   AiChatFindBar,
   AiComposerQueueTray,
   AiFollowUpChips,
@@ -300,7 +300,6 @@ import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
 import {
   ArrowLeftRight,
   ChevronRight,
-  Bookmark,
   BookMarked,
   Check,
   CheckCircle2,
@@ -380,32 +379,16 @@ export function ArticleReader(props: {
     const id = activeArticle()?.id;
     if (id) void hydrateSipUiStates("article", id);
   });
-  const workspaceMotion = createMotion();
+  const workspaceMotion = sipWorkspaceMotion();
   let prevFocusedState = Boolean(props.focused);
   effect(() => {
-    const nextFocused = Boolean(props.focused);
-    if (nextFocused === prevFocusedState) return;
-    prevFocusedState = nextFocused;
-    if (nextFocused) {
-      void workspaceMotion.play({
-        keyframes: { opacity: [0.82, 1], scale: [0.988, 1] },
-        duration: 230,
-        easing: Easing.out(Easing.cubic),
-      });
-    } else {
-      void workspaceMotion.play({
-        keyframes: { opacity: [0.85, 1], scale: [1.006, 1] },
-        duration: 190,
-        easing: Easing.out(Easing.cubic),
-      });
-    }
+    const focused = Boolean(props.focused);
+    if (focused === prevFocusedState) return;
+    prevFocusedState = focused;
+    workspaceMotion.play(focused ? "enter" : "leave");
   });
   function playSwapMotion() {
-    void workspaceMotion.play({
-      keyframes: { opacity: [0.76, 1] },
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-    });
+    workspaceMotion.play("swap");
   }
   const workspaceWidth = signal(0);
   const readerWidth = signal(0);
@@ -487,7 +470,7 @@ export function ArticleReader(props: {
   const articlePastedBlocks = signal<PastedTextBlock[]>([]);
   const articleComposerFocused = signal(false);
   const articleDismissedContinueKey = signal<string | null>(null);
-  const articleAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const articleAnswerSelection = createAiAnswerSelectionState();
   const articleFindOpen = signal(false);
   const articleFindQuery = signal("");
   const articleFindIdx = signal(0);
@@ -583,7 +566,7 @@ export function ArticleReader(props: {
     articleAttachedQuote.set(null);
     articlePastedBlocks.set([]);
     articleDismissedContinueKey.set(null);
-    articleAnswerSelection.set(null);
+    articleAnswerSelection.dismiss();
     articleFindOpen.set(false);
     articleFindQuery.set("");
   });
@@ -1256,7 +1239,7 @@ export function ArticleReader(props: {
   const articleHighlights = computed(() => {
     const art = activeArticle();
     if (!art) return [];
-    return highlights().filter((h) => h.sourceId === art.id && !isDocNoteHighlight(h));
+    return highlightsForSource(art.id).filter(h => !isDocNoteHighlight(h));
   });
 
   const articleNoteCount = computed(
@@ -1827,8 +1810,8 @@ export function ArticleReader(props: {
       lastEscArticleMs = t;
       if (articleFindOpen()) {
         articleFindOpen.set(false);
-      } else if (articleAnswerSelection()) {
-        articleAnswerSelection.set(null);
+      } else if (articleAnswerSelection.selection()) {
+        articleAnswerSelection.dismiss();
       } else if (articleNoteSelection.active() && !articleNoteSelection.savingMode()) {
         articleNoteSelection.exit();
       }
@@ -2114,7 +2097,7 @@ export function ArticleReader(props: {
       const aid = activeArticle()?.id ?? "";
       if (aid) articleDraftStore.clear(aid);
     }
-    articleAnswerSelection.set(null);
+    articleAnswerSelection.dismiss();
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       const promptText = vidIntent.mode === "direct" ? vidIntent.prompt : q;
@@ -2124,8 +2107,8 @@ export function ArticleReader(props: {
     const intent = detectImageIntent(q);
     const explicitImageRequest =
       aiChatMode() === "draw" ||
-      Boolean(parseImageCommand(q)) ||
-      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+      intent.mode === "direct" ||
+      Boolean(parseImageCommand(q));
     const art = activeArticle();
     const hasPictures = Boolean(
       socialMeta()?.images.length || socialMeta()?.quoted?.images.length ||
@@ -2202,16 +2185,6 @@ export function ArticleReader(props: {
       aiQuestion.set(target.content);
       articleComposerInputRef?.focus();
     }
-  }
-
-  function handleArticleAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
-    if (e.dragging) return;
-    const text = (e.text || "").trim();
-    if (text.length < 2 || !e.pageBounds) {
-      articleAnswerSelection.set(null);
-      return;
-    }
-    articleAnswerSelection.set({ text, pageBounds: e.pageBounds });
   }
 
   function saveArticleSnippetAsNote(snippet: string) {
@@ -2961,15 +2934,7 @@ export function ArticleReader(props: {
                 style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
                 class="items-center justify-center rounded-md hover:bg-accent"
               >
-                <Ico
-                  icon={Bookmark}
-                  size={15}
-                  class={
-                    art().isBookmarked
-                      ? SIP_ACCENT.text
-                      : "text-muted-foreground"
-                  }
-                />
+                <SavedBookmark kind="articles" item={() => art().id} active={() => art().isBookmarked}/>
               </View>
 
               {/* X Bookmark Dedicated Quick Delete / Unbookmark Button */}
@@ -5014,7 +4979,7 @@ export function ArticleReader(props: {
                                   onEditVideo={runArticleVideoGen}
                                   onOpenImageRedraw={openArticleImageRedraw}
                                   onImageToVideo={handleArticleImageToVideo}
-                                  onSelectionChange={handleArticleAnswerSelection}
+                                  onSelectionChange={articleAnswerSelection.onSelectionChange}
                                   onImagePress={({ image }) =>
                                     openMarkdownImageLightbox(
                                       turn().content,
@@ -5099,6 +5064,12 @@ export function ArticleReader(props: {
                           >
                             <AiUserMessageBubble
                               content={() => turn().content}
+                              onReuse={(text) => {
+                                aiQuestion.set(text);
+                                articleComposerInputRef?.focus();
+                              }}
+                              onRetry={(text) => void submitAiQuestion(text)}
+                              retryDisabled={isThisArticleChatBusy}
                               fontSize={() => companionPrefs().chatFontSize}
                               lineHeight={() =>
                                 Math.round(
@@ -5271,13 +5242,12 @@ export function ArticleReader(props: {
                   onPress={() => articleChatScroll.jumpToBottom(true)}
                 />
                 <AiAnswerSelectionPill
-                  selection={() => articleAnswerSelection()}
+                  state={articleAnswerSelection}
                   onQuoteAsk={(text) => {
                     articleAttachedQuote.set(text);
                     articleComposerInputRef?.focus();
                   }}
                   onSaveNote={(text) => saveArticleSnippetAsNote(text)}
-                  onDismiss={() => articleAnswerSelection.set(null)}
                 />
                 </View>
 

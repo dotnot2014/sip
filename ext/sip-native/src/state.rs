@@ -68,6 +68,7 @@ pub struct SipState {
     pub stream_rank_sessions: Mutex<HashMap<String, StreamRankSession>>,
     pub stream_rank_order: Mutex<VecDeque<String>>,
     pub stream_profile_cache: Mutex<Option<(i64, Arc<crate::stream_ranker::StreamProfile>)>>,
+    pub rearview: Arc<crate::rearview::RearviewLedger>,
     pub data_dir: PathBuf,
 }
 
@@ -282,6 +283,7 @@ impl SipState {
                     stream_rank_order: Mutex::new(VecDeque::new()),
                     stream_profile_cache: Mutex::new(None),
                     media_titles: Default::default(),
+                    rearview: Arc::new(crate::rearview::RearviewLedger::new(&data_dir)),
                     data_dir,
                 });
                 let hook_state = Arc::clone(&arc);
@@ -924,6 +926,18 @@ impl ProgressSink for LlmStreamSink {
                     .entry(key.clone())
                     .or_default()
                     .push_str(&delta);
+            }
+            ProgressEvent::LlmThinkingDelta { delta, .. } if !delta.is_empty() => {
+                let has_text = self
+                    .streams
+                    .lock()
+                    .get(key)
+                    .is_some_and(|s| !s.is_empty());
+                if !has_text {
+                    self.statuses
+                        .lock()
+                        .insert(key.clone(), "思考中…".to_string());
+                }
             }
             ProgressEvent::Info { stage, message, .. } => {
                 if stage == "queued" && !message.is_empty() {

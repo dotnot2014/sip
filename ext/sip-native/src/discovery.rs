@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on assets/independent-blogs.json.gz, assets/bestblogs-wechat.json, assets/qiaomu-source-descriptions.json, subcast_core::picks, serde
  * [OUTPUT]: 统一检索精选源、公众号、独立博客和节目。返回当前页和匹配总数。
- * [POS]: 桌面端按匹配偏移翻页。命令行与 MCP 复用首屏入口。保留旧公众号地址迁移。
+ * [POS]: 桌面端按匹配偏移翻页。命令行与 MCP 复用首屏入口。新公众号只接受主动订阅。旧地址迁移保持原范围。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use once_cell::sync::Lazy;
@@ -134,6 +134,8 @@ static QIAOMU_SOURCE_DESCRIPTIONS: Lazy<std::collections::HashMap<String, String
 struct BestBlogsWechatRow {
     name: String,
     url: String,
+    #[serde(default, rename = "skipLegacyMigration")]
+    skip_legacy_migration: bool,
     #[serde(default)]
     description: String,
 }
@@ -167,7 +169,7 @@ fn norm_wechat_name(s: &str) -> String {
         .collect()
 }
 
-pub fn lookup_bestblogs_wechat_by_name(name: &str) -> Option<(String, String)> {
+fn wechat_by_name(name: &str) -> Option<&'static BestBlogsWechatRow> {
     let target = norm_wechat_name(name);
     if target.is_empty() {
         return None;
@@ -175,7 +177,10 @@ pub fn lookup_bestblogs_wechat_by_name(name: &str) -> Option<(String, String)> {
     BESTBLOGS_WECHAT
         .iter()
         .find(|row| norm_wechat_name(&row.name) == target)
-        .map(|row| (row.name.clone(), row.url.clone()))
+}
+
+pub fn lookup_bestblogs_wechat_by_name(name: &str) -> Option<(String, String)> {
+    wechat_by_name(name).map(|row| (row.name.clone(), row.url.clone()))
 }
 
 const LEGACY_T5T6_WECHAT_NAMES: &[(&str, &str)] = &[
@@ -197,7 +202,10 @@ pub fn lookup_bestblogs_wechat_for_legacy_t5t6(url: &str, title: &str) -> Option
             }
         }
     }
-    lookup_bestblogs_wechat_by_name(title)
+    // 旧订阅的自定义标题可能与新增公众号同名，不能据此更换地址。
+    wechat_by_name(title)
+        .filter(|row| !row.skip_legacy_migration)
+        .map(|row| (row.name.clone(), row.url.clone()))
 }
 
 pub fn wechat_rss() -> Vec<DiscoveryItem> {
@@ -412,6 +420,30 @@ mod tests {
         )
         .expect("should match 笔记侠 by title");
         assert!(url_by_title.starts_with("https://wechat2rss.bestblogs.dev/feed/"));
+    }
+
+    #[test]
+    fn new_wechat_sources_are_opt_in_even_for_matching_legacy_titles() {
+        let legacy = "https://rss.t5t6.com/weread/MP_WXS_9999999999.xml";
+        for name in ["京东零售技术", "深焦DeepFocus", "Android 开发者"] {
+            assert!(lookup_bestblogs_wechat_by_name(name).is_some());
+            assert!(lookup_bestblogs_wechat_for_legacy_t5t6(legacy, name).is_none());
+        }
+    }
+
+    #[test]
+    fn optional_sources_are_searchable_in_their_own_collections() {
+        for (group, query, kind) in [
+            ("blogs", "BestBlogs AI 早报", "rss"),
+            ("blogs", "Obsidian Blog", "rss"),
+            ("wechat", "京东零售技术", "rss"),
+            ("media", "Fresh Air", "media"),
+            ("media", "GitHub", "media"),
+        ] {
+            let (items, _) = query_discovery(group, query, 80);
+            assert!(items.iter().any(|item| item.name == query
+                && item.url.starts_with("https://") && item.kind == kind), "{query}");
+        }
     }
 
     #[test]

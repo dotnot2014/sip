@@ -9,7 +9,7 @@ import { Clipboard, computed, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify } from "../store/appStore";
 import { resolvedUiLocale, t } from "../utils/i18n";
-import type { DiagnosticsReport, McpStatusPayload } from "../types";
+import type { DiagnosticsReport, McpStatusPayload, RearviewEntry, RearviewStats } from "../types";
 import { Copy } from "./Icons";
 import { SipButton } from "./SipButton";
 
@@ -87,7 +87,11 @@ export function SettingsBrainMcpSection(){
   const previewCount=3;
   const advanced=signal(false), testing=signal(false), status=signal("");
   const diagnosing=signal(false), diagReport=signal<DiagnosticsReport|null>(null), diagError=signal("");
+  const rearviewStats=signal<RearviewStats|null>(null);
+  const rearviewRecent=signal<RearviewEntry[]>([]);
+  const freezing=signal(false), freezeStatus=signal("");
   void sipApi.getMcpStatus().then(res=>info.set(res)).catch(()=>status.set("未能读取连接信息，请重新打开 Sip。"));
+  void sipApi.getRearview(5).then(res=>{rearviewStats.set(res.stats);rearviewRecent.set(res.recent);}).catch(()=>{});
   async function copy(value:string){
     try {
       if(await Clipboard.write({text:value})==="failed")throw new Error();
@@ -116,10 +120,28 @@ export function SettingsBrainMcpSection(){
     try {
       const res=await sipApi.runDiagnostics();
       diagReport.set(res);
+      if(res.rearviewStats)rearviewStats.set(res.rearviewStats);
+      if(res.rearviewRecent)rearviewRecent.set(res.rearviewRecent.slice(-5));
     }catch(e){
       diagError.set("诊断失败："+String(e));
     }finally{
       diagnosing.set(false);
+    }
+  }
+  async function exportRearviewSnapshot(){
+    if(freezing())return;
+    freezing.set(true);
+    freezeStatus.set("");
+    try {
+      const snap=await sipApi.freezeRearview(100);
+      rearviewStats.set(snap.stats);
+      await Clipboard.write({text:snap.snapshotText});
+      freezeStatus.set(`已复制脱敏快照（${snap.count} 条）并保存至本机。`);
+      notify("已导出并复制 Rearview 脱敏足迹快照");
+    }catch(e){
+      freezeStatus.set("导出失败："+String(e));
+    }finally{
+      freezing.set(false);
     }
   }
   return <View class="gap-4">
@@ -199,6 +221,33 @@ export function SettingsBrainMcpSection(){
           }</Each>
         </View>
       </If>
+      <View class="gap-2 border-t border-border pt-3">
+        <View class="flex-row items-center justify-between gap-3">
+          <View class="flex-1 gap-0.5">
+            <Text class="text-[12px] font-medium text-foreground">本地足迹账本（Rearview）</Text>
+            <Text class={hint}>
+              {() => {
+                const st = rearviewStats();
+                if (!st) return "封闭词表与分钟级 UTC 时间戳，零隐私正文，零自动上传。";
+                return `共 ${st.total} 条 · ✓ ${st.ok} · ! ${st.fail} · ? ${st.unknown}（零自动上传）`;
+              }}
+            </Text>
+          </View>
+          <SipButton testID="sip-rearview-freeze" size="xs" variant="secondary" label="导出脱敏快照" loading={freezing} onPress={exportRearviewSnapshot}/>
+        </View>
+        <If when={!!freezeStatus()}>
+          <Text class={hint}>{freezeStatus()}</Text>
+        </If>
+        <If when={rearviewRecent().length > 0} else={<Text class={hint}>暂无足迹记录；运行自检、刷新订阅或调用 MCP 后自动记录匿名路点。</Text>}>
+          <View selectable class="rounded-xl bg-muted/60 px-3 py-2 gap-1">
+            <Each of={rearviewRecent()}>{entry =>
+              <Text class="font-mono text-[11px] leading-[16px] text-foreground/85">
+                {`${entry().ts}  ${entry().id}  ${entry().chain} ${entry().receipt}`}
+              </Text>
+            }</Each>
+          </View>
+        </If>
+      </View>
     </View>
     <If when={prompts().length > 0}>
     <View class={card}>

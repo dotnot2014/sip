@@ -1203,6 +1203,135 @@ pub(crate) fn backfill_clip_media(
     Ok(())
 }
 
+// 后台媒体本地化完成后，仅原子替换匹配的远程 video/cover/图片地址，保留读者手改正文与托管划线块。
+pub(crate) fn patch_clip_localized_media(
+    path: &Path,
+    expected_source_url: &str,
+    body_replacements: &[(String, String)],
+    local_video: Option<&str>,
+    local_cover: Option<&str>,
+) -> Result<bool> {
+    let _write = CLIP_WRITE.lock();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Ok(false);
+    };
+    let (Some(yaml), _) = split_frontmatter(&raw) else {
+        return Ok(false);
+    };
+    let fm = parse_frontmatter(yaml);
+    let Some(source) = fm.source_url else {
+        return Ok(false);
+    };
+    if crate::knowledge::normalize_match_url(&source)
+        != crate::knowledge::normalize_match_url(expected_source_url)
+    {
+        return Ok(false);
+    }
+
+    let newline = if raw.starts_with("---\r\n") || raw.starts_with("\u{feff}---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let fm_start = match raw.find('\n') {
+        Some(i) => i + 1,
+        None => return Ok(false),
+    };
+    let fm_end = fm_start + yaml.len();
+    let yaml_slice = &raw[fm_start..fm_end];
+    let rest_slice = &raw[fm_end..];
+
+    let is_remote = |s: &str| {
+        let t = s.trim().trim_matches(['"', '\'']);
+        t.starts_with("http://") || t.starts_with("https://")
+    };
+
+    let mut updated_yaml_lines: Vec<String> = Vec::new();
+    let mut saw_video = false;
+    let mut saw_cover = false;
+    let mut yaml_changed = false;
+    for line in yaml_slice.split('\n') {
+        let clean_line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(val) = clean_line.strip_prefix("video:") {
+            saw_video = true;
+            if let Some(lv) = local_video {
+                if is_remote(val) {
+                    updated_yaml_lines.push(format!("video: {}", serde_json::to_string(lv)?));
+                    yaml_changed = true;
+                    continue;
+                }
+            }
+        } else if let Some(val) = clean_line.strip_prefix("video_url:") {
+            saw_video = true;
+            if let Some(lv) = local_video {
+                if is_remote(val) {
+                    updated_yaml_lines.push(format!("video: {}", serde_json::to_string(lv)?));
+                    yaml_changed = true;
+                    continue;
+                }
+            }
+        } else if let Some(val) = clean_line.strip_prefix("cover:") {
+            saw_cover = true;
+            if let Some(lc) = local_cover {
+                if is_remote(val) {
+                    updated_yaml_lines.push(format!("cover: {}", serde_json::to_string(lc)?));
+                    yaml_changed = true;
+                    continue;
+                }
+            }
+        }
+        updated_yaml_lines.push(clean_line.to_string());
+    }
+
+    let mut new_yaml = updated_yaml_lines.join(newline);
+    if !saw_video {
+        if let Some(lv) = local_video {
+            if !new_yaml.is_empty() && !new_yaml.ends_with('\n') {
+                new_yaml.push_str(newline);
+            }
+            new_yaml.push_str(&format!("video: {}{newline}", serde_json::to_string(lv)?));
+            yaml_changed = true;
+        }
+    }
+    if !saw_cover {
+        if let Some(lc) = local_cover {
+            if !new_yaml.is_empty() && !new_yaml.ends_with('\n') {
+                new_yaml.push_str(newline);
+            }
+            new_yaml.push_str(&format!("cover: {}{newline}", serde_json::to_string(lc)?));
+            yaml_changed = true;
+        }
+    }
+
+    let mut new_rest = rest_slice.to_string();
+    let mut body_changed = false;
+    for (remote_url, local_rel) in body_replacements {
+        if remote_url.is_empty() || local_rel.is_empty() {
+            continue;
+        }
+        let needle = format!("]({remote_url})");
+        if new_rest.contains(&needle) {
+            let replacement = format!("]({local_rel})");
+            new_rest = new_rest.replace(&needle, &replacement);
+            body_changed = true;
+        }
+    }
+
+    if !yaml_changed && !body_changed {
+        return Ok(false);
+    }
+
+    let mut updated = String::with_capacity(raw.len() + 64);
+    updated.push_str(&raw[..fm_start]);
+    updated.push_str(&new_yaml);
+    updated.push_str(&new_rest);
+    if updated == raw {
+        return Ok(false);
+    }
+    atomic_write_text(path, &updated)?;
+    Ok(true)
+}
+
 fn atomic_write_text(path: &Path, content: &str) -> Result<()> {
     let parent = path
         .parent()
@@ -1509,6 +1638,52 @@ mod tests {
             fm2.video.as_deref(),
             Some("https://video.twimg.com/ext_tw_video/1/vid/avc1/1280x720/a.mp4")
         );
+    }
+
+    #[test]
+    fn patch_clip_localized_media_replaces_remote_only_and_checks_source() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("tweet.md");
+        let raw = "---\ntitle: \"Demo\"\nsource: \"https://x.com/vista8/status/123\"\ncover: \"https://pbs.twimg.com/thumb.jpg\"\nvideo: \"https://video.twimg.com/demo.mp4\"\n---\n\n正文 ![](https://pbs.twimg.com/media/abc.jpg)\n\n用户手写笔记保留。\n";
+        std::fs::write(&path, raw)?;
+
+        // Mismatched source must refuse to touch the file
+        let skipped = patch_clip_localized_media(
+            &path,
+            "https://x.com/other/status/999",
+            &[("https://pbs.twimg.com/media/abc.jpg".into(), "assets/clip-1/img-01.jpg".into())],
+            Some("assets/clip-1/video-01.mp4"),
+            Some("assets/clip-1/cover.jpg"),
+        )?;
+        assert!(!skipped);
+        assert_eq!(std::fs::read_to_string(&path)?, raw);
+
+        // Matching source replaces remote video, cover, and body image while keeping prose
+        let patched = patch_clip_localized_media(
+            &path,
+            "https://x.com/vista8/status/123",
+            &[("https://pbs.twimg.com/media/abc.jpg".into(), "assets/clip-1/img-01.jpg".into())],
+            Some("assets/clip-1/video-01.mp4"),
+            Some("assets/clip-1/cover.jpg"),
+        )?;
+        assert!(patched);
+        let after = std::fs::read_to_string(&path)?;
+        assert!(after.contains("video: \"assets/clip-1/video-01.mp4\""), "{after}");
+        assert!(after.contains("cover: \"assets/clip-1/cover.jpg\""), "{after}");
+        assert!(after.contains("![](assets/clip-1/img-01.jpg)"), "{after}");
+        assert!(after.contains("用户手写笔记保留。"), "{after}");
+
+        // Already-localized relative video/cover must never be overwritten
+        let second = patch_clip_localized_media(
+            &path,
+            "https://x.com/vista8/status/123",
+            &[],
+            Some("assets/clip-2/video-99.mp4"),
+            Some("assets/clip-2/cover.png"),
+        )?;
+        assert!(!second);
+        assert!(std::fs::read_to_string(&path)?.contains("assets/clip-1/video-01.mp4"));
+        Ok(())
     }
 
     #[test]

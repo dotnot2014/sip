@@ -1,19 +1,20 @@
 /**
- * [INPUT]: PinterestSearch 在站内网页展示图片。DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
+ * [INPUT]: discoverSearch 按原顺序索引 RSS 和节目订阅地址。PinterestSearch 在站内网页展示图片。DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
  * [OUTPUT]: Pinterest 范围联动图库、画板与站内搜图。精读返回复用原搜索结果和滚动位置。按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, computed, effect, Image, List, Picker, Scroll, type ScrollRef, signal, Text, View } from "nsh";
+import { indexSubscriptions, normDiscoverUrl as normUrl, matchQiaomuSources } from "../utils/discoverSearch";
+import { cleanup, computed, effect, Image, List, Picker, Scroll, type ScrollRef, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
   type DiscoverReturnState,
   activeTasks,
-  feedFolders,
-  folderParents,
+  exportOpmlToFile,
   importLocalMediaViaPicker,
+  importOpmlContent,
   mediaShows,
   notify,
   openSettingsPage,
@@ -130,10 +131,6 @@ function matchesMediaTopic(p: DiscoveryItem, topic: MediaTopic): boolean {
     case "人文": return p.tags.some(tag => /人文|哲学/.test(tag));
     default: return p.tags.some(tag => tag.includes(topic));
   }
-}
-
-function normUrl(u: string): string {
-  return u.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
 
 function dividerIcon(div: string): string {
@@ -956,24 +953,33 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const matchingQiaomuSources = computed<QiaomuSource[]>(() => {
     const q = trimmedQuery().toLowerCase();
     if (!q || isPastedLink()) return [];
-    return qiaomuSources()
-      .filter((s) =>
-        `${s.name} ${s.divider} ${s.description ?? ""} ${s.category}`.toLowerCase().includes(q),
-      )
-      .slice(0, 12);
+    return matchQiaomuSources(qiaomuSources(), q, "discover", 12);
+  });
+
+  const catalog = computed(() => {
+    const groups = new Map<string, QiaomuSource[]>();
+    const counts = new Map<string, number>();
+    const all = qiaomuSources();
+    let subscribed = 0;
+    for (const source of all) {
+      const key = source.divider;
+      const items = groups.get(key);
+      if (items) items.push(source);
+      else groups.set(key, [source]);
+      if (source.subscribed !== false) {
+        subscribed++;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    groups.set("全部", all);
+    counts.set("全部", subscribed);
+    return { groups, counts };
   });
 
   const filteredQiaomuBrowse = computed<QiaomuSource[]>(() => {
-    const div = qiaomuDivider();
+    const list = catalog().groups.get(qiaomuDivider()) ?? [];
     const q = qiaomuLocalQuery().trim().toLowerCase();
-    const list = qiaomuSources().filter((s) => (div === "全部" ? true : s.divider === div));
-    return q
-      ? list.filter((s) =>
-          `${s.name} ${s.originalName ?? ""} ${s.divider} ${s.description ?? ""} ${s.category}`
-            .toLowerCase()
-            .includes(q),
-        )
-      : list;
+    return q ? matchQiaomuSources(list, q, "browse") : list;
   });
 
   const filteredMediaPicks = computed<DiscoveryItem[]>(() => {
@@ -987,15 +993,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const qiaomuBrowseRows = computed(() => chunkRows(filteredQiaomuBrowse(), 2));
   const blogRows = computed(() => chunkRows(blogItems(), 2));
 
-  function isMediaSubscribed(feedUrl: string): boolean {
-    const k = normUrl(feedUrl);
-    return mediaShows().some((s) => normUrl(s.feedUrl) === k);
-  }
-
-  function isRssSubscribed(url: string): boolean {
-    const k = normUrl(url);
-    return personalFeeds().some((f) => normUrl(f.url) === k);
-  }
+  // 发现卡片只匹配订阅地址。节目主页仍由全局搜索单独识别。
+  const showsByUrl = computed(() => indexSubscriptions(mediaShows(), s => s.feedUrl));
+  const feedsByUrl = computed(() => indexSubscriptions(personalFeeds(), f => f.url));
+  const isMediaSubscribed = (url: string) => showsByUrl().has(normUrl(url));
+  const isRssSubscribed = (url: string) => feedsByUrl().has(normUrl(url));
 
   async function handleQuickSubscribe(
     url: string,
@@ -1116,13 +1118,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (!xml || opmlBusy()) return;
     opmlBusy.set(true);
     try {
-      const res = await sipApi.importOpml(xml);
-      personalFeeds.set(res.personalFeeds);
-      if (res.folders) feedFolders.set(res.folders);
-      if (res.folderParents) folderParents.set(res.folderParents);
+      await importOpmlContent(xml);
       opmlText.set("");
       opmlOpen.set(false);
-      notify(`已导入 ${res.added} 个新 RSS 订阅`);
     } catch (e) {
       notify(`导入失败：${String(e)}`, "error");
     } finally {
@@ -1131,13 +1129,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   }
 
   async function handleExportOpml() {
-    try {
-      const { xml } = await sipApi.exportOpml();
-      await Clipboard.write({ text: xml });
-      notify("已导出订阅列表到剪贴板");
-    } catch (e) {
-      notify(`导出失败：${String(e)}`, "error");
-    }
+    await exportOpmlToFile();
   }
 
   function QiaomuSourceCard(p: { src: QiaomuSource }) {
@@ -1201,7 +1193,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
           void handleQuickSubscribe(props.item.url, "rss", props.item.name, props.item.subtitle)
         }
         onOpenSubscribed={() => {
-          const feed = personalFeeds().find((f) => normUrl(f.url) === normUrl(props.item.url));
+          const feed = feedsByUrl().get(normUrl(props.item.url));
           if (feed) {
             void selectChannel({
               mode: feed.feedKind === "social" ? "social" : "personal",
@@ -1260,11 +1252,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         }
         onOpenSubscribed={() => {
           if (isBili) {
-            const sub = mediaShows().find((s) => normUrl(s.feedUrl) === normUrl(props.p.inputUrl));
+            const sub = showsByUrl().get(normUrl(props.p.inputUrl));
             if (sub) void selectChannel({ mode: "media", showId: sub.id, label: sub.title });
             return;
           }
-          const feed = personalFeeds().find((f) => normUrl(f.url) === normUrl(props.p.inputUrl));
+          const feed = feedsByUrl().get(normUrl(props.p.inputUrl));
           if (feed) void selectChannel({ mode: "social", feedId: feed.id, label: feed.title });
         }}
       />
@@ -1363,7 +1355,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
           >
             <View
               onPress={() => {
-                const sub = mediaShows().find((s) => normUrl(s.feedUrl) === normUrl(props.feedUrl));
+                const sub = showsByUrl().get(normUrl(props.feedUrl));
                 if (sub) void selectChannel({ mode: "media", showId: sub.id, label: sub.title });
               }}
               role="button"
@@ -1497,7 +1489,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
               minWidth={66}
               label="已订阅"
               onPress={() => {
-                const sub = mediaShows().find((s) => normUrl(s.feedUrl) === normUrl(props.r.feedUrl));
+                const sub = showsByUrl().get(normUrl(props.r.feedUrl));
                 if (sub) void selectChannel({ mode: "media", showId: sub.id, label: sub.title });
               }}
             />
@@ -1850,12 +1842,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                         ]}
                       >
                         {(col) => {
-                          const totalCount = () =>
-                            qiaomuSources().filter((s) => s.divider === col().div).length;
-                          const subCount = () =>
-                            qiaomuSources().filter(
-                              (s) => s.divider === col().div && s.subscribed !== false,
-                            ).length;
+                          const totalCount = () => catalog().groups.get(col().div)?.length ?? 0;
+                          const subCount = () => catalog().counts.get(col().div) ?? 0;
                           return (
                             <View
                               testID={`discover-qiaomu-col-${col().div}`}
@@ -2099,20 +2087,20 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       <View class="rounded-xl border border-border bg-sidebar p-3 flex-col gap-2">
                         <View class="flex-row items-center justify-between gap-2">
                           <Text class="text-[12px] text-muted-foreground">
-                            选择 OPML 文件或粘贴备份 XML 批量导入
+                            选择 OPML / 链接列表文件，或直接粘贴内容批量导入
                           </Text>
                           <View class="flex-row items-center gap-1.5">
                             <SipButton
                               size="xs"
                               variant="primary"
                               icon={FolderOpen}
-                              label="选择 OPML 文件…"
+                              label="选择文件…"
                               loading={opmlBusy}
                               onPress={async () => {
                                 const picked = await Picker.pickFiles({
                                   multiple: false,
                                   maxSize: 10 * 1024 * 1024,
-                                  filters: [{ name: "OPML 订阅文件", extensions: ["opml", "xml"] }],
+                                  filters: [{ name: "OPML / 订阅列表", extensions: ["opml", "xml", "txt"] }],
                                 }).catch(() => []);
                                 const first = picked[0];
                                 if (!first || first.status !== "read" || !first.file) return;
@@ -2124,7 +2112,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                               size="xs"
                               variant="secondary"
                               icon={Download}
-                              label="复制备份"
+                              label="导出 OPML"
                               onPress={() => void handleExportOpml()}
                             />
                           </View>
@@ -2135,7 +2123,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                               value={opmlText()}
                               multiline
                               style={{ minHeight: 56 }}
-                              placeholder="或粘贴 OPML 订阅备份内容…"
+                              placeholder="或粘贴 OPML 内容 / 每行一个订阅链接…"
                               onChange={(e) => opmlText.set(e.value)}
                               class="w-full text-[12px] text-foreground"
                             />
@@ -2313,11 +2301,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       <Each of={[...QIAOMU_DIVIDERS]}>
                         {(div) => {
                           const on = () => qiaomuDivider() === div();
-                          const divList = () =>
-                            div() === "全部"
-                              ? qiaomuSources()
-                              : qiaomuSources().filter((s) => s.divider === div());
-                          const subLen = () => divList().filter((s) => s.subscribed !== false).length;
+                          const divCount = () => catalog().groups.get(div())?.length ?? 0;
+                          const subLen = () => catalog().counts.get(div()) ?? 0;
                           return (
                             <View
                               onPress={() => qiaomuDivider.set(div())}
@@ -2336,8 +2321,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                                     : "text-[12px] text-muted-foreground"
                                 }
                               >
-                                {divList().length > 0
-                                  ? `${div()} (${subLen()}/${divList().length})`
+                                {divCount() > 0
+                                  ? `${div()} (${subLen()}/${divCount()})`
                                   : div()}
                               </Text>
                             </View>

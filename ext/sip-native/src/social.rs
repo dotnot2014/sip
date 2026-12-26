@@ -977,7 +977,7 @@ pub fn list_platform_specs(state: &SipState) -> Vec<SocialPlatformSpec> {
             placeholder: "https://www.pinterest.com/contemporist/architecture/".to_string(),
             connected: true,
             account_mask: "公开画板".to_string(),
-            supports_search: false,
+            supports_search: true,
         },
         SocialPlatformSpec {
             id: "bluesky".to_string(),
@@ -8078,6 +8078,7 @@ pub async fn search_people(
         gh_hits,
         reddit_hits,
         bili_hits,
+        pinterest_hits,
     ) = tokio::join!(
         async {
             if match_pf("weibo") {
@@ -8145,6 +8146,14 @@ pub async fn search_people(
             } else {
                 Vec::new()
             }
+        },
+        async {
+            if match_pf("pinterest") {
+                let lim = if pf == "pinterest" { per_platform_limit } else { 4 };
+                crate::pinterest::search_people_live(state, q, lim).await
+            } else {
+                Vec::new()
+            }
         }
     );
 
@@ -8189,6 +8198,7 @@ pub async fn search_people(
         .chain(gh_hits)
         .chain(reddit_hits)
         .chain(bili_hits)
+        .chain(pinterest_hits)
         .chain(bsky_hits)
     {
         if !(bypass_bsky && p.platform == "bluesky")

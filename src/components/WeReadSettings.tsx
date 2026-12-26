@@ -8,7 +8,7 @@ import { computed, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import { loadHighlights, notify } from "../store/appStore";
-import { importLocalBookFolder, reloadWeReadStatus, weReadStatus } from "../store/bookStore";
+import { importLocalBookFolder, reloadWeReadStatus, reloadWeReadUploadAccount, weReadSendBookId, weReadStatus, weReadUploadAccount } from "../store/bookStore";
 import { SipButton } from "./SipButton";
 
 const text="text-[13px] text-[#28251F] dark:text-[#F3F1EB]";
@@ -42,6 +42,7 @@ export async function syncShelf(){
 
 export function WeReadSettings(){
   if(!weReadStatus())void reloadWeReadStatus();
+  if(!weReadUploadAccount())void reloadWeReadUploadAccount();
   const key=signal(""), editing=signal(false), saving=signal(false);
   const filter=signal("all"), query=signal("");
   const st=weReadStatus;
@@ -84,6 +85,35 @@ export function WeReadSettings(){
         <SipButton label="导入本地书" size="xs" onPress={importLocalBookFolder}/>
       </View>
       <Text class={hint}>匹配到同名本地书后，可打开本地版，一起查看两边的笔记。</Text>
+    </View>
+    <View class="rounded-xl border border-border bg-card px-3 py-2.5 gap-1">
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-1 min-w-0 gap-0.5">
+          <Text class={text}>网页传书登录态（扫码上传本地书）</Text>
+          <Text class={hint}>
+            {weReadUploadAccount()?.loggedIn
+              ? `已登录：${weReadUploadAccount()?.name || weReadUploadAccount()?.vid}（与划线同步相互独立）`
+              : "未登录。在书架右键书籍 →「发送到微信读书…」时可扫码登录。"}
+          </Text>
+        </View>
+        <If
+          when={Boolean(weReadUploadAccount()?.loggedIn)}
+          else={
+            <SipButton label="扫码登录" size="xs" variant="secondary" onPress={() => weReadSendBookId.set("__login__")} />
+          }
+        >
+          <SipButton
+            label="退出登录"
+            size="xs"
+            variant="ghost"
+            onPress={async () => {
+              await sipApi.wereadUploadLogout();
+              weReadUploadAccount.set({ loggedIn: false, vid: "", name: "" });
+              notify("已退出微信读书网页传书登录");
+            }}
+          />
+        </If>
+      </View>
     </View>
     <If when={!!st()?.books.length}>
       <View class="flex-row items-center flex-wrap gap-1">

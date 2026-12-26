@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证首访三位预览、九位展开、各自名字草稿和本地头像入口。核验性格保存、重置和记忆。区分导入笔记与网页剪藏。核验条件和并列作用的导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证首访三位默认助理、零打字从六套模板创建自定义助理、九头像快选、默认模型入口、各自名字草稿和本地头像入口。核验性格保存、重置、删除和记忆。区分导入笔记与网页剪藏。核验条件和并列作用的导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -35,7 +35,7 @@ test("名字和性格的长度与原生存储按字符限制一致", () => {
   expect(limitPersonaText("请".repeat(599) + "📖好书", 600)).toBe("请".repeat(599) + "📖");
 });
 
-test("助理窄窗首访可开始阅读，展开九位、切换与保存性格时保留选择", async () => {
+test("助理窄窗首访三选一，弹窗支持零打字按模板创建、切换头像模型与删除自定义助理", async () => {
   using app = await open("../App.tsx", {
     platform: "macos",
     locale: "zh-CN",
@@ -50,12 +50,13 @@ test("助理窄窗首访可开始阅读，展开九位、切换与保存性格�
   await app.waitFor("id:assistant-onboarding-card");
   await app.setViewport(440, 650);
   await settled(app, "onboard-confirm-btn");
-  const first = ["shiba-editor", "cat-scholar", "fox-host"];
-  const rest = ["owl-night", "capybara-zen", "clockwork-bot", "panda-kungfu", "corgi-scout", "otter-angler"];
-  for (const id of first) expect(visible(app, "onboard-preset-" + id)).toBeTruthy();
-  for (const id of rest) expect(app.shows("id:onboard-preset-" + id)).toBe(false);
+  const core = ["shiba-editor", "cat-scholar", "capybara-zen"];
+  const templates = ["fox-host", "owl-night", "clockwork-bot", "panda-kungfu", "corgi-scout", "otter-angler"];
+  for (const id of core) expect(visible(app, "onboard-preset-" + id)).toBeTruthy();
+  for (const id of templates) expect(app.shows("id:onboard-preset-" + id)).toBe(false);
+  expect(app.shows("id:onboard-toggle-all-btn")).toBe(false);
   const viewport = app.layout("id:assistant-conversation-scroll")!;
-  for (const id of ["onboard-toggle-all-btn", "onboard-name-input", "onboard-avatar-pick-btn", "onboard-confirm-btn"]) {
+  for (const id of ["onboard-name-input", "onboard-avatar-pick-btn", "onboard-confirm-btn"]) {
     const frame = visible(app, id)!;
     expect(frame).toBeTruthy();
     expect(frame.y).toBeGreaterThanOrEqual(viewport.y);
@@ -72,17 +73,8 @@ test("助理窄窗首访可开始阅读，展开九位、切换与保存性格�
   expect(app.value("id:onboard-name-input")).toBe("书评君");
 
   await app.setViewport(1320, 840);
-  await app.press("id:onboard-toggle-all-btn");
-  await app.waitFor("id:onboard-preset-otter-angler");
-  for (const id of [...first, ...rest]) expect(app.shows("id:onboard-preset-" + id)).toBe(true);
-  for (const name of ["柴主编", "橘博士", "狐台长", "夜航", "卡皮巴拉", "发条", "熊猫师兄", "柯基探员", "海獭钓客"]) {
-    expect(app.shows("text:" + name)).toBe(true);
-  }
   await app.press("id:onboard-preset-capybara-zen");
-  await app.press("id:onboard-toggle-all-btn");
-  await app.waitFor("id:onboard-preset-capybara-zen");
   expect(app.accessibility("id:onboard-preset-capybara-zen")?.selected).toBe(true);
-  expect(app.shows("id:onboard-preset-fox-host")).toBe(false);
   expect(app.value("id:onboard-name-input")).toBe("卡皮巴拉");
   await app.press("id:onboard-confirm-btn");
   await app.waitUntil(() => !app.shows("id:assistant-onboarding-card"));
@@ -92,24 +84,34 @@ test("助理窄窗首访可开始阅读，展开九位、切换与保存性格�
   expect(app.shows("id:assistant-next-step-card")).toBe(false);
   expect(app.shows("id:assistant-quick-exercises")).toBe(false);
 
-  // 角色窗口沿用刚选的助理。展开后能选到另外六位。
+  // 弹窗显示 3 位默认助理 + 「新建助理」卡片。
   await app.press("id:assistant-header-persona-btn");
   await app.waitFor("id:persona-card-capybara-zen");
+  await app.waitFor("id:persona-create-card");
+  await app.waitFor("id:persona-model-picker");
+  await app.waitFor("id:persona-avatar-pick-btn");
+  for (const id of [...core, ...templates]) {
+    expect(app.shows("id:persona-avatar-preset-" + id)).toBe(true);
+  }
   expect(app.shows("id:persona-avatar-prompt-input")).toBe(false);
   expect(app.shows("id:persona-avatar-ai-btn")).toBe(false);
-  await app.waitFor("id:persona-avatar-pick-btn");
-  expect(app.shows("id:persona-card-fox-host")).toBe(false);
-  await app.press("id:persona-toggle-all-btn");
-  await app.waitFor("id:persona-card-fox-host");
-  await app.waitFor("id:persona-card-otter-angler");
-  await app.press("id:persona-card-fox-host");
 
-  await app.waitUntil(() => app.value("id:persona-name-input") === "狐台长");
-  await app.press("id:persona-toggle-all-btn");
-  await app.waitUntil(() => !app.shows("id:persona-card-otter-angler"));
-  expect(app.accessibility("id:persona-card-fox-host")?.selected).toBe(true);
+  // 零打字从模板创建「狐台长」并立即启用。
+  await app.press("id:persona-create-card");
+  await app.waitFor("id:persona-template-fox-host");
+  for (const id of templates) expect(app.shows("id:persona-template-" + id)).toBe(true);
+  await app.waitFor("id:persona-create-model-picker");
+  await app.press("id:persona-template-otter-angler");
+  expect(app.value("id:persona-create-name-input")).toBe("海獭钓客");
+  await app.press("id:persona-template-fox-host");
+  expect(app.value("id:persona-create-name-input")).toBe("狐台长");
+  await app.press("id:persona-create-confirm-btn");
 
-  // 保存、重开并核对三个选项，最后恢复默认。
+  await app.waitUntil(() => app.shows("id:persona-name-input") && app.value("id:persona-name-input") === "狐台长");
+  await app.waitFor("id:persona-delete-btn");
+
+  // 切换内置头像并保存自定义风格，重开确认持久化，然后恢复默认。
+  await app.press("id:persona-avatar-preset-owl-night");
   await app.press("id:persona-length-concise");
   await app.press("id:persona-trait-counter_view");
   await app.clear("id:persona-prompt-input");
@@ -123,6 +125,7 @@ test("助理窄窗首访可开始阅读，展开九位、切换与保存性格�
 
   await app.press("id:assistant-header-persona-btn");
   await app.waitFor("id:persona-customized-badge");
+  expect(app.accessibility("id:persona-avatar-preset-owl-night")?.selected).toBe(true);
   expect(app.value("id:persona-prompt-input")).toBe("像老编辑一样先给结论再聊细节。");
   expect(app.accessibility("id:persona-length-concise")?.selected).toBe(true);
   expect(app.accessibility("id:persona-trait-counter_view")?.selected).toBe(true);
@@ -133,8 +136,47 @@ test("助理窄窗首访可开始阅读，展开九位、切换与保存性格�
   expect(app.accessibility("id:persona-trait-counter_view")?.selected).toBe(false);
   await app.press("id:persona-save-btn");
   await app.wait(120);
+
+  // 两步内联确认删除自定义助理，回到默认柴主编。
+  await app.press("id:persona-delete-btn");
+  await app.waitFor("id:persona-delete-confirm-btn");
+  await app.press("id:persona-delete-confirm-btn");
+  await app.waitUntil(() => app.value("id:persona-name-input") === "柴主编");
   await app.press("id:persona-done-btn");
   await app.wait(120);
+
+  // 关闭弹窗且最终助理发生变化时，新助理会主动接班打招呼并带出 2 个可点话题按钮。
+  await app.waitFor("id:assistant-handover-card");
+  await app.waitFor("id:assistant-handover-text");
+  await app.waitFor("id:assistant-handover-topic-0");
+  await app.waitFor("id:assistant-handover-topic-1");
+
+  // 点击关闭按钮收起问候卡片。
+  await app.press("id:assistant-handover-dismiss");
+  await app.waitUntil(() => !app.shows("id:assistant-handover-card"));
+
+  // 重开弹窗切去别的助理再切回原助理后关闭，不应重复打招呼。
+  await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-card-cat-scholar");
+  await app.press("id:persona-card-cat-scholar");
+  await app.waitUntil(() => app.value("id:persona-name-input") === "橘博士");
+  await app.press("id:persona-card-shiba-editor");
+  await app.waitUntil(() => app.value("id:persona-name-input") === "柴主编");
+  await app.press("id:persona-done-btn");
+  await app.wait(120);
+  expect(app.shows("id:assistant-handover-card")).toBe(false);
+
+  // 切换到另一位助理后关闭，应呈现新助理的接班问候；再次切换则原地替换。
+  await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-card-cat-scholar");
+  await app.press("id:persona-card-cat-scholar");
+  await app.waitUntil(() => app.value("id:persona-name-input") === "橘博士");
+  await app.press("id:persona-done-btn");
+  await app.waitFor("id:assistant-handover-card");
+  expect(app.shows("id:assistant-handover-topic-0")).toBe(true);
+  expect(app.shows("id:assistant-handover-topic-1")).toBe(true);
+  await app.press("id:assistant-handover-dismiss");
+  await app.waitUntil(() => !app.shows("id:assistant-handover-card"));
 
   // 助理之间共用阅读记忆。
   await app.press("id:assistant-memory-btn");

@@ -1,5 +1,5 @@
 //! [INPUT]: dialogue 提供共同语气。界面提供短问题、语言、对读原句或练习材料。passages 从本地正文提取前后文。
-//! [OUTPUT]: 导读只读材料，禁用工具和记忆写入。对读复用续读去重规则。两个出处各自核对邻句并按顺序保存。练习区分原文、译文、批注和作答。新题单独成段。重试兼容旧回执。
+//! [OUTPUT]: 记录练习材料来源。导读只读材料，禁用工具和记忆写入。对读复用续读去重规则。两个出处各自核对邻句并按顺序保存。练习区分原文、译文、批注和作答。新题单独成段。重试兼容旧回执。
 //! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -407,6 +407,7 @@ pub(super) fn prepare(
     );
     let max_picks = sources.len();
     Ok(Some(ModelTurn {
+        memory_sources:vec![super::recall::Source::section("study")],
         allow_actions: false,
         system,
         sources,

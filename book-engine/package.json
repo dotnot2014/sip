@@ -1,0 +1,13 @@
+{
+  "name": "sip-book-engine",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Offline dependencies bundled into Sip book-engine.js",
+  "dependencies": {
+    "katex": "^0.16.21"
+  },
+  "devDependencies": {
+    "binaryen": "^134.0.0"
+  }
+}

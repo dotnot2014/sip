@@ -1,0 +1,255 @@
+/**
+ * [INPUT]: 扩展麦克风授权页 DOM 容器。
+ * [OUTPUT]: 提供素白/深色极简授权卡片样式（思源黑体、零左竖线、零悬停抖动、五态按钮反馈）。
+ * [POS]: Chrome 独立麦克风授权弹窗视觉层。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&display=swap");
+
+:root {
+  color-scheme: light dark;
+  --bg: #faf9f6;
+  --card: #ffffff;
+  --ink: #1c1917;
+  --ink-2: #44403c;
+  --muted: #78716c;
+  --line: rgba(28, 25, 23, 0.1);
+  --soft: #f5f3ee;
+  --accent: #ea580c;
+  --accent-hover: #d94c07;
+  --accent-soft: rgba(234, 88, 12, 0.1);
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.12);
+  --err: #b91c1c;
+  --err-soft: rgba(185, 28, 28, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121214;
+    --card: #1b1b1e;
+    --ink: #f5f5f4;
+    --ink-2: #d6d3d1;
+    --muted: #a1a1aa;
+    --line: rgba(255, 255, 255, 0.12);
+    --soft: #242428;
+    --accent: #f97316;
+    --accent-hover: #fb923c;
+    --accent-soft: rgba(249, 115, 22, 0.16);
+    --ok: #4ade80;
+    --ok-soft: rgba(74, 222, 128, 0.14);
+    --err: #f87171;
+    --err-soft: rgba(248, 113, 113, 0.14);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  width: 100%;
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.mp-card {
+  width: min(376px, 100%);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px 20px 16px;
+  box-shadow: 0 12px 32px rgba(28, 25, 23, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.mp-badge {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mp-badge.asking {
+  background: var(--accent-soft);
+  border-color: rgba(234, 88, 12, 0.25);
+  color: var(--accent);
+}
+
+.mp-badge.asking::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 20px;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  animation: mp-ring 1.7s ease-out infinite;
+  pointer-events: none;
+}
+
+.mp-badge.ok {
+  background: var(--ok-soft);
+  border-color: rgba(21, 128, 61, 0.28);
+  color: var(--ok);
+}
+
+.mp-badge.err {
+  background: var(--err-soft);
+  border-color: rgba(185, 28, 28, 0.24);
+  color: var(--err);
+}
+
+@keyframes mp-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-badge.asking::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.mp-badge img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.mp-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.mp-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.mp-status {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.mp-status.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.mp-status.err {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.mp-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mp-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.mp-btn:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: rgba(28, 25, 23, 0.18);
+}
+
+.mp-btn:active:not(:disabled) {
+  opacity: 0.78;
+}
+
+.mp-btn:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.mp-btn-pri {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.mp-btn-pri:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.mp-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: mp-spin 0.7s linear infinite;
+}
+
+@keyframes mp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mp-foot {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}

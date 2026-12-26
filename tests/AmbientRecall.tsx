@@ -43,11 +43,13 @@ function Harness() {
 
   return (
     <View class="flex-1 bg-background p-4 gap-3">
-      <ReaderReturnButton
-        title={() => "参考一位抖音创作者的提示词"}
-        depth={() => 2}
-        onPress={() => returned.update((n) => n + 1)}
-      />
+      <View class="flex-row items-center gap-2">
+        <ReaderReturnButton
+          title={() => "How Y Combinator Reinvented Itself for AI · Jared Friedman | Forward Deployed"}
+          depth={() => 2}
+          onPress={() => returned.update((n) => n + 1)}
+        />
+      </View>
       <AmbientRecallEndSection
         connections={items}
         openingKey={openingKey}

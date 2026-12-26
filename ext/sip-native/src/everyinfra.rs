@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on state::SipState, social::{get_secret, domain_from_url, plain_social_text_to_html, proxy_if_needed, SocialPostMeta, SocialSearchPerson, SocialVideoMeta}, rss_api::sha256_short, rss_db::RssArticle, social_discover::SocialContentItem, wechat_mp::{WechatSearchAccount, WechatSearchArticle}, chrono, once_cell, parking_lot, reqwest, serde_json
- * [OUTPUT]: exports EveryInfra API client (KEY_EVERYINFRA_KEY, is_configured, validate_key_format, test_connection, call_social, call_search), subscription timeline fetchers (Telegram, Threads, Medium, Google News, X, Weibo, Zhihu, Reddit, Xiaohongshu, WeChat OA), account/publication searchers, web/news/scholar/forum/semantic + social content searchers, and single-URL clip fallback
- * [POS]: Unified EveryInfra data & search adapter inside ext/sip-native with 10-min memory TTL cache and clear Chinese error reporting
+ * [OUTPUT]: exports EveryInfra API client (KEY_EVERYINFRA_KEY, is_configured, validate_key_format, test_connection, call_social, call_search), subscription timeline fetchers (Telegram, Threads, Medium, Google News, X, Weibo, Zhihu, Reddit, Xiaohongshu, WeChat OA), account/publication searchers, web/news/scholar/forum/semantic + social content searchers, fetch_wechat_article_extracted (cloud WeChat article fulltext fallback), and single-URL clip fallback
+ * [POS]: Unified EveryInfra data & search adapter inside ext/sip-native with dedicated 45s HTTP client, fresh-socket retry, direct fallback, 10-min memory TTL cache and clear Chinese error reporting
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::rss_api::sha256_short;
@@ -16,7 +16,7 @@ use crate::wechat_mp::{WechatSearchAccount, WechatSearchArticle};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use once_cell::sync::Lazy;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -25,10 +25,183 @@ pub const KEY_EVERYINFRA_KEY: &str = "social_everyinfra_key";
 const DEFAULT_BASE_URL: &str = "https://api.everyinfra.com";
 const CACHE_TTL_SECS: u64 = 600;
 const CACHE_MAX_ENTRIES: usize = 128;
-const REQUEST_TIMEOUT_SECS: u64 = 18;
+const REQUEST_TIMEOUT_SECS: u64 = 45;
+const ACCOUNT_TIMEOUT_SECS: u64 = 15;
+const CONNECT_TIMEOUT_SECS: u64 = 12;
+const CLIENT_CACHE_TTL_SECS: u64 = 5;
+const EVERYINFRA_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Sip/0.1 Chrome/131.0.0.0 Safari/537.36";
 
 static EVERYINFRA_CACHE: Lazy<Mutex<HashMap<String, (Instant, Value)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+
+static EVERYINFRA_CLIENT: Lazy<RwLock<Option<(String, Instant, reqwest::Client)>>> =
+    Lazy::new(|| RwLock::new(None));
+
+static EVERYINFRA_DIRECT_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    everyinfra_client_builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
+
+fn everyinfra_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(EVERYINFRA_UA)
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .read_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(30))
+        .gzip(true)
+        .brotli(true)
+}
+
+fn everyinfra_client() -> (reqwest::Client, String) {
+    {
+        let st = EVERYINFRA_CLIENT.read();
+        if let Some((ref proxy_key, at, ref client)) = *st {
+            if at.elapsed() < Duration::from_secs(CLIENT_CACHE_TTL_SECS) {
+                return (client.clone(), proxy_key.clone());
+            }
+        }
+    }
+    let proxy_url = subcast_core::net::effective_proxy();
+    let built = crate::http_client::apply_proxy(everyinfra_client_builder(), &proxy_url)
+        .build()
+        .unwrap_or_else(|_| EVERYINFRA_DIRECT_CLIENT.clone());
+    *EVERYINFRA_CLIENT.write() = Some((proxy_url.clone(), Instant::now(), built.clone()));
+    (built, proxy_url)
+}
+
+fn build_fresh_everyinfra_client() -> (reqwest::Client, String) {
+    crate::http_client::invalidate();
+    *EVERYINFRA_CLIENT.write() = None;
+    let proxy_url = subcast_core::net::effective_proxy();
+    let built = crate::http_client::apply_proxy(everyinfra_client_builder(), &proxy_url)
+        .build()
+        .unwrap_or_else(|_| EVERYINFRA_DIRECT_CLIENT.clone());
+    *EVERYINFRA_CLIENT.write() = Some((proxy_url.clone(), Instant::now(), built.clone()));
+    (built, proxy_url)
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| matches!(h, "localhost" | "127.0.0.1" | "::1" | "[::1]")))
+        .unwrap_or(false)
+}
+
+fn innermost_error_text(e: &reqwest::Error) -> String {
+    let mut cause: &dyn std::error::Error = e;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    cause.to_string()
+}
+
+fn is_connection_refused(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("refused")
+        || m.contains("os error 61")
+        || m.contains("os error 111")
+        || m.contains("os error 10061")
+        || m.contains("连接被拒绝")
+}
+
+fn is_connection_reset_or_eof(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("connection reset")
+        || m.contains("broken pipe")
+        || m.contains("unexpected eof")
+        || m.contains("incomplete message")
+        || m.contains("closed before message completed")
+        || m.contains("connection closed")
+        || m.contains("http2")
+}
+
+fn format_transport_error(action_label: &str, e: &reqwest::Error, timeout_secs: u64) -> anyhow::Error {
+    let why = innermost_error_text(e);
+    let why_low = why.to_ascii_lowercase();
+    if e.is_timeout() || why_low.contains("timed out") {
+        anyhow!("EveryInfra {action_label}超时（等待超过 {timeout_secs} 秒），上游平台响应较慢或网络拥堵，请稍后重试")
+    } else if is_connection_refused(&why) {
+        anyhow!("EveryInfra {action_label}失败：本地代理连接被拒绝，请确认代理软件正常运行或在「设置 › 通用」检查代理配置")
+    } else if is_connection_reset_or_eof(&why) {
+        anyhow!("EveryInfra {action_label}连接中断（{why}），请检查网络或代理稳定性后重试")
+    } else if why != e.to_string() {
+        anyhow!("EveryInfra {action_label}失败：{why}（请检查网络或代理设置后重试）")
+    } else {
+        anyhow!("EveryInfra {action_label}失败：网络请求异常，请检查网络或代理设置后重试")
+    }
+}
+
+async fn send_once(
+    client: &reqwest::Client,
+    method: &reqwest::Method,
+    url: &str,
+    key: &str,
+    body: Option<&Value>,
+    req_timeout: u64,
+) -> std::result::Result<reqwest::Response, reqwest::Error> {
+    let mut builder = client
+        .request(method.clone(), url)
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(req_timeout));
+    if let Some(b) = body {
+        builder = builder.json(b);
+    }
+    builder.send().await
+}
+
+async fn send_everyinfra_request(
+    method: reqwest::Method,
+    url: &str,
+    key: &str,
+    body: Option<&Value>,
+    timeout_secs: u64,
+    action_label: &str,
+) -> Result<reqwest::Response> {
+    let (client, proxy_url) = everyinfra_client();
+    match send_once(&client, &method, url, key, body, timeout_secs).await {
+        Ok(resp) => Ok(resp),
+        Err(first_err) => {
+            let mut last_err = first_err;
+            let mut effective_proxy = proxy_url;
+            if !last_err.is_timeout() && (last_err.is_connect() || last_err.is_request()) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let (fresh_client, fresh_proxy) = build_fresh_everyinfra_client();
+                effective_proxy = fresh_proxy;
+                match send_once(&fresh_client, &method, url, key, body, timeout_secs).await {
+                    Ok(resp) => return Ok(resp),
+                    Err(e2) => last_err = e2,
+                }
+            }
+            if subcast_core::net::proxy().trim().is_empty()
+                && !effective_proxy.trim().is_empty()
+                && !is_loopback_url(url)
+            {
+                let direct_timeout = if last_err.is_timeout() {
+                    timeout_secs.min(25)
+                } else {
+                    timeout_secs
+                };
+                if let Ok(resp) = send_once(
+                    &EVERYINFRA_DIRECT_CLIENT,
+                    &method,
+                    url,
+                    key,
+                    body,
+                    direct_timeout,
+                )
+                .await
+                {
+                    return Ok(resp);
+                }
+            }
+            Err(format_transport_error(action_label, &last_err, timeout_secs))
+        }
+    }
+}
 
 pub fn get_api_key(state: &SipState) -> Option<String> {
     get_secret(state, KEY_EVERYINFRA_KEY)
@@ -147,14 +320,15 @@ async fn test_connection_with_base(state: &SipState, base: &str) -> Result<Value
     };
     let started = Instant::now();
     let url = format!("{}/api/v1/account", base.trim_end_matches('/'));
-    let resp = state
-        .http()
-        .get(&url)
-        .bearer_auth(&key)
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| anyhow!("EveryInfra 网络连接失败：{e}"))?;
+    let resp = send_everyinfra_request(
+        reqwest::Method::GET,
+        &url,
+        &key,
+        None,
+        ACCOUNT_TIMEOUT_SECS,
+        "网络连接",
+    )
+    .await?;
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
     if !(200..300).contains(&status) {
@@ -230,15 +404,15 @@ async fn call_social_with_base(
         "action": action,
         "params": params,
     });
-    let resp = state
-        .http()
-        .post(&url)
-        .bearer_auth(&key)
-        .json(&body)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|e| anyhow!("EveryInfra 请求失败：{e}"))?;
+    let resp = send_everyinfra_request(
+        reqwest::Method::POST,
+        &url,
+        &key,
+        Some(&body),
+        REQUEST_TIMEOUT_SECS,
+        "请求",
+    )
+    .await?;
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
     if !(200..300).contains(&status) {
@@ -277,15 +451,15 @@ async fn call_search_with_base(
         params = json!({ "tool": tool });
     }
     let url = format!("{}/api/v1/search", base.trim_end_matches('/'));
-    let resp = state
-        .http()
-        .post(&url)
-        .bearer_auth(&key)
-        .json(&params)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|e| anyhow!("EveryInfra 检索请求失败：{e}"))?;
+    let resp = send_everyinfra_request(
+        reqwest::Method::POST,
+        &url,
+        &key,
+        Some(&params),
+        REQUEST_TIMEOUT_SECS,
+        "检索请求",
+    )
+    .await?;
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
     if !(200..300).contains(&status) {
@@ -1457,6 +1631,87 @@ fn extract_x_status_id(url: &str) -> Option<String> {
     if digits.len() >= 5 { Some(digits) } else { None }
 }
 
+pub async fn fetch_wechat_article_extracted(
+    state: &SipState,
+    url: &str,
+) -> Result<crate::readability::ExtractedArticle> {
+    let base = api_base_url();
+    fetch_wechat_article_extracted_with_base(state, &base, url).await
+}
+
+async fn fetch_wechat_article_extracted_with_base(
+    state: &SipState,
+    base: &str,
+    url: &str,
+) -> Result<crate::readability::ExtractedArticle> {
+    let clean = url.trim();
+    let val = call_social_with_base(state, base, "wechat_oa", "article_detail", json!({ "url": clean })).await?;
+    let row = extract_rows(&val)
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("EveryInfra 未返回该公众号文章内容"))?;
+
+    let parsed_base = reqwest::Url::parse(clean).ok();
+    let (mut content_html, mut text_content) = match str_field(row, &["content_html", "html"]) {
+        Some(raw_html) => crate::readability::clean_html_fragment(raw_html, parsed_base.as_ref()),
+        None => (String::new(), String::new()),
+    };
+    if text_content.chars().count() < 40 {
+        if let Some(text) = str_field(
+            row,
+            &["content_text", "text", "content", "content_markdown", "markdown"],
+        ) {
+            let fallback_html = plain_social_text_to_html(text);
+            let (cleaned, plain) =
+                crate::readability::clean_html_fragment(&fallback_html, parsed_base.as_ref());
+            if plain.chars().count() > text_content.chars().count() {
+                content_html = cleaned;
+                text_content = plain;
+            }
+        }
+    }
+
+    if text_content.chars().count() < 40
+        || crate::readability::is_wechat_verification_page(&content_html, clean)
+        || (text_content.chars().count() < 120 && text_content.contains("环境异常"))
+    {
+        return Err(anyhow!("EveryInfra 未返回有效公众号正文"));
+    }
+
+    let title = str_field(row, &["title", "name"])
+        .unwrap_or(clean)
+        .to_string();
+    let byline = str_field(row, &["author_name", "author", "account_name"]).map(ToString::to_string);
+    let lead_image = extract_images(state, row)
+        .into_iter()
+        .next()
+        .or_else(|| {
+            str_field(row, &["cover_image_url", "cover_image", "cover_url", "thumbnail_url"])
+                .map(|u| proxy_if_needed(state, u))
+        });
+    let video_url = extract_video(state, row).map(|v| v.url);
+    let published_time = str_field(row, &["published_at", "posted_at", "created_at"])
+        .map(ToString::to_string);
+    let excerpt = str_field(row, &["summary", "digest", "excerpt", "description"])
+        .map(ToString::to_string);
+    let content_markdown = crate::readability::html_to_markdown(&content_html);
+
+    Ok(crate::readability::ExtractedArticle {
+        url: clean.to_string(),
+        title,
+        byline,
+        site_name: Some("微信公众号".to_string()),
+        excerpt,
+        published_time,
+        lead_image,
+        video_url,
+        content_html,
+        content_markdown,
+        text_content,
+        engine: "everyinfra-wechat".to_string(),
+    })
+}
+
 pub async fn clip_url(state: &SipState, platform: &str, url: &str) -> Result<Value> {
     let clean = url.trim();
     let val = match platform {
@@ -1863,5 +2118,132 @@ mod tests {
             author_feed_url,
             "https://www.xiaohongshu.com/user/profile/5f3f534a0000000001007a1a"
         );
+    }
+
+    #[test]
+    fn fetch_wechat_article_extracted_hydrates_html_from_article_detail() {
+        clear_cache_for_test();
+        let (state, _dir) = make_state("ei_mock_key_wechat_detail");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let captured = Arc::new(Mutex::new(None::<Value>));
+            let captured_ref = Arc::clone(&captured);
+            let (base, count) = spawn_mock_server(move |_m, path, body| {
+                let v: Value = serde_json::from_str(&body).unwrap_or_default();
+                if path == "/api/v1/social" {
+                    *captured_ref.lock() = Some(v);
+                    (
+                        200,
+                        json!({
+                            "data": {
+                                "title": "我电脑里装了十多个 Agent",
+                                "author_name": "甲木未来派",
+                                "summary": "有点东西~",
+                                "published_at": "2026-12-24T10:00:00Z",
+                                "cover_url": "https://mmbiz.qpic.cn/cover.jpg",
+                                "content_html": "<div><p>这是通过云端备用通道获取到的完整公众号正文内容，包含多个自然段以及懒加载图片，确保正文长度远远超过四十个字符阈值。</p><img data-src=\"https://mmbiz.qpic.cn/body.png\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" /><script>alert(1)</script><p>第二段补充详细的使用教程与实测结论。</p></div>"
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (404, "{}".into())
+                }
+            })
+            .await;
+
+            let target = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499385&idx=1&sn=demo";
+            let art = fetch_wechat_article_extracted_with_base(&state, &base, target)
+                .await
+                .expect("should extract wechat article via EveryInfra");
+            assert_eq!(count.load(Ordering::SeqCst), 1);
+            let req = captured.lock().clone().unwrap();
+            assert_eq!(req["platform"], "wechat_oa");
+            assert_eq!(req["action"], "article_detail");
+            assert_eq!(req["params"]["url"], target);
+            assert_eq!(art.engine, "everyinfra-wechat");
+            assert_eq!(art.title, "我电脑里装了十多个 Agent");
+            assert_eq!(art.byline.as_deref(), Some("甲木未来派"));
+            assert_eq!(art.site_name.as_deref(), Some("微信公众号"));
+            assert!(art.content_html.contains(r#"src="https://mmbiz.qpic.cn/body.png""#));
+            assert!(!art.content_html.contains("<script"));
+            assert!(art.text_content.contains("完整公众号正文内容"));
+        });
+    }
+
+    #[test]
+    fn social_retries_after_abrupt_connection_drop() {
+        clear_cache_for_test();
+        let (state, _dir) = make_state("ei_mock_key_retry_drop");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let accepted = Arc::new(AtomicUsize::new(0));
+            let accepted_ref = Arc::clone(&accepted);
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let n = accepted_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n == 1 {
+                        drop(sock);
+                        continue;
+                    }
+                    let mut buf = vec![0u8; 8192];
+                    let _ = sock.read(&mut buf).await;
+                    let body = json!({ "results": [{ "id": "ok-after-retry" }] }).to_string();
+                    let raw = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(raw.as_bytes()).await;
+                    break;
+                }
+            });
+
+            let base = format!("http://{addr}");
+            let val = call_social_with_base(
+                &state,
+                &base,
+                "xiaohongshu",
+                "user_posts",
+                json!({ "user_id": "retry-test" }),
+            )
+            .await
+            .expect("should succeed on second attempt after abrupt drop");
+            assert_eq!(accepted.load(Ordering::SeqCst), 2);
+            assert_eq!(val["results"][0]["id"], "ok-after-retry");
+        });
+    }
+
+    #[test]
+    fn transport_error_formatting_hides_raw_reqwest_boilerplate() {
+        clear_cache_for_test();
+        let (state, _dir) = make_state("ei_mock_key_transport_err");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            drop(listener);
+
+            let base = format!("http://{addr}");
+            let err = call_social_with_base(
+                &state,
+                &base,
+                "xiaohongshu",
+                "user_posts",
+                json!({ "user_id": "closed-port" }),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(err.contains("EveryInfra"), "unexpected error: {err}");
+            assert!(
+                !err.contains("error sending request for url"),
+                "raw reqwest boilerplate leaked: {err}"
+            );
+        });
     }
 }

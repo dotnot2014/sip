@@ -1,5 +1,5 @@
 /**
- * [INPUT]: HighlightActions 提供划线练习、复制、出处、海报与删除操作。openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。MarkdownNoteView 渲染多行 Markdown 批注。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
+ * [INPUT]: HighlightActions 提供复制、出处、海报与删除操作。openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。MarkdownNoteView 渲染多行 Markdown 批注。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
  * [OUTPUT]: 将当前摘录交给操作栏。从知识本回到文章并定位原句。支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开、多行 Markdown 笔记录入/渲染及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "highlights"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md

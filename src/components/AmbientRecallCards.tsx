@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Clipboard, Text, View), AmbientConnection from ../types, formatRelativeTime from ../utils/format, SIP_ACCENT/SIP_LAYOUT from ../utils/tokens, Icons (no sparkles), SipArt (SipSpinner), and SipTooltip
- * [OUTPUT]: exports AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
+ * [OUTPUT]: 返回按钮隐藏长篇名。exports AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
  * [POS]: Active Recall ("记忆闪电") experience inside ArticleReader surfacing multi-source personal memories (highlights, doc notes, clippings, bookmarks, genuinely read articles, episodes, books) and clearly labeled library extensions with one-sentence AI connection reasons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -575,9 +575,13 @@ export function ReaderReturnButton(props: {
   testID?: string;
 }) {
   const fullTitle = () => (props.title() || "").trim();
-  const label = () => (fullTitle() ? `返回：${fullTitle()}` : "返回上一篇");
-  const tooltipText = () =>
-    fullTitle() ? `返回《${fullTitle()}》` : "返回上一篇";
+  const fullLabel = () => (fullTitle() ? `返回《${fullTitle()}》` : "返回上一篇");
+  const tooltipText = () => {
+    const t = fullTitle();
+    if (!t) return "返回上一篇";
+    const clipped = t.length > 80 ? `${t.slice(0, 80).trimEnd()}…` : t;
+    return `返回《${clipped}》`;
+  };
   const depthCount = () => props.depth?.() ?? 1;
 
   return (
@@ -585,18 +589,17 @@ export function ReaderReturnButton(props: {
       testID={props.testID ?? "reader-return-btn"}
       onPress={props.onPress}
       role="button"
-      accessibilityLabel={tooltipText()}
-      tooltip={<SipTooltip label={tooltipText} shortcut="⌘[" />}
+      accessibilityLabel={fullLabel()}
+      tooltip={<SipTooltip label={tooltipText} shortcut="⌘[" align="start" />}
       style={{
         cursor: "pointer",
         height: SIP_LAYOUT.TOOLBAR_BTN_H,
-        maxWidth: 220,
         flexShrink: 0,
       }}
       class={
         props.darkHud
-          ? "flex-row items-center gap-1 rounded-md bg-white/10 px-2 hover:bg-white/15 active:opacity-75"
-          : "flex-row items-center gap-1 rounded-md bg-secondary/90 px-2 hover:bg-accent active:opacity-75"
+          ? "flex-row items-center gap-1 overflow-hidden rounded-md bg-white/10 px-2 hover:bg-white/15 active:opacity-75"
+          : "flex-row items-center gap-1 overflow-hidden rounded-md bg-secondary/90 px-2 hover:bg-accent active:opacity-75"
       }
     >
       <Ico
@@ -610,8 +613,9 @@ export function ReaderReturnButton(props: {
             ? "line-clamp-1 text-[12px] font-medium text-white/90"
             : "line-clamp-1 text-[12px] font-medium text-foreground"
         }
+        style={{ flexShrink: 0 }}
       >
-        {label()}
+        返回
       </Text>
       <If when={depthCount() > 1}>
         <Text

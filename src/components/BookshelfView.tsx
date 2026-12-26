@@ -33,6 +33,7 @@ import {
   kindleModalBookId,
   metaScraperBookId,
   openBookReader,
+  openPluginManager,
   openSourceManager,
   releaseLocalBookCache,
   reloadBooks,
@@ -46,6 +47,7 @@ import {
   webDavStatus,
   webDavSyncing,
   weReadBooks,
+  weReadSendBookId,
   weReadStatus,
 } from "../store/bookStore";
 import type { BookItem } from "../types";
@@ -250,9 +252,17 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
         },
       },
       {
-        label: "Kindle / KOReader 传书与同步…",
+        label: "Kindle 推送与同步…",
         onSelect: () => kindleModalBookId.set(book.id),
       },
+      ...(["epub", "pdf", "mobi", "azw3", "txt"].includes((book.format || "").toLowerCase())
+        ? [
+            {
+              label: "发送到微信读书…",
+              onSelect: () => weReadSendBookId.set(book.id),
+            },
+          ]
+        : []),
       ...(book.syncStatus === "cloud_only"
         ? [
             {
@@ -403,6 +413,19 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             >
               <Ico icon={FolderOpen} size={13.5} class="text-muted-foreground" />
               <Text class="text-[12.5px] text-foreground">导入文件夹…</Text>
+            </View>
+            <View
+              testID="shelf-import-external-plugins"
+              onPress={() => {
+                importMenuOpen.set(false);
+                openPluginManager();
+              }}
+              role="button"
+              style={{ cursor: "pointer" }}
+              class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] active:opacity-75"
+            >
+              <Ico icon={Layers} size={13.5} class="text-muted-foreground" />
+              <Text class="text-[12.5px] text-foreground">外部书库与插件…</Text>
             </View>
             <If when={isNetBookSourcesEnabled()}>
               <View

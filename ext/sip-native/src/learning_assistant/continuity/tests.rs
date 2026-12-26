@@ -491,8 +491,12 @@ fn nine_voices_get_the_same_dated_evidence_and_auto_prompt_without_a_user_questi
     };
     let tmp = tempfile::tempdir()?;
     let state = Arc::new(make_test_state(tmp.path()));
-    let presets = get_state(&state)?["presets"].as_array().unwrap().clone();
-    assert_eq!(presets.len(), 9);
+    let initial = get_state(&state)?;
+    let core = initial["presets"].as_array().unwrap().clone();
+    let templates = initial["templates"].as_array().unwrap().clone();
+    assert_eq!(core.len(), 3);
+    assert_eq!(templates.len(), 6);
+    let presets: Vec<_> = core.into_iter().chain(templates).collect();
     let now = Local::now();
     let previous = now - Duration::days(36);
     let log = [

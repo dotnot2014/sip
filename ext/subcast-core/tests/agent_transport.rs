@@ -1,5 +1,5 @@
-//! [INPUT]: 启动 Python 合成工具并读取进程记录。
-//! [OUTPUT]: 验证三种协议的本轮图片、代理入口、进程复用、取消、退出清理和生图隔离。
+//! [INPUT]: 使用常规请求参数。启动 Python 合成工具并读取进程记录。
+//! [OUTPUT]: 验证三种协议的本轮图片、代理入口、Claude 逐轮隔离和其他进程复用、取消、退出清理和生图隔离。
 //! [POS]: 在 Unix 上离线测试 Sip 与 OAR 的边界。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 #![cfg(unix)]
@@ -79,6 +79,7 @@ fn request(model: &str) -> Request<'_> {
         model: Some(model),
         effort: Some("high"),
         json: true,
+        quick: false,
     }
 }
 
@@ -90,7 +91,8 @@ async fn all_catalog_entries_use_the_selected_binary_and_a_private_workspace() {
         let answer = peer.ask(kind, "sample").await;
         let log = peer.log();
         let cwd = PathBuf::from(log[0]["cwd"].as_str().unwrap());
-        assert!(cwd.is_dir());
+        assert_eq!(log[0]["cwdExists"], true);
+        assert_eq!(cwd.is_dir(), kind != Kind::Claude);
         let args = log[0]["argv"].as_array().unwrap();
         let text = match kind {
             Kind::Claude => {
@@ -102,9 +104,8 @@ async fn all_catalog_entries_use_the_selected_binary_and_a_private_workspace() {
                     .position(|v| v == "--system-prompt-file")
                     .unwrap();
                 let file = PathBuf::from(args[pos + 1].as_str().unwrap());
-                assert_eq!(fs::read_to_string(&file).unwrap(), "text only");
-                assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
-                agents::reset_pool(Some(kind)).await;
+                assert_eq!(log[0]["instructions"], "text only");
+                assert_eq!(log[0]["sharedPermissions"], 0);
                 assert!(!file.exists());
                 log[1]["message"]["content"].clone()
             }
@@ -315,7 +316,7 @@ async fn resetting_during_initialization_or_model_selection_cancels_before_the_p
 }
 
 #[tokio::test]
-async fn claude_recycles_after_six_turns_and_host_shutdown_drains_all_clients() {
+async fn claude_isolates_each_turn_and_host_shutdown_drains_other_clients() {
     let _guard = SERIAL.lock().await;
     let peer = Peer::new("normal");
     let kind = Kind::Claude;
@@ -340,8 +341,10 @@ async fn claude_recycles_after_six_turns_and_host_shutdown_drains_all_clients() 
         peer.ask(kind, "one").await;
     }
     let first = launches();
-    assert_eq!(first.len(), 1);
-    assert!(!first[0].1.exists());
+    assert_eq!(first.len(), 6);
+    let paths: std::collections::HashSet<_> = first.iter().map(|(_, path)| path).collect();
+    assert_eq!(paths.len(), 6);
+    assert!(paths.iter().all(|path| !path.exists()));
     peer.ask(kind, "one").await;
     peer.ask(kind, "two").await;
     let mut changed = request("two");
@@ -363,10 +366,16 @@ async fn claude_recycles_after_six_turns_and_host_shutdown_drains_all_clients() 
     let all = launches();
     assert_eq!(
         all.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(),
-        ["one", "one", "two", "two"]
+        [
+            "one", "one", "one", "one", "one", "one", "one", "two", "two"
+        ]
     );
     assert_eq!(
-        fs::read_to_string(&all[3].1).unwrap(),
+        peer.log()
+            .iter()
+            .rev()
+            .find(|m| m.get("argv").is_some())
+            .unwrap()["instructions"],
         "different instructions"
     );
     let other = Peer::new("normal");
@@ -383,16 +392,10 @@ async fn claude_recycles_after_six_turns_and_host_shutdown_drains_all_clients() 
 async fn a_delayed_eof_does_not_keep_scratch_files_past_the_quit_budget() {
     let _guard = SERIAL.lock().await;
     let peer = Peer::new("stall-close");
-    assert_eq!(peer.ask(Kind::Claude, "sample").await, "claude");
-    let launch = &peer.log()[0];
-    let cwd = PathBuf::from(launch["cwd"].as_str().unwrap());
-    let args = launch["argv"].as_array().unwrap();
-    let flag = args
-        .iter()
-        .position(|v| v == "--system-prompt-file")
-        .unwrap();
-    let prompt = PathBuf::from(args[flag + 1].as_str().unwrap());
-    assert!(prompt.is_file() && cwd.is_dir());
+    // 用可复用的 Gemini 验证空闲进程退出超时。Claude 每轮结束即回收。
+    assert_eq!(peer.ask(Kind::Gemini, "sample").await, "s1好");
+    let cwd = PathBuf::from(peer.log()[0]["cwd"].as_str().unwrap());
+    assert!(cwd.is_dir());
     let next = Peer::new("normal");
     // Poll shutdown first so we exercise admission while the old peer
     // deliberately holds its end of the pipe open.
@@ -404,7 +407,7 @@ async fn a_delayed_eof_does_not_keep_scratch_files_past_the_quit_budget() {
     assert!(!drained);
     assert!(listing.unwrap_err().to_string().contains("取消"));
     assert!(!next.dir.path().join("wire.jsonl").exists());
-    assert!(!prompt.exists() && !cwd.exists());
+    assert!(!cwd.exists());
     assert_eq!(next.ask(Kind::Gemini, "sample").await, "s1好");
     assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
 }
@@ -612,6 +615,7 @@ async fn codex_image_jobs_are_one_shot_and_do_not_relax_text_policy() {
     let _guard = SERIAL.lock().await;
     let peer = Peer::new("image");
     let kind = Kind::Codex;
+    agents::reset_pool(Some(kind)).await;
     agents::warm(kind, &peer.path).await;
     let out = tempfile::tempdir().unwrap();
     let image = agents::codex_image(&peer.path, out.path(), "fixture", Some("pick"))
@@ -661,10 +665,7 @@ async fn codex_auto_effort_and_multilingual_claude_instructions_are_preserved() 
             .as_str()
             .unwrap(),
     );
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "long transcript\n中文测试"
-    );
+    assert_eq!(log[0]["instructions"], "long transcript\n中文测试");
     assert!(agents::shutdown_pool(Duration::from_secs(4)).await);
     assert!(!path.exists());
 }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 输入框用当前会话标识隔离听写。导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
- * [OUTPUT]: 问答仅在打开或切换内容时回到底部。保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，问答选区浮条复用 `createAiAnswerSelectionState` 防止点击失焦误销毁，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
  * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -85,6 +85,7 @@ import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
+  createAiAnswerSelectionState,
   AiChatFindBar,
   AiComposerQueueTray,
   AiFollowUpChips,
@@ -301,7 +302,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const mediaPastedBlocks = signal<PastedTextBlock[]>([]);
   const mediaComposerFocused = signal(false);
   const mediaDismissedContinueKey = signal<string | null>(null);
-  const mediaAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const mediaAnswerSelection = createAiAnswerSelectionState();
   const mediaFindOpen = signal(false);
   const mediaFindQuery = signal("");
   const mediaFindIdx = signal(0);
@@ -527,8 +528,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       lastEscMediaMs = t;
       if (mediaFindOpen()) {
         mediaFindOpen.set(false);
-      } else if (mediaAnswerSelection()) {
-        mediaAnswerSelection.set(null);
+      } else if (mediaAnswerSelection.selection()) {
+        mediaAnswerSelection.dismiss();
       } else if (mediaNoteSelection.active() && !mediaNoteSelection.savingMode()) {
         mediaNoteSelection.exit();
       }
@@ -688,7 +689,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       mediaPastedBlocks.set([]);
       mediaDraftStore.clear(props.detail().episode.id);
     }
-    mediaAnswerSelection.set(null);
+    mediaAnswerSelection.dismiss();
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       const promptText = vidIntent.mode === "direct" ? vidIntent.prompt : q;
@@ -698,8 +699,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     const intent = detectImageIntent(q);
     const explicitImageRequest =
       aiChatMode() === "draw" ||
-      Boolean(parseImageCommand(q)) ||
-      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+      intent.mode === "direct" ||
+      Boolean(parseImageCommand(q));
     if (explicitImageRequest) {
       const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
       await runMediaImageGen(promptText, q, undefined, undefined, q, undefined, {
@@ -776,16 +777,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }
   }
 
-  function handleMediaAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
-    if (e.dragging) return;
-    const text = (e.text || "").trim();
-    if (text.length < 2 || !e.pageBounds) {
-      mediaAnswerSelection.set(null);
-      return;
-    }
-    mediaAnswerSelection.set({ text, pageBounds: e.pageBounds });
-  }
-
   function saveMediaSnippetAsNote(snippet: string) {
     const clean = snippet.trim();
     if (!clean) return;
@@ -841,7 +832,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     lastDraftEpId = epId;
     questionInput.set(epId ? mediaDraftStore.get(epId) : "");
     mediaAttachedQuote.set(null);
-    mediaAnswerSelection.set(null);
+    mediaAnswerSelection.dismiss();
     mediaPastedBlocks.set([]);
     mediaDismissedContinueKey.set(null);
     mediaFindOpen.set(false);
@@ -2292,7 +2283,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                           onEditVideo={runMediaVideoGen}
                           onOpenImageRedraw={openMediaImageRedraw}
                           onImageToVideo={handleMediaImageToVideo}
-                          onSelectionChange={handleMediaAnswerSelection}
+                          onSelectionChange={mediaAnswerSelection.onSelectionChange}
                           onImagePress={({ image }) =>
                             openMarkdownImageLightbox(turn().content, image.src)
                           }
@@ -2303,6 +2294,12 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                     >
                       <AiUserMessageBubble
                         content={() => turn().content}
+                        onReuse={(text) => {
+                          questionInput.set(text);
+                          mediaComposerInputRef?.focus();
+                        }}
+                        onRetry={(text) => void submitMediaQuestion(text)}
+                        retryDisabled={() => Boolean(liveChatStream() || liveChatPrep())}
                         fontSize={() => companionPrefs().chatFontSize}
                         lineHeight={() =>
                           Math.round(
@@ -2556,13 +2553,12 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             onPress={() => mediaChatScroll.jumpToBottom(true)}
           />
           <AiAnswerSelectionPill
-            selection={() => mediaAnswerSelection()}
+            state={mediaAnswerSelection}
             onQuoteAsk={(text) => {
               mediaAttachedQuote.set(text);
               mediaComposerInputRef?.focus();
             }}
             onSaveNote={(text) => saveMediaSnippetAsNote(text)}
-            onDismiss={() => mediaAnswerSelection.set(null)}
           />
           </View>
 

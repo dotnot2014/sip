@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 用旧版自动检查偏好验证新版本只接受手动操作。depends on expect, open, test from "nsh/test"
- * [OUTPUT]: 校验窄窗设置搜索和双击查词的键盘路径与落点。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
+ * [INPUT]: AssistantStudyChecks 保存图鉴与奖励截图。用旧版自动检查偏好验证新版本只接受手动操作。depends on expect, open, test from "nsh/test"
+ * [OUTPUT]: 区分前台补查与手动刷新。在 macOS 和 Windows 验证原生窗口并截图。核对四种挑战进度、前后台切换、新图标提示队列、稍后、选用与重试。校验窄窗设置搜索和双击查词的键盘路径与落点。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
  * [POS]: Regression suite for redesigned Sip Settings architecture & large model catalog UX
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { shot } from "./AssistantStudyChecks";
 import { expect, open, test } from "nsh/test";
 import { detectImageIntent } from "../src/components/AiChatPrimitives";
 import { resolveProviderEfforts } from "../src/components/BrandIcon";
@@ -300,4 +301,77 @@ test("Windows 启动与进入设置都不检查 CLI 更新，用户操作只在�
   await app.press("id:agent-manual-check");
   await app.waitFor("text:未发现可用更新");
   expect(app.storage()["fixture.checked"]).toBe("2");
+});
+
+for (const platform of ["macos", "windows"] as const) {
+  test(platform + " 图标图鉴 · 锁定项只展示进度，刷新后可切换，重新进入保留选择", async () => {
+    using app = await open("./SettingsRedesign.tsx", { platform, locale:"zh-CN", width:1180, height:800 });
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-search-input");
+    await app.type("id:settings-search-input", "图标");
+    await app.submit("id:settings-search-input");
+    await app.waitFor("id:app-icon-orange");
+    await app.waitFor("text:2 / 3");
+    await app.press("id:app-icon-apricot");
+    await app.waitFor("text:串门找猫 · 从 3 个不同来源各收藏一篇文章。");
+    await app.waitFor("id:quest-visits");
+    await app.press("id:app-icon-porcelain");
+    await app.waitFor("id:quest-palette");
+    await app.press("id:app-icon-blocks");
+    await app.waitFor("id:quest-puzzle");
+    await app.waitFor("text:今天的拼块已到手，隔几天再来也行。");
+    await app.press("id:app-icon-straw");
+    await app.waitFor("id:quest-drinks");
+    await app.waitFor("text:2:09");
+    await app.waitFor("text:三拼特调 · 选 3 集不同的播客或视频，每集听看满 5 分钟。");
+    await app.press("id:app-icon-classic");
+    await app.waitFor("label:经典 S · 使用中");
+    await shot(app, "icon-shelf-" + platform);
+    await app.press("id:icons-refresh");
+    await app.waitFor("text:新解锁了 杏黄猫");
+    await app.waitFor("text:新图标解锁 · 杏黄猫");
+    await shot(app, "icon-reward-" + platform);
+    await app.press("id:icon-reward-use");
+    await app.waitFor("label:杏黄猫 · 使用中");
+    expect(app.shows("id:icon-reward")).toBe(false);
+    await app.press("id:icons-refresh");
+    await app.waitFor("text:新图标解锁 · 骨瓷猫");
+    await app.press("id:icon-reward-later");
+    await app.waitFor("text:新图标解锁 · 鲜橙吸管");
+    expect(app.shows("label:杏黄猫 · 使用中")).toBe(true);
+    await app.press("id:icon-reward-use");
+    await app.waitFor("text:没能换上，再试一次吧。");
+    await app.press("id:icon-reward-use");
+    await app.waitFor("label:鲜橙吸管 · 使用中");
+    expect(app.shows("id:icon-reward")).toBe(false);
+    await app.press("id:settings-nav-reading");
+    await app.press("id:settings-nav-appearance");
+    await app.waitFor("label:鲜橙吸管 · 使用中");
+    expect(app.shows("id:icon-reward")).toBe(false);
+    await app.press("id:app-icon-orange");
+    await app.waitFor("label:鲜橘猫 · 使用中");
+  });
+}
+
+test("图标图鉴 · 回到前台补查，切到后台保留提示，稍后不改图标", async () => {
+  using app = await open("./SettingsRedesign.tsx", { platform:"macos", locale:"zh-CN", width:1180, height:800, storage: { "fixture.iconLifecycle": "1" } });
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-search-input");
+  await app.type("id:settings-search-input", "图标");
+  await app.submit("id:settings-search-input");
+  await app.waitFor("label:杏黄猫 · 2 / 3");
+  await app.setLifecycle("background");
+  expect(app.shows("id:icon-reward")).toBe(false);
+  await app.setLifecycle("active");
+  await app.waitFor("text:新图标解锁 · 杏黄猫");
+  await app.setLifecycle("background");
+  expect(app.shows("id:icon-reward")).toBe(false);
+  await app.setLifecycle("active");
+  await app.waitFor("text:新图标解锁 · 杏黄猫");
+  await app.press("id:icon-reward-later");
+  expect(app.shows("label:鲜橘猫 · 使用中")).toBe(true);
+  // 第三次检查又有两项奖励。上一项保留为可选，不重复展示。
+  await app.waitFor("text:新图标解锁 · 骨瓷猫");
+  await app.waitFor("label:杏黄猫 · 选用");
+  expect(app.shows("text:新图标解锁 · 杏黄猫")).toBe(false);
 });

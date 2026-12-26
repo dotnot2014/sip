@@ -174,6 +174,61 @@ test("悬浮球仅在用户明确开启后显示，升级保留原位置和站�
   }
 });
 
+test("划词操作条默认关闭，并规范未知取值", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "chrome");
+  let stored: Record<string, unknown> = {};
+  const local = { get: async () => stored };
+  Object.defineProperty(globalThis, "chrome", { configurable: true, value: { storage: { local } } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "chrome", original);
+    else Reflect.deleteProperty(globalThis, "chrome");
+  });
+  assert.equal((await loadSettings()).selectionActionMode, "off");
+  for (const [raw, expected] of [
+    ["toolbar", "toolbar"],
+    ["instant", "instant"],
+    ["off", "off"],
+    ["invalid", "off"],
+    [true, "off"],
+    [null, "off"],
+  ] as const) {
+    stored = { sip_ext_settings_v1: { selectionActionMode: raw } };
+    assert.equal((await loadSettings()).selectionActionMode, expected);
+  }
+});
+
+test("aiScenarios 与 tripleKeyMap 默认值避开乔木剪藏并安全规范化", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "chrome");
+  let stored: Record<string, unknown> = {};
+  const local = { get: async () => stored };
+  Object.defineProperty(globalThis, "chrome", { configurable: true, value: { storage: { local } } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "chrome", original);
+    else Reflect.deleteProperty(globalThis, "chrome");
+  });
+  const defaults = await loadSettings();
+  assert.deepEqual(defaults.tripleKeyMap, { bilingual: "t", companion: "b", clip: "s", vocab: "h" });
+  assert.deepEqual(defaults.aiScenarios, {});
+  assert.equal(defaults.asrDefault, "local:auto");
+
+  stored = {
+    sip_ext_settings_v1: {
+      aiScenarios: {
+        ask: { providerId: "  deepseek  ", model: " deepseek-flash " },
+        invalidScenario: { providerId: "evil" },
+        translate: { providerId: "__free__" },
+      },
+      asrDefault: "cloud:asr_123",
+    },
+  };
+  const loaded = await loadSettings();
+  assert.deepEqual(loaded.aiScenarios, {
+    ask: { providerId: "deepseek", model: "deepseek-flash" },
+    translate: { providerId: "__free__" },
+  });
+  assert.equal(loaded.asrDefault, "cloud:asr_123");
+});
+
 test("domainRules normalizes, matches subdomains, and toggles cleanly", () => {
   assert.equal(normalizeHost("WWW.Wikipedia.org"), "wikipedia.org");
   assert.equal(matchesDomain("en.wikipedia.org", ["wikipedia.org"]), true);

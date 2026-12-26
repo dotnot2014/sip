@@ -6,7 +6,7 @@
  */
 import { readSelectionAnchor, extractSentenceAround } from "./selectionAnchor.ts";
 export { extractSentenceAround } from "./selectionAnchor.ts";
-import type { VocabIndexItem } from "./types.ts";
+import type { VocabHighlightStyle, VocabIndexItem } from "./types.ts";
 
 const HIGHLIGHT_STYLE_ID = "sip-ext-vocab-highlight-style";
 const HL_NEW = "sip-vocab-new";
@@ -78,35 +78,89 @@ export function scanTextForVocabHits(
   return hits;
 }
 
-function ensureHighlightStyles(): void {
-  if (document.getElementById(HIGHLIGHT_STYLE_ID)) return;
-  const style = document.createElement("style");
-  style.id = HIGHLIGHT_STYLE_ID;
-  style.textContent = `
+export function buildVocabHighlightCss(style: VocabHighlightStyle): string {
+  if (style === "tint") {
+    return `
+      ::highlight(${HL_NEW}) {
+        background-color: rgba(245, 158, 11, 0.2);
+        color: inherit;
+        text-decoration: none;
+      }
+      ::highlight(${HL_LEARNING}) {
+        background-color: rgba(59, 130, 246, 0.14);
+        color: inherit;
+        text-decoration: none;
+      }
+      ::highlight(${HL_DUE}) {
+        background-color: rgba(233, 111, 26, 0.22);
+        color: inherit;
+        text-decoration: none;
+      }
+    `;
+  }
+  if (style === "wavy") {
+    return `
+      ::highlight(${HL_NEW}) {
+        background-color: rgba(245, 158, 11, 0.24);
+        color: inherit;
+        text-decoration: underline;
+        text-decoration-color: rgba(217, 119, 6, 0.65);
+        text-decoration-thickness: 1.5px;
+      }
+      ::highlight(${HL_LEARNING}) {
+        background-color: rgba(59, 130, 246, 0.16);
+        color: inherit;
+        text-decoration: underline;
+        text-decoration-style: dotted;
+        text-decoration-color: rgba(59, 130, 246, 0.55);
+      }
+      ::highlight(${HL_DUE}) {
+        background-color: rgba(233, 111, 26, 0.24);
+        color: inherit;
+        text-decoration: underline;
+        text-decoration-style: wavy;
+        text-decoration-color: rgba(233, 111, 26, 0.85);
+        text-decoration-thickness: 1.5px;
+      }
+    `;
+  }
+  return `
     ::highlight(${HL_NEW}) {
-      background-color: rgba(245, 158, 11, 0.24);
+      background-color: transparent;
       color: inherit;
       text-decoration: underline;
-      text-decoration-color: rgba(217, 119, 6, 0.65);
+      text-decoration-color: rgba(217, 119, 6, 0.58);
       text-decoration-thickness: 1.5px;
     }
     ::highlight(${HL_LEARNING}) {
-      background-color: rgba(59, 130, 246, 0.16);
+      background-color: transparent;
       color: inherit;
       text-decoration: underline;
       text-decoration-style: dotted;
-      text-decoration-color: rgba(59, 130, 246, 0.55);
+      text-decoration-color: rgba(59, 130, 246, 0.52);
+      text-decoration-thickness: 1.5px;
     }
     ::highlight(${HL_DUE}) {
-      background-color: rgba(233, 111, 26, 0.24);
+      background-color: transparent;
       color: inherit;
       text-decoration: underline;
-      text-decoration-style: wavy;
-      text-decoration-color: rgba(233, 111, 26, 0.85);
+      text-decoration-color: rgba(233, 111, 26, 0.78);
       text-decoration-thickness: 1.5px;
     }
   `;
-  (document.head ?? document.documentElement).appendChild(style);
+}
+
+function ensureHighlightStyles(style: VocabHighlightStyle = "underline"): void {
+  const css = buildVocabHighlightCss(style);
+  const existing = document.getElementById(HIGHLIGHT_STYLE_ID);
+  if (existing) {
+    existing.textContent = css;
+    return;
+  }
+  const el = document.createElement("style");
+  el.id = HIGHLIGHT_STYLE_ID;
+  el.textContent = css;
+  (document.head ?? document.documentElement).appendChild(el);
 }
 
 type HighlightRegistry = {
@@ -137,10 +191,16 @@ function shouldSkipNode(node: Node): boolean {
 
 export class VocabHighlighter {
   private enabled = true;
+  private style: VocabHighlightStyle = "underline";
   private lookupMap = new Map<string, VocabIndexItem>();
   private mutationObserver: MutationObserver | null = null;
   private debounceTimer: number | null = null;
   private lastHitCount = 0;
+
+  setStyle(style: VocabHighlightStyle): void {
+    this.style = style;
+    ensureHighlightStyles(this.style);
+  }
 
   setItems(items: VocabIndexItem[]): void {
     this.lookupMap = buildVocabLookupMap(items);
@@ -184,7 +244,7 @@ export class VocabHighlighter {
     const reg = getHighlightRegistry();
     const HighlightCtor = getHighlightConstructor();
     if (!reg || !HighlightCtor) return 0;
-    ensureHighlightStyles();
+    ensureHighlightStyles(this.style);
 
     const newRanges: Range[] = [];
     const learningRanges: Range[] = [];

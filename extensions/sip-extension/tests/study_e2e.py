@@ -1,6 +1,6 @@
 """
 [INPUT]: BRIDGE 指向临时 Sip，SUBCAST_DATA_DIR 属于同一隔离进程。SIP_MV3_DIR 指向 Chrome 产物。
-[OUTPUT]: 经过真实配对、划线、讲解、追问、对读、定位与出题。只在回环接口模拟模型响应。
+[OUTPUT]: 经过真实配对、划线、讲解、追问、对读与定位。只在回环接口模拟模型响应。
 [POS]: 专供隔离测试环境。在干净的临时资料中记录模型实际收到的字段。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -123,7 +123,7 @@ def run(ctx, out, port):
     assert panel.locator(".cb-body").evaluate("el=>el.scrollWidth<=el.clientWidth")
     panel.locator("[data-remove]").click()
     expect(panel.locator("[data-follow]")).to_have_value("原句草稿")
-    # 触发后台休眠，再用同一侧栏读取选文、提问与发起练习。
+    # 触发后台休眠，再用同一侧栏读取选文、提问并检查已移除的入口。
     cdp = ctx.new_cdp_session(host)
     def workers():
         return [t["targetId"] for t in cdp.send("Target.getTargets")["targetInfos"]
@@ -158,9 +158,6 @@ def run(ctx, out, port):
     assert not resumed.evaluate("!!globalThis.__studyProbe")
     cdp.detach()
     print("PASS selection, explicit ask, temporary removal, worker restart")
-    panel.locator("[data-practice]").click()
-    expect(panel.get_by_role("status").filter(has_text="已发送到 Sip")).to_be_visible()
-    print("PASS narrow, draft, desktop practice receipt")
 
 
 if __name__ == "__main__":

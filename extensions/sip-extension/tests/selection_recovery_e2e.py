@@ -1,6 +1,6 @@
 """
 [INPUT]: 实际 Chrome MV3 构建、Playwright 和合成的 Sip 回环服务。
-[OUTPUT]: 给指定划线练习提供回环响应。验证原文保存与补译、跨标签冲突、断网重试和引擎标签。
+[OUTPUT]: 验证原文保存与补译、跨标签冲突、断网重试和引擎标签。
 [POS]: 测试浏览器选区卡、扩展后台和桥接响应。拒绝所有外部网络访问。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from e2e_harness import install_fast_screenshot_patch
 from reading_e2e import ARTICLE_HTML, PAGE, PARA_ONE, QUOTE, TOKEN, set_settings
 
 PRIMARY = "清晰的记录有助于理解变化。"
@@ -27,7 +28,6 @@ NEVER_FOUND = "zzzzvfrg"
 def fixture_server():
     bridge = {"mode": "success", "lookups": [], "batches": [], "writes": [], "saved": {}, "pair_attempts": 0}
     bridge["edits"] = []
-    bridge.update(practice="ready", attempts=[], release=Event())
     body = ARTICLE_HTML + f'<p>Local dictionary: <span id="missing-word">{NEVER_FOUND}</span></p>'
 
     class Handler(BaseHTTPRequestHandler):
@@ -69,9 +69,8 @@ def fixture_server():
                 bridge["batches"].append(payload)
                 self.send(200, {"ok": True, "translations": [PRIMARY for _ in payload["texts"]]})
             elif url.path == "/api/ext/handshake":
-                capabilities = [] if bridge["practice"] == "legacy" else ["highlightPractice"]
                 self.send(200, {"ok": True, "app": "回环夹具", "protocolVersion": 4,
-                                "capabilities": capabilities})
+                                "capabilities": []})
             elif url.path == "/api/ext/highlights/by-url":
                 self.send(200, {"ok": True, "highlights": list(bridge["saved"].values())})
             elif url.path == "/api/ext/highlight/add":
@@ -80,19 +79,6 @@ def fixture_server():
                     **payload, "id": str(len(bridge["saved"]) + 1), "createdAt": 1,
                 })
                 self.send(200, {"ok": True, "highlight": item})
-            elif url.path == "/api/ext/highlight/practice":
-                bridge["attempts"].append(payload)
-                mode = bridge["practice"]
-                if mode == "offline":
-                    self.close_connection = True
-                    self.connection.shutdown(socket.SHUT_RDWR)
-                    return
-                if mode == "missing":
-                    return self.send(404, {"ok": False, "errorCode": "highlight_missing"})
-                if mode == "late":
-                    assert bridge["release"].wait(8)
-                result = "wrong" if mode == "mismatched" else payload["id"]
-                self.send(200, {"ok": True, "highlightId": result})
             elif url.path == "/api/ext/highlight/translation":
                 bridge["edits"].append(payload)
                 item = next(item for item in bridge["saved"].values() if item["id"] == payload["id"])
@@ -170,7 +156,14 @@ def open_article(page, origin):
     expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
 
 
+def reset_session(page, worker, origin):
+    worker.evaluate("() => chrome.storage.local.remove('sip_ext_settings_v1')")
+    set_settings(worker, origin)
+    open_article(page, origin)
+
+
 def run(extension, evidence):
+    install_fast_screenshot_patch()
     evidence.mkdir(parents=True, exist_ok=True)
     with fixture_server() as (origin, bridge), TemporaryDirectory(prefix="sip-recovery-mv3-") as profile, sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
@@ -190,8 +183,10 @@ def run(extension, evidence):
             set_settings(worker, origin)
             open_article(page, origin)
             card = select(page, "#quote-second")
-            expect(card.get_by_text("结果来源 · 微软翻译")).to_be_visible()
-            expect(card.get_by_role("button", name="智能")).to_have_attribute("aria-pressed", "true")
+            expect(card.locator("[data-act='toggle-engine-menu']")).to_contain_text("翻译 · 微软翻译")
+            card.locator("[data-act='toggle-engine-menu']").click()
+            expect(card.get_by_role("menuitemcheckbox", name="智能")).to_have_attribute("aria-checked", "true")
+            page.keyboard.press("Escape")
             page.keyboard.press("h")
             expect(card.get_by_text("已高亮保存")).to_be_visible()
             first_save, = bridge["writes"]
@@ -200,8 +195,9 @@ def run(extension, evidence):
             expect(card).to_have_count(0)
 
             bridge["mode"] = "failure"
+            reset_session(page, worker, origin)
             card = select(page, "#quote-second")
-            expect(card.get_by_role("button", name="重试翻译")).to_be_visible()
+            expect(card.get_by_role("button", name="重试", exact=True)).to_be_visible()
             expect(card.get_by_role("button", name="重新连接 Sip")).to_have_count(0)
             page.keyboard.press("h")
             expect(card.get_by_text("已高亮保存")).to_be_visible()
@@ -243,8 +239,10 @@ def run(extension, evidence):
             expect(card.get_by_text("划线译文已更新", exact=True)).to_be_visible()
             assert saved_plain["quoteZh"] == PRIMARY
             assert bridge["edits"][-1] == {"id": saved_plain["id"], "previousQuoteZh": "", "quoteZh": PRIMARY}
-            card.get_by_role("button", name="对比", exact=True).click()
-            card.get_by_role("button", name="用这版", exact=True).click()
+            card.locator("[data-act='toggle-engine-menu']").click()
+            card.locator("[data-engine='google']").click()
+            expect(card.locator("[data-adopt-engine='google']")).to_be_visible()
+            card.locator("[data-adopt-engine='google']").click()
             draft = card.get_by_role("textbox", name="批注", exact=True)
             draft.fill("这里是没有提交的批注")
             saved_plain["quoteZh"] = "另一个窗口里的新版"
@@ -259,46 +257,54 @@ def run(extension, evidence):
             assert bridge["edits"][-1] == {"id": saved_plain["id"], "previousQuoteZh": PRIMARY, "quoteZh": COMPARISON}
             page.screenshot(path=evidence / "13-late-translation-keeps-draft.png")
             draft.fill("")
+            card.locator("[data-remove-engine='google']").click()
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             page.set_viewport_size({"width": 1120, "height": 790})
             print("PASS add translation later, keep draft on old desktop and concurrent change")
 
             bridge["mode"] = "compare"
+            reset_session(page, worker, origin)
             card = select(page, "#quote-second")
-            expect(card.get_by_role("button", name="重试翻译")).to_be_visible()
-            card.get_by_role("button", name="对比", exact=True).click()
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            expect(card.get_by_text("对比 · 微软翻译", exact=True)).to_be_visible()
-            expect(card.get_by_role("button", name="智能")).to_have_attribute("aria-pressed", "true")
+            expect(card.get_by_role("button", name="重试", exact=True)).to_be_visible()
+            card.locator("[data-act='toggle-engine-menu']").click()
+            card.locator("[data-engine='google']").click()
+            expect(card.locator("[data-engine-block='google']")).to_contain_text(COMPARISON)
+            expect(card.locator("[data-engine-block='google']")).to_contain_text("微软翻译")
+            expect(card.get_by_role("menuitemcheckbox", name="智能")).to_have_attribute("aria-checked", "true")
+            page.keyboard.press("Escape")
             assert bridge["lookups"][-1]["engine"] == "google"
             page.screenshot(path=evidence / "12-comparison-visible-after-main-failure.png")
             bridge["mode"] = "success"
-            card.get_by_role("button", name="重试翻译").click()
-            expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
-            expect(card.get_by_text("结果来源 · 微软翻译")).to_be_visible()
+            card.locator("[data-retry-engine='auto']").first.click()
+            expect(card.locator("[data-engine-block='auto']")).to_contain_text(PRIMARY)
             assert bridge["lookups"][-1]["engine"] == "auto" and bridge["pair_attempts"] == 0
+            card.locator("[data-remove-engine='google']").click()
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             bridge["mode"] = "compare"
             card = select(page, "#quote-first")
-            expect(card.get_by_role("button", name="重试翻译")).to_be_visible()
-            card.get_by_role("button", name="对比", exact=True).click()
-            expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
+            expect(card.get_by_role("button", name="重试", exact=True)).to_be_visible()
+            card.locator("[data-act='toggle-engine-menu']").click()
+            card.locator("[data-engine='google']").click()
+            expect(card.locator("[data-engine-block='google']")).to_contain_text(COMPARISON)
+            page.keyboard.press("Escape")
             page.keyboard.press("h")
             expect(card.get_by_text("已高亮保存")).to_be_visible()
             saved_comparison = bridge["writes"][-1]
             assert saved_comparison["quoteZh"] == COMPARISON
             assert saved_comparison["externalId"] != first_save["externalId"]
+            card.locator("[data-remove-engine='google']").click()
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             print("PASS comparison remains visible after primary error and native source differs from preference")
 
             bridge["mode"] = "unreachable"
+            reset_session(page, worker, origin)
             card = select(page, "#quote-second")
             expect(card.get_by_role("button", name="重新连接 Sip")).to_be_visible()
             expect(card.get_by_role("button", name="保存原文")).to_be_disabled()
-            expect(card.get_by_role("button", name="重试翻译")).to_have_count(0)
+            expect(card.get_by_role("button", name="重试", exact=True)).to_have_count(0)
             bridge["mode"] = "success"
             card.get_by_role("button", name="重新连接 Sip").click()
             expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
@@ -318,9 +324,10 @@ def run(extension, evidence):
                     assert not fallback.get("sentence") and not fallback.get("passage")
                 page.keyboard.press("Escape")
                 expect(card).to_have_count(0)
+            reset_session(page, worker, origin)
             card = select(page, "#quote-second")
             expect(card.get_by_text("旧版翻译接口暂不可达")).to_be_visible()
-            expect(card.get_by_role("button", name="重试翻译")).to_be_visible()
+            expect(card.get_by_role("button", name="重试", exact=True)).to_be_visible()
             expect(card.get_by_role("button", name="保存原文")).to_be_enabled()
             print("PASS real loopback connection loss, dictionary miss, and legacy bridge responses")
         finally:

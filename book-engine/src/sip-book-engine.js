@@ -1,6 +1,6 @@
 /**
  * [INPUT]: PDF.js TextLayer 读取缓存的文本、字体与页坐标。qiaomu-reader 提供 CMaps 和 WASM。Foliate、Marked 与文本解析器加载其他书籍。book-engine.css 和系统滚动条决定可视范围。
- * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
+ * [OUTPUT]: PDF 按页加载笔迹和文本框，向宿主提交变更。通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
  * [POS]: WKWebView 与 WebView2 的离线阅读画布。支持 EPUB、PDF、MOBI、AZW3、FB2、CBZ、Markdown、TXT 和 HTML。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,6 +16,9 @@ import { PDF_CMAP_OPTIONS } from "../../../qiaomu-reader/src/pdf-cmaps.js";
 import { buildPdfObjectColors } from "./pdf-theme.js";
 import { buildAnnotatedPdfBytes } from "./pdf-annot-export.js";
 import { PdfFourViewController } from "./pdf-bilingual-view.js";
+import { PdfMarkupController } from "./pdf-markup.js";
+import { extractPdfPageBlocks } from "./pdf-layout.js";
+import { PdfXrefIndex, extractTextCrossRefs } from "./pdf-xrefs.js";
 import {
   packPdfDocumentContext,
   pdfPageKind,
@@ -832,6 +835,9 @@ class SipBookController {
     this.pdfObserver = null;
     this.pdfSearchHits = [];
     this.pdfToc = [];
+    this.pdfXrefIndex = new PdfXrefIndex();
+    this.pdfSmartCandidates = [];
+    this.pdfMarkup = new PdfMarkupController(this, postToHost);
     this.pdfFourView = new PdfFourViewController(this, postToHost);
     this.ttsOverlayId = null;
     this.activeTtsCfi = null;
@@ -883,7 +889,11 @@ class SipBookController {
     this.pdfReturnPillEl?.remove();
     this.pdfReturnPillEl = null;
     this.pdfReturnStack = [];
+    this.pdfXrefIndex?.reset();
+    this.pdfSmartCandidates = [];
+    this.pdfMarkup?.reset();
     this.pdfFourView?.reset();
+    document.getElementById("sip-pdf-lightbox")?.remove();
     if (this.pdfDoc) {
       try { this.pdfDoc.destroy(); } catch {}
       this.pdfDoc = null;
@@ -1446,11 +1456,24 @@ class SipBookController {
       return;
     }
 
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === "z" || e.key === "Z")) {
-      e.preventDefault();
-      e.stopPropagation();
-      postToHost("undoHighlight");
-      return;
+    if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y")) {
+      if (this.mode === "pdf" && this.pdfMarkup) {
+        const isRedo = e.shiftKey || e.key === "y" || e.key === "Y";
+        if (this.pdfMarkup.toolMode !== "select" || (isRedo ? this.pdfMarkup.redoStack.length : this.pdfMarkup.undoStack.length)) {
+          const handled = isRedo ? this.pdfMarkup.redo() : this.pdfMarkup.undo();
+          if (handled) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
+      }
+      if (!e.shiftKey && (e.key === "z" || e.key === "Z")) {
+        e.preventDefault();
+        e.stopPropagation();
+        postToHost("undoHighlight");
+        return;
+      }
     }
 
     if ((e.metaKey || e.ctrlKey) && this.mode === "pdf") {
@@ -1515,6 +1538,17 @@ class SipBookController {
     }
 
     if (e.key === "Escape") {
+      if (document.getElementById("sip-pdf-lightbox")) {
+        document.getElementById("sip-pdf-lightbox")?.remove();
+        e.preventDefault();
+        return;
+      }
+      if (this.mode === "pdf" && this.pdfMarkup && this.pdfMarkup.toolMode !== "select") {
+        this.pdfMarkup.setConfig({ toolMode: "select" });
+        postToHost("pdfToolModeChanged", { mode: "select" });
+        e.preventDefault();
+        return;
+      }
       (sourceDoc || document).getSelection?.()?.removeAllRanges?.();
       this.activeSelection = null;
       postToHost("selectionCleared");
@@ -1863,6 +1897,7 @@ class SipBookController {
     shell.appendChild(badge);
 
     this.bindPdfRegionSelect(shell, pageNum);
+    this.pdfMarkup?.attachToPageShell(shell, pageNum);
     return shell;
   }
 
@@ -1987,6 +2022,13 @@ class SipBookController {
         }
         // Build internal/external PDF link layer with hover preview (patch 06 + citation preview)
         await this.renderPdfLinksForPage(page, pageNum, shell, baseVp, displayW, epoch);
+        // Auto cross-ref supplement for PDFs lacking native Link annotations
+        await this.renderPdfAutoXrefsForPage(page, pageNum, shell, baseVp, displayW, epoch);
+        // Paint AI smart annotation candidate overlays (distinct dashed style)
+        const tlNow = shell.querySelector(".sip-pdf-text-layer");
+        if (tlNow) this.paintPdfSmartCandidatesForPage(shell, pageNum, tlNow);
+        // Render persistent freehand ink strokes & typed text boxes
+        this.pdfMarkup?.renderPage(shell, pageNum);
       };
 
       if (typeof window.requestIdleCallback === "function") {
@@ -2074,6 +2116,382 @@ class SipBookController {
       layer.appendChild(a);
     }
     shell.appendChild(layer);
+  }
+
+  async captureFullPdfPageSelection(pageNum) {
+    if (this.mode !== "pdf" || !this.pdfDoc) return;
+    const p = Math.max(1, Math.min(this.pdfTotalPages, Number(pageNum) || this.pdfPage || 1));
+    const norm = { x: 0, y: 0, width: 1, height: 1 };
+    const { imageDataUrl, imageBase64 } = await this.capturePdfRegionImage(p, norm);
+    const pageText = this.pdfTextCache.get(p) || "";
+    const surrounding = pageText.slice(0, 600);
+    const label = `[整页截图 · 第 ${p} 页]`;
+    postToHost("pdfRegionSelected", {
+      page: p,
+      cfi: `pdf-page:${p}#region=0,0,1,1`,
+      regionRect: norm,
+      label,
+      surrounding,
+      imageDataUrl,
+      imageBase64,
+      rect: {
+        x: Math.round(window.innerWidth * 0.5 - 80),
+        y: Math.round(window.innerHeight * 0.35),
+        width: 160,
+        height: 40,
+      },
+    });
+  }
+
+  /** Capture a high-res true-color (white paper, no dark-mode inversion) crop of a PDF page region. */
+  async capturePdfRegionImage(pageNum, normRect) {
+    if (!this.pdfDoc) return { imageDataUrl: "", imageBase64: "" };
+    try {
+      const page = await this.pdfDoc.getPage(pageNum);
+      const baseVp = page.getViewport({ scale: 1 });
+      const scale = Math.min(2.2, 1600 / Math.max(1, baseVp.width, baseVp.height));
+      const vp = page.getViewport({ scale });
+      const fullCanvas = document.createElement("canvas");
+      fullCanvas.width = Math.max(1, Math.round(vp.width));
+      fullCanvas.height = Math.max(1, Math.round(vp.height));
+      const fullCtx = fullCanvas.getContext("2d", { alpha: false });
+      fullCtx.fillStyle = "#ffffff";
+      fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+      await page.render({ canvasContext: fullCtx, viewport: vp }).promise;
+
+      const sx = Math.max(0, Math.floor((normRect?.x ?? 0) * fullCanvas.width));
+      const sy = Math.max(0, Math.floor((normRect?.y ?? 0) * fullCanvas.height));
+      const sw = Math.max(1, Math.min(fullCanvas.width - sx, Math.round((normRect?.width ?? 1) * fullCanvas.width)));
+      const sh = Math.max(1, Math.min(fullCanvas.height - sy, Math.round((normRect?.height ?? 1) * fullCanvas.height)));
+
+      const cropCanvas = document.createElement("canvas");
+      cropCanvas.width = sw;
+      cropCanvas.height = sh;
+      const cropCtx = cropCanvas.getContext("2d", { alpha: false });
+      cropCtx.fillStyle = "#ffffff";
+      cropCtx.fillRect(0, 0, sw, sh);
+      cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+      const imageDataUrl = cropCanvas.toDataURL("image/png");
+      const jpegUrl = cropCanvas.toDataURL("image/jpeg", 0.9);
+      const imageBase64 = jpegUrl.includes(",") ? jpegUrl.split(",")[1] : "";
+
+      fullCanvas.width = fullCanvas.height = 0;
+      cropCanvas.width = cropCanvas.height = 0;
+      return { imageDataUrl, imageBase64 };
+    } catch {
+      return { imageDataUrl: "", imageBase64: "" };
+    }
+  }
+
+  /** High-resolution white-paper PDF page/figure lightbox with wheel zoom, pan, Esc close & Save PNG. */
+  async openPdfPageLightbox(pageNum, highlightRect = null) {
+    if (!this.pdfDoc) return;
+    const p = Math.max(1, Math.min(this.pdfTotalPages, Number(pageNum) || this.pdfPage || 1));
+    document.getElementById("sip-pdf-lightbox")?.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "sip-pdf-lightbox";
+    overlay.className = "sip-pdf-lightbox";
+
+    const bar = document.createElement("div");
+    bar.className = "sip-pdf-lightbox-bar";
+    const title = document.createElement("span");
+    title.className = "sip-pdf-lightbox-title";
+    title.textContent = `原页高清灯箱 · 第 ${p} / ${this.pdfTotalPages} 页`;
+
+    const controls = document.createElement("div");
+    controls.className = "sip-pdf-lightbox-controls";
+    let zoom = 1.0;
+    const zoomLabel = document.createElement("span");
+    zoomLabel.className = "sip-pdf-lightbox-zoom";
+    zoomLabel.textContent = "100%";
+
+    const stage = document.createElement("div");
+    stage.className = "sip-pdf-lightbox-stage";
+    const wrap = document.createElement("div");
+    wrap.className = "sip-pdf-lightbox-page";
+    const img = document.createElement("img");
+    img.alt = `第 ${p} 页原图`;
+    wrap.appendChild(img);
+
+    if (highlightRect && typeof highlightRect.x === "number") {
+      const box = document.createElement("div");
+      box.className = "sip-pdf-lightbox-target";
+      box.style.left = `${highlightRect.x * 100}%`;
+      box.style.top = `${highlightRect.y * 100}%`;
+      box.style.width = `${highlightRect.width * 100}%`;
+      box.style.height = `${highlightRect.height * 100}%`;
+      wrap.appendChild(box);
+    }
+    stage.appendChild(wrap);
+
+    const applyZoom = (next) => {
+      zoom = Math.max(0.25, Math.min(4.0, Number(next.toFixed(2))));
+      wrap.style.transform = `scale(${zoom})`;
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    };
+
+    const mkBtn = (label, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "sip-pdf-lightbox-btn";
+      b.textContent = label;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+
+    controls.appendChild(mkBtn("−", () => applyZoom(zoom - 0.25)));
+    controls.appendChild(zoomLabel);
+    controls.appendChild(mkBtn("+", () => applyZoom(zoom + 0.25)));
+    controls.appendChild(mkBtn("100%", () => applyZoom(1.0)));
+    controls.appendChild(
+      mkBtn("保存 PNG", async () => {
+        const res = await this.capturePdfRegionImage(
+          p,
+          highlightRect && typeof highlightRect.x === "number"
+            ? highlightRect
+            : { x: 0, y: 0, width: 1, height: 1 }
+        );
+        postToHost("saveBookImage", { src: `pdf-page-${p}`, dataUrl: res.imageDataUrl });
+      })
+    );
+    controls.appendChild(mkBtn("关闭", () => overlay.remove()));
+
+    bar.appendChild(title);
+    bar.appendChild(controls);
+    overlay.appendChild(bar);
+    overlay.appendChild(stage);
+    document.body.appendChild(overlay);
+
+    // Wheel zoom
+    stage.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        applyZoom(zoom + (ev.deltaY < 0 ? 0.15 : -0.15));
+      },
+      { passive: false }
+    );
+
+    // Drag to pan
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origSL = 0;
+    let origST = 0;
+    stage.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      dragging = true;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      origSL = stage.scrollLeft;
+      origST = stage.scrollTop;
+    });
+    window.addEventListener("mousemove", (ev) => {
+      if (!dragging || !overlay.isConnected) return;
+      stage.scrollLeft = origSL - (ev.clientX - startX);
+      stage.scrollTop = origST - (ev.clientY - startY);
+    });
+    window.addEventListener("mouseup", () => {
+      dragging = false;
+    });
+
+    overlay.addEventListener("click", (ev) => {
+      if (ev.target === overlay) overlay.remove();
+    });
+
+    try {
+      const page = await this.pdfDoc.getPage(p);
+      const baseVp = page.getViewport({ scale: 1 });
+      const scale = Math.min(2.4, 2000 / Math.max(1, baseVp.width));
+      const vp = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(vp.width));
+      canvas.height = Math.max(1, Math.round(vp.height));
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      if (!overlay.isConnected) {
+        canvas.width = canvas.height = 0;
+        return;
+      }
+      img.src = canvas.toDataURL("image/png");
+      wrap.style.width = `${Math.round(baseVp.width * 1.25)}px`;
+      wrap.style.height = `${Math.round(baseVp.height * 1.25)}px`;
+      canvas.width = canvas.height = 0;
+      if (highlightRect && typeof highlightRect.y === "number") {
+        setTimeout(() => {
+          const targetY = (highlightRect.y + highlightRect.height / 2) * wrap.offsetHeight;
+          stage.scrollTop = Math.max(0, targetY - stage.clientHeight / 2);
+        }, 40);
+      }
+    } catch {}
+  }
+
+  /** Supplement PDFs lacking native Link annotations with regex cross-reference hotspots (Fig/Table/Eq/[N]). */
+  async renderPdfAutoXrefsForPage(page, pageNum, shell, baseVp, displayW, epoch) {
+    if (!this.pdfDoc || epoch !== this.pdfRenderEpoch || !shell.isConnected) return;
+    shell.querySelector(".sip-pdf-xref-layer")?.remove();
+    const textLayer = shell.querySelector(".sip-pdf-text-layer");
+    if (!textLayer) return;
+
+    const textContent = await this.getCachedPdfTextContent(page, pageNum);
+    if (epoch !== this.pdfRenderEpoch || !shell.isConnected) return;
+    const blocks = extractPdfPageBlocks(page, pageNum, textContent);
+    this.pdfXrefIndex.indexPage(pageNum, blocks, this.pdfTextCache.get(pageNum) || "");
+
+    const existingLinks = Array.from(shell.querySelectorAll(".sip-pdf-link")).map((el) =>
+      el.getBoundingClientRect()
+    );
+    const shellRect = shell.getBoundingClientRect();
+    const layer = document.createElement("div");
+    layer.className = "sip-pdf-xref-layer";
+    const spans = Array.from(textLayer.querySelectorAll("span"));
+    let count = 0;
+
+    for (const span of spans) {
+      if (count >= 48) break;
+      const txt = span.textContent || "";
+      if (txt.length < 3 || txt.length > 140) continue;
+      const refs = extractTextCrossRefs(txt);
+      if (!refs.length) continue;
+      const sr = span.getBoundingClientRect();
+      if (sr.width < 6 || sr.height < 6) continue;
+      const covered = existingLinks.some(
+        (lr) =>
+          lr.left < sr.right && lr.right > sr.left && lr.top < sr.bottom && lr.bottom > sr.top
+      );
+      if (covered) continue;
+
+      const ref = refs[0];
+      const relL = sr.left - shellRect.left;
+      const relT = sr.top - shellRect.top;
+      const a = document.createElement("button");
+      a.type = "button";
+      a.className = "sip-pdf-xref-link";
+      a.style.left = `${relL}px`;
+      a.style.top = `${relT}px`;
+      a.style.width = `${sr.width}px`;
+      a.style.height = `${sr.height}px`;
+      a.addEventListener("mouseenter", (ev) => {
+        const target = this.pdfXrefIndex.resolveTarget(ref);
+        if (target) {
+          this.showXrefSnippetCard(target.label, target.snippet, target.pageNum, ev.clientX, ev.clientY);
+        } else if (ref.kind === "citation") {
+          const backs = this.pdfXrefIndex.resolveBackrefs(ref.id);
+          if (backs.length) {
+            this.showXrefSnippetCard(
+              `引用回跳 [${ref.id}]`,
+              `正文第 ${backs.join("、")} 页引用了该条目（点击跳回）`,
+              backs[0],
+              ev.clientX,
+              ev.clientY
+            );
+          }
+        }
+      });
+      a.addEventListener("mouseleave", () => this.hidePdfLinkPreview());
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.hidePdfLinkPreview();
+        const target = this.pdfXrefIndex.resolveTarget(ref);
+        if (target && target.pageNum !== pageNum) {
+          this.pushPdfReturnPoint(pageNum);
+          void this.navigate({ action: "gotoPage", target: target.pageNum });
+          return;
+        }
+        if (ref.kind === "citation") {
+          const backs = this.pdfXrefIndex.resolveBackrefs(ref.id).filter((bp) => bp !== pageNum);
+          if (backs.length) {
+            this.pushPdfReturnPoint(pageNum);
+            void this.navigate({ action: "gotoPage", target: backs[0] });
+          }
+        }
+      });
+      layer.appendChild(a);
+      count++;
+    }
+    if (count > 0) shell.appendChild(layer);
+  }
+
+  showXrefSnippetCard(label, snippet, pageNum, clientX, clientY) {
+    this.hidePdfLinkPreview();
+    const card = document.createElement("div");
+    card.className = "sip-pdf-ref-preview";
+    const head = document.createElement("div");
+    head.className = "sip-pdf-ref-preview-head";
+    head.textContent = `${label} · 第 ${pageNum} 页（点击跳转）`;
+    const body = document.createElement("div");
+    body.className = "sip-pdf-xref-snippet";
+    body.textContent = snippet || "暂无预览文本";
+    card.appendChild(head);
+    card.appendChild(body);
+    const left = Math.max(12, Math.min(window.innerWidth - 360, clientX + 14));
+    const top = Math.max(12, Math.min(window.innerHeight - 160, clientY + 14));
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+    document.body.appendChild(card);
+    this.pdfHoverPreviewEl = card;
+  }
+
+  setPdfSmartCandidates(candidates) {
+    this.pdfSmartCandidates = Array.isArray(candidates) ? candidates : [];
+    document.querySelectorAll(".sip-pdf-page-shell").forEach((shell) => {
+      const p = Number(shell.getAttribute("data-pdf-page"));
+      const tl = shell.querySelector(".sip-pdf-text-layer");
+      if (p && tl) this.paintPdfSmartCandidatesForPage(shell, p, tl);
+    });
+  }
+
+  /** Render translucent dashed AI smart-annotation candidate overlays distinct from user highlights. */
+  paintPdfSmartCandidatesForPage(shell, pageNum, textLayer) {
+    shell.querySelector(".sip-pdf-smart-layer")?.remove();
+    const list = (this.pdfSmartCandidates || []).filter(
+      (c) => !c.page || Number(c.page) === pageNum
+    );
+    if (!list.length || !textLayer) return;
+
+    const layer = document.createElement("div");
+    layer.className = "sip-pdf-smart-layer";
+    const shellRect = shell.getBoundingClientRect();
+    const spans = Array.from(textLayer.querySelectorAll("span"));
+
+    for (const cand of list) {
+      const needle = String(cand.quote || "").replace(/\s+/g, "").toLowerCase();
+      if (needle.length < 2) continue;
+      const color = ["yellow", "green", "blue", "red"].includes(cand.color)
+        ? cand.color
+        : "yellow";
+      const isUnderline = cand.type === "underline";
+      let matched = 0;
+      for (const span of spans) {
+        const st = (span.textContent || "").replace(/\s+/g, "").toLowerCase();
+        if (st.length < 2) continue;
+        const hit =
+          (needle.length >= 6 && needle.includes(st) && st.length >= 3) ||
+          st.includes(needle.slice(0, Math.min(12, needle.length)));
+        if (!hit) continue;
+        const sr = span.getBoundingClientRect();
+        if (sr.width < 2 || sr.height < 2) continue;
+        const box = document.createElement("div");
+        box.className = `${isUnderline ? "sip-pdf-smart-ul" : "sip-pdf-smart-hl"} sip-smart-${color}`;
+        box.style.left = `${sr.left - shellRect.left}px`;
+        box.style.top = `${sr.top - shellRect.top}px`;
+        box.style.width = `${sr.width}px`;
+        box.style.height = `${sr.height}px`;
+        box.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          postToHost("pdfSmartCandidateClick", { id: cand.id });
+        });
+        layer.appendChild(box);
+        matched++;
+        if (matched >= 10) break;
+      }
+    }
+    if (layer.childNodes.length) shell.appendChild(layer);
   }
 
   hidePdfLinkPreview() {
@@ -2172,12 +2590,13 @@ class SipBookController {
     }
   }
 
-  /** Option/Alt + drag on a PDF page to select any figure/table/formula box for annotation or AI explanation. */
+  /** Trigger region marquee selection when in `region` tool mode (no Alt needed) OR while holding Option/Alt. */
   bindPdfRegionSelect(shell, pageNum) {
     if (shell.dataset.regionBound === "1") return;
     shell.dataset.regionBound = "1";
     shell.addEventListener("mousedown", (ev) => {
-      if (!ev.altKey || ev.button !== 0) return;
+      const regionMode = this.pdfMarkup?.toolMode === "region";
+      if ((!regionMode && !ev.altKey) || ev.button !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
       const shellRect = shell.getBoundingClientRect();
@@ -2220,18 +2639,22 @@ class SipBookController {
         const pageText = this.pdfTextCache.get(pageNum) || "";
         const surrounding = pageText.slice(0, 600);
         const label = `[图表区域 · 第 ${pageNum} 页]`;
-        postToHost("pdfRegionSelected", {
-          page: pageNum,
-          cfi: `pdf-page:${pageNum}#region=${norm.x},${norm.y},${norm.width},${norm.height}`,
-          regionRect: norm,
-          label,
-          surrounding,
-          rect: {
-            x: Math.round(shellRect.left + x),
-            y: Math.round(shellRect.top + y),
-            width: Math.round(w),
-            height: Math.round(h),
-          },
+        void this.capturePdfRegionImage(pageNum, norm).then(({ imageDataUrl, imageBase64 }) => {
+          postToHost("pdfRegionSelected", {
+            page: pageNum,
+            cfi: `pdf-page:${pageNum}#region=${norm.x},${norm.y},${norm.width},${norm.height}`,
+            regionRect: norm,
+            label,
+            surrounding,
+            imageDataUrl,
+            imageBase64,
+            rect: {
+              x: Math.round(shellRect.left + x),
+              y: Math.round(shellRect.top + y),
+              width: Math.round(w),
+              height: Math.round(h),
+            },
+          });
         });
       };
 
@@ -3370,6 +3793,30 @@ class SipBookController {
         break;
       case "translatePdfPage":
         this.pdfFourView?.requestTranslatePage(Number(msg.page) || this.pdfPage, Boolean(msg.force));
+        break;
+      case "setPdfGlossary":
+        this.pdfFourView?.setGlossary(msg.entries || []);
+        break;
+      case "setPdfSmartCandidates":
+        this.setPdfSmartCandidates(msg.candidates || []);
+        break;
+      case "openPdfPageLightbox":
+        void this.openPdfPageLightbox(msg.page, msg.rect || null);
+        break;
+      case "setPdfMarkupConfig":
+        this.pdfMarkup?.setConfig(msg);
+        break;
+      case "loadPdfMarkup":
+        this.pdfMarkup?.loadState(msg);
+        break;
+      case "pdfMarkupUndo":
+        this.pdfMarkup?.undo();
+        break;
+      case "pdfMarkupRedo":
+        this.pdfMarkup?.redo();
+        break;
+      case "capturePdfFullPage":
+        void this.captureFullPdfPageSelection(Number(msg.page) || this.pdfPage);
         break;
       case "syncHighlights":
         this.syncHighlights(msg.items || []);

@@ -1,13 +1,18 @@
 {
   "name": "sip-extension",
-  "version": "0.4.0",
+  "version": "0.4.1",
+  "safariBuildRevision": 2,
   "private": true,
   "type": "module",
   "description": "Sip · 细品 browser extension for Safari and Chrome (bilingual web translation, contextual lookup, CSS.highlights vocab recall, YouTube dual subtitles, and clipping).",
   "scripts": {
     "dev": "wxt",
     "dev:safari": "wxt -b safari --mv2",
+    "dev:chrome": "node --experimental-strip-types scripts/chrome-dev.mjs",
+    "chrome:ctl": "node scripts/chrome-ctl.mjs",
+    "dev:ui": "node scripts/workbench.mjs",
     "build:chrome": "wxt build -b chrome --mv3 && node scripts/check-manifest.mjs chrome",
+    "build:chrome:fast": "node --experimental-strip-types scripts/build-chrome-fast.mjs --check",
     "build:safari": "wxt build -b safari --mv2 && node scripts/check-manifest.mjs safari",
     "build": "npm run build:chrome && npm run build:safari",
     "package:chrome": "npm run build:chrome && node scripts/package-chrome.mjs",
@@ -15,6 +20,10 @@
     "icons": "node --experimental-strip-types scripts/icons.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"tests/*.node.ts\"",
+    "test:watch": "node --watch --experimental-strip-types --test \"tests/*.node.ts\"",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e:changed": "node scripts/run-e2e.mjs --changed",
+    "test:fast": "node scripts/run-e2e.mjs --unit",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
@@ -22,5 +31,9 @@
     "linkedom": "0.18.15",
     "typescript": "^5.8.0",
     "wxt": "^0.20.0"
+  },
+  "dependencies": {
+    "highlight.js": "11.13.0",
+    "markdown-it": "15.2.1"
   }
 }

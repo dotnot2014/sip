@@ -206,6 +206,14 @@ pub fn curated_social_picks() -> Vec<SocialSearchPerson> {
         ("bluesky", "Dan Abramov", "@danabra.mov", "https://bsky.app/profile/danabra.mov", "React 核心思想与 Bluesky 协议工程深度思考。", "前端架构", Some("免费直连")),
         ("bluesky", "Jay Graber", "@jay.bsky.team", "https://bsky.app/profile/jay.bsky.team", "Bluesky CEO，开放社交协议与产品演进观察。", "产品趋势", Some("免费直连")),
         ("bluesky", "MIT Tech Review", "@techreview.com", "https://bsky.app/profile/techreview.com", "麻省理工科技评论前沿报道。", "科技媒体", Some("免费直连")),
+
+        // ── Pinterest ─────────────────────────────────────────────────────────
+        ("pinterest", "500px", "@500px", "https://www.pinterest.com/500px/feed.rss", "全球摄影师精选作品与视觉构图灵感。", "摄影美学", Some("免登录直连")),
+        ("pinterest", "My Modern Met", "@mymodernmet", "https://www.pinterest.com/mymodernmet/feed.rss", "当代艺术、插画与创意文化精选图库。", "艺术创意", Some("免登录直连")),
+        ("pinterest", "designboom", "@designboom", "https://www.pinterest.com/designboom/feed.rss", "工业设计、建筑美学与前沿创意项目。", "设计与建筑", Some("免登录直连")),
+        ("pinterest", "Contemporist · Architecture", "@contemporist/architecture", "https://www.pinterest.com/contemporist/architecture.rss", "当代极简住宅、室内与空间建筑摄影。", "建筑空间", Some("免登录直连")),
+        ("pinterest", "Food52", "@food52", "https://www.pinterest.com/food52/feed.rss", "食谱摄影、餐桌美学与烘焙灵感。", "美食生活", Some("免登录直连")),
+        ("pinterest", "Etsy", "@etsy", "https://www.pinterest.com/etsy/feed.rss", "手工器物、家居装饰与独立设计师好物。", "手作器物", Some("免登录直连")),
     ];
 
     let mut out: Vec<SocialSearchPerson> = rows
@@ -1324,6 +1332,7 @@ pub async fn search_platform_content(
     let lim = limit.clamp(4, 25);
     let (items, notice, supports) = match plat.as_str() {
         "hn" => (search_hn_content(q, lim).await, None, true),
+        "pinterest" => (crate::pinterest::search_pins_content(state, q, lim).await, None, true),
         "reddit" => (search_reddit_content(state, q, lim).await, None, true),
         "bluesky" => (search_bluesky_content(q, lim).await, None, true),
         "github" => (search_github_content(q, lim).await, None, true),

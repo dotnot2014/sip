@@ -325,7 +325,7 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     let offset = 0;
     const pollStream = async () => {
       while (!stopped) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, accumulated.length === 0 ? 25 : 45));
         if (stopped) break;
         try {
           const res = await sipApi.readAiStream(streamKey, offset);

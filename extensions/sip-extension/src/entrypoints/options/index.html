@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+[INPUT]: 同目录的样式和脚本入口。
+[OUTPUT]: 以独立标签页打开 Sip 扩展完整设置页（参考乔木剪藏双栏布局）。
+[POS]: Chrome / Safari 扩展 options_ui 入口。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="manifest.open_in_tab" content="true" />
+    <title>Sip · 细品 — 扩展设置</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

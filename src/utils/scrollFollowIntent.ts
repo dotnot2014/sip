@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pure geometry and scroll-intent heuristics with zero external dependencies
- * [OUTPUT]: exports wheel/drag unpin & repin predicates, extractWheelDelta, top-anchor spacer height (with Cindy-style MIN_VISIBLE_REPLY_OPENING_PX guard), reading-position restore target, active-turn index lookup, jump-to-bottom pill hysteresis, and createProgrammaticScrollGuard
+ * [OUTPUT]: exports wheel/drag unpin & repin predicates, extractWheelDelta, top-anchor spacer height (with Cindy-style MIN_VISIBLE_REPLY_OPENING_PX guard), Orca/T3-Code unchanged-extent upward scroll & non-wheel bottom re-arm predicates, reading-position restore target, active-turn index lookup, jump-to-bottom pill hysteresis, and createProgrammaticScrollGuard
  * [POS]: Shared scroll-follow intent controller used by MediaTranscriptBody and AI Q&A streams (Article, Book, Media)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -152,6 +152,41 @@ export function shouldRepinOnWheel(args: {
 
 export function shouldRepinAtBottom(distanceFromBottom: number): boolean {
   return distanceFromBottom <= REPIN_AT_BOTTOM_PX;
+}
+
+/**
+ * Orca / T3 Code upward-scroll predicate:
+ * Only treats an offset decrease as a user upward scroll when contentHeight did NOT shrink
+ * and viewportHeight did NOT change, preventing layout collapses from falsely detaching follow.
+ */
+export function isUnchangedExtentUpwardScroll(args: {
+  prevY: number;
+  nextY: number;
+  prevContentHeight: number;
+  nextContentHeight: number;
+  prevViewportHeight: number;
+  nextViewportHeight: number;
+  tolerancePx?: number;
+}): boolean {
+  if (args.nextContentHeight < args.prevContentHeight - 1) return false;
+  if (Math.abs(args.nextViewportHeight - args.prevViewportHeight) > 1) return false;
+  return args.nextY < args.prevY - (args.tolerancePx ?? 2);
+}
+
+/**
+ * Re-arms natural follow-bottom when any scroll input (wheel, trackpad momentum, scrollbar drag,
+ * or keyboard PageDown/End) moves toward the tail and settles inside the re-arm threshold.
+ */
+export function shouldRearmFollowOnScroll(args: {
+  prevDistanceFromBottom: number;
+  distanceFromBottom: number;
+  rearmThresholdPx?: number;
+}): boolean {
+  const threshold = args.rearmThresholdPx ?? REPIN_AT_BOTTOM_PX;
+  return (
+    args.distanceFromBottom <= threshold &&
+    args.distanceFromBottom <= args.prevDistanceFromBottom + 0.5
+  );
 }
 
 /**

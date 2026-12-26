@@ -5,15 +5,20 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::{
-    McpAuthScope, PREFERRED_MCP_PORT, PersistedMcpTokens, allowed_cors_origin, get_mcp_info,
+    McpAuthScope, PREFERRED_MCP_PORT, PersistedMcpTokens, get_mcp_info,
     handle_mcp_jsonrpc_with_scope, is_official_clipper_autopair, is_sip_extension_autopair,
     query_param, resolve_auth_scope,
 };
-use crate::{diagnostics::SipErrorCode, state::SipState};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use crate::{
+    diagnostics::SipErrorCode,
+    origin_guard::{GuardInput, ServerKind, check_loopback_request},
+    rearview::{Receipt, Waypoint},
+    state::SipState,
+};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited, StreamBody, combinators::BoxBody};
 use hyper::{
     Request, Response, StatusCode,
-    body::{Body, Bytes, Incoming},
+    body::{Body, Bytes, Frame, Incoming},
     header,
     server::conn::http1,
     service::service_fn,
@@ -24,7 +29,7 @@ use std::{
     convert::Infallible,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicU16, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -40,16 +45,16 @@ use browser_api::{EXT_CAPABILITIES, EXT_PROTOCOL};
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<BoxBody<Bytes, Infallible>>;
 
 fn empty(status: StatusCode) -> Reply {
-    let mut reply = Response::new(Full::new(Bytes::new()));
+    let mut reply = Response::new(Full::new(Bytes::new()).boxed());
     *reply.status_mut() = status;
     reply
 }
 
 fn json_reply(status: StatusCode, payload: Value) -> Reply {
-    let mut reply = Response::new(Full::new(Bytes::from(payload.to_string())));
+    let mut reply = Response::new(Full::new(Bytes::from(payload.to_string())).boxed());
     *reply.status_mut() = status;
     reply.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -58,9 +63,61 @@ fn json_reply(status: StatusCode, payload: Value) -> Reply {
     reply
 }
 
-fn cors(reply: &mut Reply, origin: &str) {
+struct SseChannelStream {
+    rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for SseChannelStream {
+    fn drop(&mut self) {
+        self.cancel.store(true, Relaxed);
+    }
+}
+
+impl futures_core::Stream for SseChannelStream {
+    type Item = Result<Frame<Bytes>, Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.rx.poll_recv(cx) {
+            std::task::Poll::Ready(Some(chunk)) => {
+                std::task::Poll::Ready(Some(Ok(Frame::data(chunk))))
+            }
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+pub(super) fn sse_reply(
+    rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) -> Reply {
+    let body = StreamBody::new(SseChannelStream { rx, cancel }).boxed();
+    let mut reply = Response::new(body);
+    *reply.status_mut() = StatusCode::OK;
+    reply.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    reply.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-cache, no-store"),
+    );
+    reply.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        header::HeaderValue::from_static("no"),
+    );
+    reply
+}
+
+fn cors(reply: &mut Reply, allowed_origin: Option<&str>) {
     let headers = reply.headers_mut();
-    if let Ok(value) = header::HeaderValue::from_str(allowed_cors_origin(origin)) {
+    if let Some(origin) = allowed_origin
+        && let Ok(value) = header::HeaderValue::from_str(origin)
+    {
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
     }
     headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, header::HeaderValue::from_static(
@@ -125,6 +182,7 @@ pub(super) struct Endpoint {
     pub(super) state: Arc<SipState>,
     pub(super) tokens: PersistedMcpTokens,
     pub(super) legacy_token: String,
+    pub(super) port: AtomicU16,
 }
 
 impl Endpoint {
@@ -153,6 +211,40 @@ impl Endpoint {
 
     async fn respond(&self, request: Request<Incoming>) -> Reply {
         let (parts, body) = request.into_parts();
+        let host = parts
+            .headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| parts.uri.authority().map(|a| a.as_str()))
+            .unwrap_or("");
+        let decision = check_loopback_request(GuardInput {
+            server: ServerKind::McpBridge,
+            listen_port: self.port.load(Relaxed),
+            method: parts.method.as_str(),
+            path: parts.uri.path(),
+            host,
+            origin: field(&parts.headers, "origin"),
+            sec_fetch_site: field(&parts.headers, "sec-fetch-site"),
+            sec_fetch_mode: field(&parts.headers, "sec-fetch-mode"),
+            sec_fetch_dest: field(&parts.headers, "sec-fetch-dest"),
+        });
+        if !decision.allowed {
+            self.state
+                .rearview
+                .record(&[Waypoint::Mcp, Waypoint::Auth], Receipt::Fail);
+            let mut reply = json_reply(
+                StatusCode::FORBIDDEN,
+                json!({
+                    "ok": false,
+                    "code": SipErrorCode::McpUnauthorized.as_str(),
+                    "error": format!("Forbidden: {}", decision.reason),
+                }),
+            );
+            reply
+                .headers_mut()
+                .insert(header::VARY, header::HeaderValue::from_static("Origin"));
+            return reply;
+        }
         // 自检走相同的鉴权和分派路径，排除在外部调用计数之外。
         let activity = (parts.method == hyper::Method::POST
             && parts.uri.path() == "/mcp"
@@ -175,12 +267,15 @@ impl Endpoint {
                 reply
             }
         };
-        if reply.status() == StatusCode::UNAUTHORIZED
-            && let Some(stats) = activity
-        {
-            stats.unauthorized.fetch_add(1, Relaxed);
+        if reply.status() == StatusCode::UNAUTHORIZED {
+            self.state
+                .rearview
+                .record(&[Waypoint::Mcp, Waypoint::Auth], Receipt::Fail);
+            if let Some(stats) = activity {
+                stats.unauthorized.fetch_add(1, Relaxed);
+            }
         }
-        cors(&mut reply, field(&parts.headers, "origin"));
+        cors(&mut reply, decision.cors_allow_origin.as_deref());
         reply
     }
 
@@ -316,11 +411,12 @@ pub(super) fn requires_write(path: &str) -> bool {
                 | "/api/ext/clip/open"
                 | "/api/ext/highlight/update"
                 | "/api/ext/highlight/translation"
-                | "/api/ext/highlight/practice"
                 | "/api/ext/highlight/delete"
                 | "/api/ext/pdf/import-url"
                 | "/api/ext/media/transcribe-url"
                 | "/api/ext/export/epub"
+                | "/api/ext/sync/push"
+                | "/api/ext/quick-prompts/save"
         )
 }
 
@@ -362,10 +458,23 @@ async fn rpc(
         return empty(StatusCode::ACCEPTED);
     }
     let st = Arc::clone(state);
+    let is_tool_call = method == Some("tools/call");
     let reply = tokio::task::spawn_blocking(move || handle_mcp_jsonrpc_with_scope(&st, &request, allow_write))
         .await.unwrap_or_else(|e| json!({
             "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": format!("Internal error: {e}") }
         }));
+    if is_tool_call {
+        let ok = reply
+            .pointer("/result/isError")
+            .and_then(Value::as_bool)
+            .map(|is_err| !is_err)
+            .unwrap_or(false)
+            && reply.get("error").is_none();
+        state.rearview.record(
+            &[Waypoint::Mcp, Waypoint::Tool],
+            if ok { Receipt::Ok } else { Receipt::Fail },
+        );
+    }
     json_reply(StatusCode::OK, reply)
 }
 
@@ -402,11 +511,21 @@ async fn clipper(
                     );
                 }
                 match crate::web_clipper::ingest_clipped_document(state, &v).await {
-                    Ok(res) => (StatusCode::OK, res),
-                    Err(e) => (
-                        StatusCode::BAD_REQUEST,
-                        json!({ "ok": false, "error": e.to_string() }),
-                    ),
+                    Ok(res) => {
+                        state
+                            .rearview
+                            .record(&[Waypoint::Clip, Waypoint::Storage], Receipt::Ok);
+                        (StatusCode::OK, res)
+                    }
+                    Err(e) => {
+                        state
+                            .rearview
+                            .record(&[Waypoint::Clip, Waypoint::Storage], Receipt::Fail);
+                        (
+                            StatusCode::BAD_REQUEST,
+                            json!({ "ok": false, "error": e.to_string() }),
+                        )
+                    }
                 }
             }
             Err(e) => (

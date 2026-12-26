@@ -9,14 +9,19 @@ import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import { notify, pendingDiscoverBookQuery } from "../store/appStore";
 import {
+  bookPlugins,
+  bookPluginsLoaded,
   bookServer,
   bookSources,
   bookSourcesLoaded,
   bookSourceSummary,
   discoverBookTab,
   openBookReader,
+  openPluginManager,
   openSourceManager,
+  opdsCatalogs,
   pendingNetSourceSearch,
+  reloadBookPlugins,
   reloadBooks,
   reloadBookSources,
   sourceManagerOpen,
@@ -31,6 +36,11 @@ import type {
 import { isNetBookSourcesEnabled, isQiaomuEbookEnabled } from "../utils/labs";
 import { BookSearchState, createBookSearch } from "./BookSearchState";
 import { DiscoverNetSourcesTab, NetSearchResultsPanel } from "./DiscoverNetSourcesTab";
+import {
+  enabledExternalSourcesCount,
+  ExternalBookResultsSection,
+  type ExternalSearchBucket,
+} from "./DiscoverExternalResults";
 import { loadCatalog, visibleBooks, type Catalog, type Ranking } from "./hackerBooks";
 import {
   ArrowLeft,
@@ -267,6 +277,113 @@ export function DiscoverBooksPanel() {
     }
   }
 
+  // ── 5. External Book Plugins & OPDS 1.2 State ──────────────────────────────
+  const extBuckets = signal<ExternalSearchBucket[]>([]);
+  let extSearchVersion = 0;
+
+  async function detectClipboardPluginManifest() {
+    try {
+      const text = (await Clipboard.readText()).trim();
+      if (
+        text.startsWith("sip://install-book-plugin?") ||
+        /^https?:\/\/.+\.sip-book-plugin\.json(\?.*)?$/i.test(text)
+      ) {
+        if (!clipUrl()) clipUrl.set(text);
+      }
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
+  function resetExternalSearch() {
+    extSearchVersion++;
+    extBuckets.set([]);
+  }
+
+  function runExternalBucketSearch(bucket: ExternalSearchBucket, q: string, version: number) {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    extBuckets.update((list) =>
+      list.map((b) =>
+        b.key === bucket.key
+          ? { ...b, phase: "pending", error: undefined, authRequired: false }
+          : b
+      )
+    );
+    const req =
+      bucket.kind === "plugin"
+        ? sipApi.searchBookPlugin({ id: bucket.id, query: trimmed, page: 1, limit: 20 })
+        : sipApi.searchOpdsCatalog(bucket.id, trimmed).then((r) => ({
+            results: r.results,
+            page: 1,
+            totalPages: 1,
+            authRequired: false,
+            error: undefined,
+          }));
+    void req
+      .then((res) => {
+        if (version !== extSearchVersion) return;
+        extBuckets.update((list) =>
+          list.map((b) =>
+            b.key === bucket.key
+              ? {
+                  ...b,
+                  phase: res.error && !res.results.length ? "failed" : "done",
+                  results: res.results ?? [],
+                  authRequired: Boolean(res.authRequired),
+                  error: res.error,
+                }
+              : b
+          )
+        );
+      })
+      .catch((e) => {
+        if (version !== extSearchVersion) return;
+        extBuckets.update((list) =>
+          list.map((b) =>
+            b.key === bucket.key
+              ? { ...b, phase: "failed", results: [], error: String(e) }
+              : b
+          )
+        );
+      });
+  }
+
+  function runAllExternalSearches(q: string) {
+    const enabledPlugins = bookPlugins().filter((p) => p.enabled);
+    const enabledOpds = opdsCatalogs().filter((c) => c.enabled);
+    const buckets: ExternalSearchBucket[] = [
+      ...enabledPlugins.map((p) => ({
+        key: `plugin:${p.manifest.id}`,
+        id: p.manifest.id,
+        kind: "plugin" as const,
+        name: p.manifest.name,
+        phase: "pending" as const,
+        results: [],
+      })),
+      ...enabledOpds.map((c) => ({
+        key: `opds:${c.id}`,
+        id: c.id,
+        kind: "opds" as const,
+        name: c.name,
+        phase: "pending" as const,
+        results: [],
+      })),
+    ];
+    const ver = ++extSearchVersion;
+    extBuckets.set(buckets);
+    for (const b of buckets) {
+      runExternalBucketSearch(b, q, ver);
+    }
+  }
+
+  effect(() => {
+    if (!bookPluginsLoaded()) {
+      void reloadBookPlugins();
+    }
+    void detectClipboardPluginManifest();
+  });
+
   // ── 4. Qiaomu Ebook Library (Labs-gated) State ─────────────────────────────
   const qmChecked = signal(false);
   const qmActivated = signal(false);
@@ -303,6 +420,7 @@ export function DiscoverBooksPanel() {
       gut.reset();
       qm.reset();
       resetNetSearch();
+      resetExternalSearch();
       hbDetailBook.set(null);
       if (trimmed === "") {
         searchSubmitted.set(false);
@@ -339,6 +457,7 @@ export function DiscoverBooksPanel() {
     if (scope === "all") {
       if (netSourcesVisible() && bookSourceSummary().total > 0) void runNetSearch();
       void gut.run();
+      if (enabledExternalSourcesCount() > 0) runAllExternalSearches(q);
       if (qiaomuVisible()) {
         void ensureQiaomuStatus().then(() => {
           if (qiaomuVisible() && qmActivated() && sharedQuery().trim() === q && searchSubmitted()) {
@@ -457,7 +576,8 @@ export function DiscoverBooksPanel() {
     if (scope === "gutenberg") return gut.busy();
     if (scope === "qiaomu") return qm.busy();
     if (scope === "hackerbooks") return false;
-    return netPhase() === "pending" || gut.busy() || (qiaomuVisible() && qm.busy());
+    const extBusy = extBuckets().some((b) => b.phase === "pending");
+    return netPhase() === "pending" || gut.busy() || extBusy || (qiaomuVisible() && qm.busy());
   });
 
   const filteredQmResults = computed(() => {
@@ -1107,10 +1227,54 @@ export function DiscoverBooksPanel() {
               />
             </View>
           </If>
+
+          <View style={{ flexShrink: 0 }}>
+            <SipButton
+              testID="discover-manage-plugins-btn"
+              size="md"
+              label={() =>
+                enabledExternalSourcesCount() > 0
+                  ? `外部书库 (${enabledExternalSourcesCount()})`
+                  : "外部书库与插件"
+              }
+              icon={Layers}
+              variant="secondary"
+              onPress={() => openPluginManager()}
+            />
+          </View>
         </View>
 
+        {/* Clipboard Book-Source or Plugin Manifest Link Banner */}
+        <If when={Boolean(clipUrl()) && !clipDismissed() && (clipUrl().startsWith("sip://install-book-plugin?") || clipUrl().includes(".sip-book-plugin.json"))}>
+          <View class="flex-row items-center justify-between gap-2 rounded-xl border border-sip-dot/25 bg-sip-dot/[0.06] px-3.5 py-2">
+            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+              <Ico icon={Link2} size={13.5} class="text-sip-accent" />
+              <Text class="text-[12px] text-foreground line-clamp-1 flex-1 min-w-0">
+                检测到剪贴板中的外部书库插件清单：{clipUrl()}
+              </Text>
+            </View>
+            <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
+              <SipButton
+                label="预检安装"
+                size="xs"
+                variant="primary"
+                onPress={() => {
+                  clipDismissed.set(true);
+                  openPluginManager(clipUrl());
+                }}
+              />
+              <SipButton
+                label="忽略"
+                size="xs"
+                variant="ghost"
+                onPress={() => clipDismissed.set(true)}
+              />
+            </View>
+          </View>
+        </If>
+
         {/* Clipboard Book-Source Link Banner */}
-        <If when={netSourcesVisible() && Boolean(clipUrl()) && !clipDismissed()}>
+        <If when={netSourcesVisible() && Boolean(clipUrl()) && !clipDismissed() && !clipUrl().startsWith("sip://install-book-plugin?") && !clipUrl().includes(".sip-book-plugin.json")}>
           <View class="flex-row items-center justify-between gap-2 rounded-xl border border-sip-dot/25 bg-sip-dot/[0.06] px-3.5 py-2">
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
               <Ico icon={Link2} size={13.5} class="text-sip-accent" />
@@ -1250,6 +1414,14 @@ export function DiscoverBooksPanel() {
                     </View>
                   </If>
                 </View>
+              </If>
+
+              {/* 2.5 External Book Plugins & OPDS 1.2 */}
+              <If when={extBuckets().length > 0}>
+                <ExternalBookResultsSection
+                  buckets={extBuckets}
+                  onRetryBucket={(b) => runExternalBucketSearch(b, sharedQuery(), extSearchVersion)}
+                />
               </If>
 
               {/* 3. Public-Domain Gutenberg */}

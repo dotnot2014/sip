@@ -151,6 +151,14 @@ test("AmbientRecallEndSection makes card body and action clickable while dismiss
   // Opening spinner state should update action label
   await app.waitFor("text:打开中…");
 
+  // Return button stays compact with a fixed label even for very long titles
+  const texts = app.texts();
+  expect(texts).toContain("返回");
+  expect(texts.some((s) => s.includes("How Y Combinator Reinvented Itself for AI"))).toBe(false);
+  const returnBounds = app.layout("id:reader-return-btn");
+  expect(returnBounds).not.toBeNull();
+  expect(returnBounds!.width).toBeLessThanOrEqual(120);
+
   // Return button fires cleanly
   await app.press("id:reader-return-btn");
   await app.waitFor("text:RETURNED:1");

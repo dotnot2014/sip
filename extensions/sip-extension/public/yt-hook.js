@@ -57,13 +57,24 @@
           null;
         const tracks =
           resp?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+        const audioTracks =
+          resp?.captions?.playerCaptionsTracklistRenderer?.audioTracks || [];
+        const defaultAudioIdx =
+          typeof resp?.captions?.playerCaptionsTracklistRenderer?.defaultAudioTrackIndex === "number"
+            ? resp.captions.playerCaptionsTracklistRenderer.defaultAudioTrackIndex
+            : 0;
         const videoId =
           resp?.videoDetails?.videoId || extractVideoIdFromUrl(location.href);
+        const defaultAudioLanguage =
+          resp?.videoDetails?.defaultAudioLanguage ||
+          audioTracks?.[defaultAudioIdx]?.audioTrackId ||
+          "";
         window.postMessage(
           {
             source: "sip-yt-hook",
             type: "TRACKS",
             videoId,
+            defaultAudioLanguage,
             tracks: Array.isArray(tracks)
               ? tracks.map((t) => ({
                   baseUrl: t?.baseUrl || "",

@@ -35,7 +35,7 @@ test("SipUiCard sequence 支持时间戳跳播与清单勾选", async () => {
   await app.waitFor("text:150");
 });
 
-test("SipUiCard compare 宽栏网格与窄栏叠卡自适应，支持离线考考我模式", async () => {
+test("SipUiCard compare 宽栏网格与窄栏叠卡自适应", async () => {
   using app = await open("./SipUiCards.tsx", {
     platform: "macos",
     locale: "zh-CN",
@@ -45,8 +45,6 @@ test("SipUiCard compare 宽栏网格与窄栏叠卡自适应，支持离线考�
 
   await app.waitFor("id:sip-ui-compare-table");
   expect(app.shows("text:构建长期认知")).toBe(true);
-  await app.press("id:sip-ui-quiz-toggle-compare");
-  await app.waitFor("text:点击揭晓");
 
   await app.setViewport(340, 800);
   await app.waitFor("id:sip-ui-compare-compact");

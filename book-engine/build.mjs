@@ -71,7 +71,7 @@ await esbuild.build({
   target: ["safari16", "chrome118"],
   minify: true,
   outfile: path.join(outDir, "book-engine.js"),
-  nodePaths: [qiaomuNodeModules],
+  nodePaths: [path.join(__dirname, "node_modules"), qiaomuNodeModules],
   plugins: [foliateLayout, pdfImageArchive, createPdfjsPatchPlugin()],
   define: {
     "process.env.NODE_ENV": '"production"',

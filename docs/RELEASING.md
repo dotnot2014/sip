@@ -284,7 +284,7 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 
 ### Windows 和 Linux 构建缓存
 
-Linux 分别记录软件包索引、GTK 和 NSH 下载耗时。更新 NSH 时同步更新工作流里的 `NSH_LINUX_SHA256`。
+Linux 分别记录软件包索引、GTK 和 NSH 下载耗时。更新 NSH 时同步修改两个工作流的 `NSH_VERSION`，核对 `NSH_LINUX_SHA256` 与 `NSH_WINDOWS_SHA256`。本机 CLI 版本须与 `ext/sip-native/Cargo.toml` 的精确版本一致。同步更新原生库与 CLI 的 Cargo.lock，首次打包走完整应用更新。
 对照 longbridge/nsh 发行页、校验文件和实际下载，三份 SHA-256 须一致。
 
 NSH 在根目录的 `target` 编译依赖。Cargo 清单在 `ext/sip-native` 和 `ext/subcast-core`。

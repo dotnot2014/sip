@@ -1,6 +1,6 @@
 """
 [INPUT]: Chrome MV3 产物、Playwright Chromium 与 macOS 键盘事件权限。
-[OUTPUT]: 验证 Option+S 回执和 Option+B 侧栏。侧栏失败时，抽屉留在触发页。
+[OUTPUT]: 验证 Option+Shift+S 回执和 Option+Shift+B 侧栏。侧栏失败时，抽屉留在触发页。
 [POS]: 原生按键仅发给独立的 Chromium 进程。回环夹具禁止转发请求。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -33,8 +33,16 @@ def native_keys():
     foundation.CFRelease.argtypes = [c_void_p]
 
     def option(pid, ansi_key):
-        mask = 1 << 19
-        steps = [(58, True, mask), (ansi_key, True, mask), (ansi_key, False, mask), (58, False, 0)]
+        opt_mask = 1 << 19
+        both_mask = opt_mask | (1 << 17)
+        steps = [
+            (58, True, opt_mask),
+            (56, True, both_mask),
+            (ansi_key, True, both_mask),
+            (ansi_key, False, both_mask),
+            (56, False, opt_mask),
+            (58, False, 0),
+        ]
         for key, down, flags in steps:
             event = quartz.CGEventCreateKeyboardEvent(None, key, down)
             assert event, "无法创建 macOS 键盘事件"
@@ -103,7 +111,7 @@ def test_shortcuts(extension):
             set_settings(worker, fixture.origin)
             commands = worker.evaluate("() => chrome.commands.getAll()")
             shortcuts = {command["name"]: command["shortcut"] for command in commands}
-            assert shortcuts["clip-page"] == "⌥S" and shortcuts["open-companion"] == "⌥B"
+            assert shortcuts["clip-page"] == "⌥⇧S" and shortcuts["open-companion"] == "⌥⇧B"
             worker.evaluate("""() => {
               globalThis.openedPanels = [];
               chrome.sidePanel.onOpened.addListener(({path}) => openedPanels.push(path));
@@ -121,12 +129,12 @@ def test_shortcuts(extension):
             clipped, = fixture.bodies("/api/clip/ingest")
             assert clipped["url"] == origin_tab.url and clipped["openInSip"] is False
             assert fixture.bodies("/api/ext/clip/open") == [{"articleId": CLIP_ID}] * 2
-            print("PASS native Option+S saves once and opens by article ID")
+            print("PASS native Option+Shift+S saves once and opens by article ID")
 
             option(pid, 11)  # ANSI B
             wait_until(lambda: worker.evaluate("openedPanels.includes('/sidepanel.html')"))
             expect(origin_tab.locator(DRAWER)).to_have_count(0)
-            print("PASS native Option+B opens the Chrome side panel")
+            print("PASS native Option+Shift+B opens the Chrome side panel")
 
             other_tab = context.new_page()
             other_tab.goto(fixture.origin + "/references")

@@ -27,7 +27,7 @@ export class PdfBanner {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
       .bar {
         display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px;
         border-radius: 12px; background: #fffdf9; color: #241f1a;

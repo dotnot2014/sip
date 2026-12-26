@@ -1,12 +1,12 @@
 /**
- * [INPUT]: depends on expect, test from "nsh/test", effect/signal/cleanup from "nsh", scrollFollowIntent, chatInteractions, streamingMarkdown, streamingReveal, and createChatAutoScroll
- * [OUTPUT]: 验证可见短答不报未读，长答待布局后报未读。验证原生滚动中间帧不重显回底按钮。Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
+ * [INPUT]: depends on expect, test from "nsh/test", effect/signal/cleanup from "nsh", scrollFollowIntent, chatInteractions, streamingMarkdown, streamingReveal, createChatAutoScroll, and createAiAnswerSelectionState
+ * [OUTPUT]: 验证可见短答不报未读，长答待布局后报未读。验证原生滚动中间帧不重显回底按钮。验证 `createAiAnswerSelectionState` 防失焦误销毁（悬停/按下锁定、无悬停宽限期、离开后收起、显式关闭）。Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
  * [POS]: Regression suite for Orca/Cindy-inspired AI chat UX upgrades across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { createChatAutoScroll } from "../src/components/AiChatPrimitives";
+import { createAiAnswerSelectionState, createChatAutoScroll } from "../src/components/AiChatPrimitives";
 import {
   buildInterruptedReplyMarkdown,
   buildMultiSelectPosterDraft,
@@ -34,8 +34,10 @@ import {
 import {
   computeActiveTurnIndex,
   computeAnchorSpacerHeight,
+  isUnchangedExtentUpwardScroll,
   MIN_VISIBLE_REPLY_OPENING_PX,
   resolveReadingRestoreTarget,
+  shouldRearmFollowOnScroll,
   TOP_ANCHOR_PADDING_PX,
 } from "../src/utils/scrollFollowIntent";
 
@@ -373,14 +375,15 @@ test("已在视口中的短答落盘后无需再滚动，仍不显示新回复",
   ctrl.onAnchorLayout(makeBounds(342, 42));
   ctrl.onBottomLayout(makeBounds(811.5, 1));
   ctrl.onScroll({
-    zoomScale: 1, offset: { x: 0, y: 330 }, contentSize: { width: 340, height: 1066 }, size: { width: 340, height: 683 },
+    zoomScale: 1, offset: { x: 0, y: 128.5 }, contentSize: { width: 340, height: 864 }, size: { width: 340, height: 683 },
   });
-  expect(ctrl.spacerHeight()).toBe(202);
+  expect(ctrl.spacerHeight()).toBe(0);
   expect(ctrl.showJumpPill()).toBe(false);
 
   ctrl.syncTurnCount(3);
   expect(ctrl.unreadCount(3)).toBe(0);
   ctrl.onTurnLayout(2, makeBounds(525, 286));
+  ctrl.onWheel({ delta: { x: 0, y: -40 } } as any);
   ctrl.onScroll({
     zoomScale: 1, offset: { x: 0, y: 0 }, contentSize: { width: 340, height: 864 }, size: { width: 340, height: 683 },
   });
@@ -396,7 +399,7 @@ test("新回复先落盘后布局，留在下方的长答保留未读，滚到�
     zoomScale: 1, offset: { x: 0, y }, contentSize: { width: 340, height: h }, size: { width: 340, height: 400 },
   });
   ctrl.onBottomLayout(makeBounds(900, 1));
-  scroll(500, 900);
+  scroll(480, 900);
   ctrl.syncTurnCount(2);
 
   ctrl.syncTurnCount(3);
@@ -508,7 +511,7 @@ test("回底途中保持流式跟随，手动上翻后不再追赶新段落", ()
     expect(ctrl.showJumpPill()).toBe(false);
   }
   ctrl.onBottomLayout(makeBounds(1563, 1));
-  expect(positions.at(-1)).toBe(1130);
+  expect(positions.at(-1)).toBe(1155);
   ctrl.onWheel({ delta: { y: -120, x: 0 } } as any);
   scroll(600);
   expect(ctrl.showJumpPill()).toBe(true);
@@ -516,4 +519,197 @@ test("回底途中保持流式跟随，手动上翻后不再追赶新段落", ()
   ctrl.onBottomLayout(makeBounds(2303, 1));
   expect(positions.length).toBe(before);
   ctrl.dispose();
+});
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const selBounds = { origin: { x: 120, y: 240 }, size: { width: 160, height: 28 } };
+
+test("createAiAnswerSelectionState 忽略拖拽中选区，并在非拖拽有效选区后展示浮条", () => {
+  const state = createAiAnswerSelectionState(40);
+  state.onSelectionChange({ text: "反模式", pageBounds: selBounds, dragging: true });
+  expect(state.selection()).toBeNull();
+
+  state.onSelectionChange({ text: "  反模式  ", pageBounds: selBounds, dragging: false });
+  expect(state.selection()).toEqual({ text: "反模式", pageBounds: selBounds });
+
+  // Single character does not open the floating pill
+  state.onSelectionChange({ text: "a", pageBounds: selBounds, dragging: false });
+  expect(state.selection()?.text).toBe("反模式");
+
+  state.dismiss();
+  expect(state.selection()).toBeNull();
+  state.dispose();
+});
+
+test("createAiAnswerSelectionState 在悬停与按下期间屏蔽 TextView 失焦清空，避免按钮被提前卸载", async () => {
+  const state = createAiAnswerSelectionState(30);
+  state.onSelectionChange({ text: "看起来像标准写法的坑", pageBounds: selBounds, dragging: false });
+
+  state.onPillMouseEnter();
+  state.onPillPressDown();
+  state.onSelectionChange({ text: "", pageBounds: null, dragging: false });
+  await delay(60);
+  expect(state.selection()?.text).toBe("看起来像标准写法的坑");
+
+  // Button onPress reads text then explicitly dismisses
+  const picked = state.selection()?.text;
+  state.dismiss();
+  expect(picked).toBe("看起来像标准写法的坑");
+  expect(state.selection()).toBeNull();
+  state.dispose();
+});
+
+test("createAiAnswerSelectionState 在未悬停快速点击时通过宽限期保留浮条，按下后取消定时关闭", async () => {
+  const state = createAiAnswerSelectionState(60);
+  state.onSelectionChange({ text: "智能体复制速度", pageBounds: selBounds, dragging: false });
+
+  // TextView fires empty selection synchronously on mouseDown before hover/pressDown arrives
+  state.onSelectionChange({ text: "", pageBounds: null, dragging: false });
+  expect(state.selection()?.text).toBe("智能体复制速度");
+
+  state.onPillPressDown();
+  await delay(90);
+  expect(state.selection()?.text).toBe("智能体复制速度");
+
+  state.dismiss();
+  expect(state.selection()).toBeNull();
+  state.dispose();
+});
+
+test("createAiAnswerSelectionState 在放弃点击并移出浮条后延迟收起", async () => {
+  const state = createAiAnswerSelectionState(30);
+  state.onSelectionChange({ text: "花园杂草比喻", pageBounds: selBounds, dragging: false });
+
+  state.onPillMouseEnter();
+  state.onPillPressDown();
+  state.onSelectionChange({ text: "", pageBounds: null, dragging: false });
+  await delay(50);
+  expect(state.selection()?.text).toBe("花园杂草比喻");
+
+  state.onPillMouseLeave();
+  expect(state.selection()?.text).toBe("花园杂草比喻");
+  await delay(60);
+  expect(state.selection()).toBeNull();
+  state.dispose();
+});
+
+test("Orca/T3 Code 自然跟底：内容收缩不误脱钩、动画回底不中途打断、非滚轮触底自动重吸", async () => {
+  expect(
+    isUnchangedExtentUpwardScroll({
+      prevY: 400,
+      nextY: 320,
+      prevContentHeight: 1200,
+      nextContentHeight: 1100,
+      prevViewportHeight: 600,
+      nextViewportHeight: 600,
+    })
+  ).toBe(false);
+  expect(
+    isUnchangedExtentUpwardScroll({
+      prevY: 400,
+      nextY: 360,
+      prevContentHeight: 1200,
+      nextContentHeight: 1200,
+      prevViewportHeight: 600,
+      nextViewportHeight: 600,
+    })
+  ).toBe(true);
+  expect(
+    shouldRearmFollowOnScroll({
+      prevDistanceFromBottom: 80,
+      distanceFromBottom: 8,
+    })
+  ).toBe(true);
+
+  const positions: number[] = [];
+  const ctrl = createChatAutoScroll({ isStreaming: () => true });
+  ctrl.scrollRef({ scrollTo({ y }: { y: number }) { positions.push(y); } } as any);
+  ctrl.onViewportLayout(makeBounds(0, 600));
+  ctrl.onBottomLayout(makeBounds(1400, 1));
+  ctrl.anchorNewTurn();
+  expect(ctrl.spacerHeight()).toBe(0);
+  expect(positions.at(-1)).toBe(800);
+
+  // Content shrinks (e.g. streaming -> final persisted message or excerpt fold): must NOT detach!
+  ctrl.onScroll({
+    offset: { x: 0, y: 800 },
+    contentSize: { width: 400, height: 1400 },
+    size: { width: 400, height: 600 },
+  } as any);
+  await delay(150);
+  ctrl.onScroll({
+    offset: { x: 0, y: 700 },
+    contentSize: { width: 400, height: 1300 },
+    size: { width: 400, height: 600 },
+  } as any);
+  expect(ctrl.showJumpPill()).toBe(false);
+
+  // New tokens arrive -> still naturally follows bottom
+  ctrl.onBottomLayout(makeBounds(1600, 1));
+  expect(positions.at(-1)).toBe(1000);
+
+  // User wheels up -> detaches immediately and pill appears
+  ctrl.onWheel({ delta: { x: 0, y: -60 } } as any);
+  ctrl.onScroll({
+    offset: { x: 0, y: 500 },
+    contentSize: { width: 400, height: 1600 },
+    size: { width: 400, height: 600 },
+  } as any);
+  expect(ctrl.showJumpPill()).toBe(true);
+
+  // Non-wheel scroll (scrollbar drag / momentum) reaches bottom -> re-arms follow automatically
+  ctrl.onScroll({
+    offset: { x: 0, y: 996 },
+    contentSize: { width: 400, height: 1600 },
+    size: { width: 400, height: 600 },
+  } as any);
+  expect(ctrl.showJumpPill()).toBe(false);
+  ctrl.onBottomLayout(makeBounds(1850, 1));
+  expect(positions.at(-1)).toBe(1250);
+
+  // Animated jumpToBottom glide after > 120ms does NOT self-kill
+  ctrl.onWheel({ delta: { x: 0, y: -80 } } as any);
+  ctrl.onScroll({
+    offset: { x: 0, y: 200 },
+    contentSize: { width: 400, height: 1850 },
+    size: { width: 400, height: 600 },
+  } as any);
+  ctrl.jumpToBottom(true);
+  await delay(180);
+  ctrl.onScroll({
+    offset: { x: 0, y: 900 },
+    contentSize: { width: 400, height: 1850 },
+    size: { width: 400, height: 600 },
+  } as any);
+  expect(ctrl.showJumpPill()).toBe(false);
+  ctrl.onBottomLayout(makeBounds(2000, 1));
+  expect(positions.at(-1)).toBe(1400);
+
+  ctrl.dispose();
+});
+
+test("空闲态展开摘录/前后文使底部增长时不强制滚到底部", async () => {
+  const positions: number[] = [];
+  const ctrl = createChatAutoScroll({ isStreaming: () => false });
+  ctrl.scrollRef({ scrollTo({ y }: { y: number }) { positions.push(y); } } as any);
+  ctrl.onViewportLayout(makeBounds(0, 600));
+  ctrl.onBottomLayout(makeBounds(1000, 1));
+  ctrl.resetToBottom();
+  await delay(460);
+  const countBeforeExpand = positions.length;
+
+  // Expanding a quote/context block while idle grows contentEndY but must NOT yank viewport down
+  ctrl.onBottomLayout(makeBounds(1320, 1));
+  expect(positions.length).toBe(countBeforeExpand);
+  ctrl.dispose();
+});
+
+test("createAiAnswerSelectionState 在无悬停取消选区后按延迟收起", async () => {
+  const state = createAiAnswerSelectionState(30);
+  state.onSelectionChange({ text: "已弃用代码", pageBounds: selBounds, dragging: false });
+  state.onSelectionChange({ text: "", pageBounds: null, dragging: false });
+  expect(state.selection()?.text).toBe("已弃用代码");
+  await delay(60);
+  expect(state.selection()).toBeNull();
+  state.dispose();
 });

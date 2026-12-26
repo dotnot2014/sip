@@ -61,7 +61,7 @@ impl BookAssetServer {
                         let roots = Arc::clone(&roots);
                         let dir = dir.clone();
                         tokio::spawn(async move {
-                            let _ = handle_conn(stream, db, &tok, roots, dir).await;
+                            let _ = handle_conn(stream, port, db, &tok, roots, dir).await;
                         });
                     }
                 });
@@ -660,20 +660,29 @@ fn parse_query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
+fn format_cors_headers(allowed_origin: Option<&str>) -> String {
+    match allowed_origin {
+        Some(origin) => format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"),
+        None => "Vary: Origin\r\n".to_string(),
+    }
+}
+
 async fn write_bytes_response(
     stream: &mut TcpStream,
     status: &str,
     content_type: &str,
     body: &[u8],
     extra_headers: &str,
+    allowed_origin: Option<&str>,
 ) -> Result<()> {
     let default_cache = if extra_headers.to_ascii_lowercase().contains("cache-control:") {
         ""
     } else {
         "Cache-Control: no-cache\r\n"
     };
+    let cors_hdr = format_cors_headers(allowed_origin);
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\n{default_cache}Connection: close\r\n{extra_headers}\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cors_hdr}{default_cache}Connection: close\r\n{extra_headers}\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes()).await?;
@@ -688,18 +697,19 @@ async fn write_precompressed_response(
     content_type: &str,
     gz_bytes: &[u8],
     extra_headers: &str,
+    allowed_origin: Option<&str>,
 ) -> Result<()> {
     if accepts_gzip {
         let combined = format!(
             "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n{extra_headers}"
         );
-        return write_bytes_response(stream, "200 OK", content_type, gz_bytes, &combined).await;
+        return write_bytes_response(stream, "200 OK", content_type, gz_bytes, &combined, allowed_origin).await;
     }
     let mut dec = flate2::read::GzDecoder::new(gz_bytes);
     let mut raw = Vec::new();
     std::io::Read::read_to_end(&mut dec, &mut raw)?;
     let combined = format!("Vary: Accept-Encoding\r\n{extra_headers}");
-    write_bytes_response(stream, "200 OK", content_type, &raw, &combined).await
+    write_bytes_response(stream, "200 OK", content_type, &raw, &combined, allowed_origin).await
 }
 
 const MAX_OPEN_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
@@ -733,11 +743,12 @@ async fn serve_file_with_range(
     path: &Path,
     content_type: &str,
     range_header: Option<&str>,
+    allowed_origin: Option<&str>,
 ) -> Result<()> {
     let mut file = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(_) => {
-            return write_bytes_response(stream, "404 Not Found", "text/plain", b"Not Found", "").await;
+            return write_bytes_response(stream, "404 Not Found", "text/plain", b"Not Found", "", allowed_origin).await;
         }
     };
     let total = file.metadata()?.len();
@@ -759,16 +770,17 @@ async fn serve_file_with_range(
             file.seek(SeekFrom::Start(start))?;
             file.read_exact(&mut buf)?;
             let extra = format!("Accept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total}\r\n");
-            return write_bytes_response(stream, "206 Partial Content", content_type, &buf, &extra).await;
+            return write_bytes_response(stream, "206 Partial Content", content_type, &buf, &extra, allowed_origin).await;
         }
     }
     let mut buf = Vec::with_capacity(total.min(64 * 1024 * 1024) as usize);
     file.read_to_end(&mut buf)?;
-    write_bytes_response(stream, "200 OK", content_type, &buf, "Accept-Ranges: bytes\r\n").await
+    write_bytes_response(stream, "200 OK", content_type, &buf, "Accept-Ranges: bytes\r\n", allowed_origin).await
 }
 
 async fn handle_conn(
     mut stream: TcpStream,
+    listen_port: u16,
     book_db: Arc<Mutex<BookDb>>,
     expected_token: &str,
     vault_roots: Arc<Mutex<Vec<String>>>,
@@ -786,37 +798,81 @@ async fn handle_conn(
     let method = parts.next().unwrap_or("GET");
     let raw_target = parts.next().unwrap_or("/");
 
-    if method == "OPTIONS" {
-        return write_bytes_response(
-            &mut stream,
-            "204 No Content",
-            "text/plain",
-            b"",
-            "Access-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\n",
-        )
-        .await;
-    }
-
     let mut range_hdr: Option<String> = None;
     let mut accepts_gzip = false;
+    let mut host_hdr = "";
+    let mut origin_hdr = "";
+    let mut sec_fetch_site = "";
+    let mut sec_fetch_mode = "";
+    let mut sec_fetch_dest = "";
     for line in lines {
+        if line.is_empty() {
+            break;
+        }
         if let Some((k, v)) = line.split_once(':') {
+            let val = v.trim();
             if k.eq_ignore_ascii_case("range") {
-                range_hdr = Some(v.trim().to_string());
+                range_hdr = Some(val.to_string());
             } else if k.eq_ignore_ascii_case("accept-encoding")
-                && v.to_ascii_lowercase().contains("gzip")
+                && val.to_ascii_lowercase().contains("gzip")
             {
                 accepts_gzip = true;
+            } else if k.eq_ignore_ascii_case("host") {
+                host_hdr = val;
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin_hdr = val;
+            } else if k.eq_ignore_ascii_case("sec-fetch-site") {
+                sec_fetch_site = val;
+            } else if k.eq_ignore_ascii_case("sec-fetch-mode") {
+                sec_fetch_mode = val;
+            } else if k.eq_ignore_ascii_case("sec-fetch-dest") {
+                sec_fetch_dest = val;
             }
         }
     }
 
     let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
 
+    let decision = crate::origin_guard::check_loopback_request(crate::origin_guard::GuardInput {
+        server: crate::origin_guard::ServerKind::BookAssets,
+        listen_port,
+        method,
+        path: path_only,
+        host: host_hdr,
+        origin: origin_hdr,
+        sec_fetch_site,
+        sec_fetch_mode,
+        sec_fetch_dest,
+    });
+    if !decision.allowed {
+        return write_bytes_response(
+            &mut stream,
+            "403 Forbidden",
+            "text/plain; charset=utf-8",
+            format!("Forbidden: {}", decision.reason).as_bytes(),
+            "",
+            None,
+        )
+        .await;
+    }
+    let allowed_origin = decision.cors_allow_origin.as_deref();
+
+    if method == "OPTIONS" {
+        return write_bytes_response(
+            &mut stream,
+            "204 No Content",
+            "text/plain",
+            b"",
+            "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\n",
+            allowed_origin,
+        )
+        .await;
+    }
+
     match path_only {
         "/joka/index.html" => {
             let page = br#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; img-src 'self'"><script src="/joka/renderer.js"></script>"#;
-            return write_bytes_response(&mut stream, "200 OK", "text/html; charset=utf-8", page, "").await;
+            return write_bytes_response(&mut stream, "200 OK", "text/html; charset=utf-8", page, "", allowed_origin).await;
         }
         "/joka/renderer.js" => {
             return write_precompressed_response(
@@ -825,7 +881,7 @@ async fn handle_conn(
                 "application/javascript; charset=utf-8",
                 JOKA_JS_GZ,
                 "Cache-Control: public, max-age=31536000, immutable\r\n",
-            )
+             allowed_origin)
             .await;
         }
         "/joka/logo.png" => {
@@ -835,7 +891,7 @@ async fn handle_conn(
                 "image/png",
                 SIP_LOGO_PNG,
                 "Cache-Control: public, max-age=31536000, immutable\r\n",
-            )
+             allowed_origin)
             .await;
         }
         "/fonts/wenkai.ttf" => {
@@ -845,7 +901,7 @@ async fn handle_conn(
                 "font/ttf",
                 crate::font_assets::wenkai_ttf_gz(),
                 "Cache-Control: public, max-age=31536000, immutable\r\n",
-            )
+             allowed_origin)
             .await;
         }
         "/fonts/notoserif.otf"
@@ -866,16 +922,16 @@ async fn handle_conn(
                             spec.mime,
                             &bytes,
                             "Cache-Control: public, max-age=31536000, immutable\r\n",
-                        )
+                         allowed_origin)
                         .await;
                     }
                 }
                 Err(_) => {}
             }
-            return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "").await;
+            return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "", allowed_origin).await;
         }
         "/engine/index.html" | "/" => {
-            return write_bytes_response(&mut stream, "200 OK", "text/html; charset=utf-8", ENGINE_HTML, "").await;
+            return write_bytes_response(&mut stream, "200 OK", "text/html; charset=utf-8", ENGINE_HTML, "", allowed_origin).await;
         }
         "/engine/book-engine.js" => {
             return write_precompressed_response(
@@ -884,11 +940,11 @@ async fn handle_conn(
                 "application/javascript; charset=utf-8",
                 ENGINE_JS_GZ,
                 "Cache-Control: public, max-age=31536000, immutable\r\n",
-            )
+             allowed_origin)
             .await;
         }
         "/engine/book-engine.css" => {
-            return write_bytes_response(&mut stream, "200 OK", "text/css; charset=utf-8", ENGINE_CSS, "").await;
+            return write_bytes_response(&mut stream, "200 OK", "text/css; charset=utf-8", ENGINE_CSS, "", allowed_origin).await;
         }
         "/engine/infographic.min.js" => {
             return write_precompressed_response(
@@ -897,7 +953,7 @@ async fn handle_conn(
                 "application/javascript; charset=utf-8",
                 INFOGRAPHIC_JS_GZ,
                 "Cache-Control: public, max-age=31536000, immutable\r\n",
-            )
+             allowed_origin)
             .await;
         }
         "/yt-embed" => {
@@ -916,17 +972,17 @@ async fn handle_conn(
                     "text/html; charset=utf-8",
                     html.as_bytes(),
                     "Referrer-Policy: strict-origin-when-cross-origin\r\nCache-Control: no-store\r\n",
-                )
+                 allowed_origin)
                 .await;
             }
-            return write_bytes_response(&mut stream, "400 Bad Request", "text/plain", b"Invalid video id", "").await;
+            return write_bytes_response(&mut stream, "400 Bad Request", "text/plain", b"Invalid video id", "", allowed_origin).await;
         }
         _ => {}
     }
 
     if let Some(file) = path_only.strip_prefix("/fonts/catalog/") {
         if parse_query_param(query, "token").as_deref() != Some(expected_token) {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         if let Some((id, mime, ext)) = file
             .strip_suffix(".otf")
@@ -936,10 +992,10 @@ async fn handle_conn(
             if let Some(bytes) = crate::font_catalog::cached_with_ext(id, ext) {
                 return write_bytes_response(
                     &mut stream, "200 OK", mime, &bytes, "Cache-Control: no-store\r\n",
-                ).await;
+                 allowed_origin).await;
             }
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "", allowed_origin).await;
     }
 
     if let Some(font_id) = path_only.strip_prefix("/fonts/custom/") {
@@ -960,9 +1016,9 @@ async fn handle_conn(
                 "otf" => "font/otf",
                 _ => "font/ttf",
             };
-            return serve_file_with_range(&mut stream, p, mime, None).await;
+            return serve_file_with_range(&mut stream, p, mime, None, allowed_origin).await;
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font not found", "", allowed_origin).await;
     }
 
     if let Some(font_id) = path_only.strip_prefix("/fonts/system/") {
@@ -974,9 +1030,9 @@ async fn handle_conn(
                 "otf" => "font/otf",
                 _ => "font/ttf",
             };
-            return serve_file_with_range(&mut stream, &p, mime, None).await;
+            return serve_file_with_range(&mut stream, &p, mime, None, allowed_origin).await;
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font not found", "", allowed_origin).await;
     }
 
     if let Some(id) = path_only.strip_prefix("/hackerbooks/") {
@@ -991,11 +1047,11 @@ async fn handle_conn(
                     mime,
                     &data,
                     "Cache-Control: public, max-age=31536000, immutable\r\n",
-                )
+                 allowed_origin)
                 .await;
             }
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "", allowed_origin).await;
     }
 
     if path_only == "/ocr" {
@@ -1013,7 +1069,7 @@ async fn handle_conn(
                 "application/json",
                 br#"{"error":"invalid params"}"#,
                 "",
-            )
+             allowed_origin)
             .await;
         }
         match crate::book_ocr::ocr_pdf_page_by_db(&book_db, &book_id, page_num, prefetch).await {
@@ -1025,7 +1081,7 @@ async fn handle_conn(
                     "application/json; charset=utf-8",
                     &body,
                     "",
-                )
+                 allowed_origin)
                 .await;
             }
             Err(_) => {
@@ -1035,7 +1091,7 @@ async fn handle_conn(
                     "application/json",
                     br#"{"supported":true,"text":"","lines":[]}"#,
                     "",
-                )
+                 allowed_origin)
                 .await;
             }
         }
@@ -1050,15 +1106,15 @@ async fn handle_conn(
         if let Some(cp) = cover_path {
             let p = Path::new(&cp);
             let mime = if cp.ends_with(".png") { "image/png" } else if cp.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
-            return serve_file_with_range(&mut stream, p, mime, None).await;
+            return serve_file_with_range(&mut stream, p, mime, None, allowed_origin).await;
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "", allowed_origin).await;
     }
 
     if let Some(enc_id) = path_only.strip_prefix("/legado-manifest/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let book_id = urlencoding::decode(enc_id).unwrap_or_default();
         let manifest_res: Result<serde_json::Value, (&'static str, &'static str)> = {
@@ -1100,7 +1156,7 @@ async fn handle_conn(
                     "application/json; charset=utf-8",
                     body.as_bytes(),
                     "Cache-Control: no-store\r\n",
-                )
+                 allowed_origin)
                 .await;
             }
             Err((status, msg)) => {
@@ -1110,7 +1166,7 @@ async fn handle_conn(
                     "text/plain; charset=utf-8",
                     msg.as_bytes(),
                     "Cache-Control: no-store\r\n",
-                )
+                 allowed_origin)
                 .await;
             }
         }
@@ -1119,7 +1175,7 @@ async fn handle_conn(
     if let Some(rest) = path_only.strip_prefix("/legado-chapter/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         if let Some((enc_id, idx_str)) = rest.rsplit_once('/') {
             let book_id = urlencoding::decode(enc_id).unwrap_or_default().to_string();
@@ -1139,7 +1195,7 @@ async fn handle_conn(
                         "application/xhtml+xml; charset=utf-8",
                         html.as_bytes(),
                         "Cache-Control: no-store\r\n",
-                    )
+                     allowed_origin)
                     .await;
                 }
                 if let Ok(state) = crate::state::SipState::global() {
@@ -1173,7 +1229,7 @@ async fn handle_conn(
                                 "application/xhtml+xml; charset=utf-8",
                                 html.as_bytes(),
                                 "Cache-Control: no-store\r\n",
-                            )
+                             allowed_origin)
                             .await;
                         }
                         Err(e) => {
@@ -1188,20 +1244,20 @@ async fn handle_conn(
                                 "application/xhtml+xml; charset=utf-8",
                                 fallback.as_bytes(),
                                 "Cache-Control: no-store\r\n",
-                            )
+                             allowed_origin)
                             .await;
                         }
                     }
                 }
             }
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Chapter not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Chapter not found", "", allowed_origin).await;
     }
 
     if let Some(enc_id) = path_only.strip_prefix("/book/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let book_id = urlencoding::decode(enc_id).unwrap_or_default();
         let book_opt = {
@@ -1216,7 +1272,7 @@ async fn handle_conn(
                     "text/plain; charset=utf-8",
                     "网络书源书籍请通过 /legado-manifest/ 协议读取".as_bytes(),
                     "Cache-Control: no-store\r\n",
-                )
+                 allowed_origin)
                 .await;
             }
             let mime = match book.format.as_str() {
@@ -1226,15 +1282,15 @@ async fn handle_conn(
                 "txt" | "md" => "text/plain; charset=utf-8",
                 _ => "application/octet-stream",
             };
-            return serve_file_with_range(&mut stream, Path::new(&book.file_path), mime, range_hdr.as_deref()).await;
+            return serve_file_with_range(&mut stream, Path::new(&book.file_path), mime, range_hdr.as_deref(), allowed_origin).await;
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Book not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Book not found", "", allowed_origin).await;
     }
 
     if let Some(enc_id) = path_only.strip_prefix("/book-audio/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let book_id = urlencoding::decode(enc_id).unwrap_or_default();
         let audio_path = {
@@ -1250,22 +1306,22 @@ async fn handle_conn(
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
             let mime = crate::book_read_along::supported_audio_ext(ext)
                 .unwrap_or("application/octet-stream");
-            return serve_file_with_range(&mut stream, p, mime, range_hdr.as_deref()).await;
+            return serve_file_with_range(&mut stream, p, mime, range_hdr.as_deref(), allowed_origin).await;
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Audio not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Audio not found", "", allowed_origin).await;
     }
 
     if path_only == "/vault-asset" || path_only.starts_with("/vault-asset/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let raw_path = parse_query_param(query, "path").unwrap_or_default();
         if raw_path.is_empty() {
-            return write_bytes_response(&mut stream, "400 Bad Request", "text/plain", b"Missing path", "").await;
+            return write_bytes_response(&mut stream, "400 Bad Request", "text/plain", b"Missing path", "", allowed_origin).await;
         }
         let Ok(canon_file) = std::fs::canonicalize(&raw_path) else {
-            return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Asset not found", "").await;
+            return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Asset not found", "", allowed_origin).await;
         };
         let allowed = {
             let roots = vault_roots.lock();
@@ -1276,29 +1332,30 @@ async fn handle_conn(
             })
         };
         if !allowed || !canon_file.is_file() {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Path outside mounted vaults", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Path outside mounted vaults", "", allowed_origin).await;
         }
         let mime = vault_asset_mime(&canon_file);
         if method.eq_ignore_ascii_case("HEAD") {
             let total = std::fs::metadata(&canon_file).map(|m| m.len()).unwrap_or(0);
+            let cors_hdr = format_cors_headers(allowed_origin);
             let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {total}\r\nAccess-Control-Allow-Origin: *\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {total}\r\n{cors_hdr}Accept-Ranges: bytes\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
             );
             stream.write_all(header.as_bytes()).await?;
             stream.flush().await?;
             return Ok(());
         }
-        return serve_file_with_range(&mut stream, &canon_file, mime, range_hdr.as_deref()).await;
+        return serve_file_with_range(&mut stream, &canon_file, mime, range_hdr.as_deref(), allowed_origin).await;
     }
 
     if path_only == "/media-proxy" || path_only.starts_with("/media-proxy/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let target_url = parse_query_param(query, "url").unwrap_or_default();
         let Some((dyn_referer, http)) = proxy_connection(&book_db, &target_url, true).await else {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "", allowed_origin).await;
         };
         let referer = dyn_referer.as_str();
         let is_head = method.eq_ignore_ascii_case("HEAD");
@@ -1351,7 +1408,7 @@ async fn handle_conn(
                             "text/plain",
                             b"Playlist too large",
                             "",
-                        )
+                         allowed_origin)
                         .await;
                     }
                     let text = String::from_utf8_lossy(&raw);
@@ -1362,11 +1419,12 @@ async fn handle_conn(
                         "application/vnd.apple.mpegurl",
                         rewritten.as_bytes(),
                         "",
-                    )
+                     allowed_origin)
                     .await;
                 }
+                let cors_hdr = format_cors_headers(allowed_origin);
                 let mut hdr = format!(
-                    "HTTP/1.1 {status_line}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n"
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\n{cors_hdr}Cache-Control: no-cache\r\nConnection: close\r\n"
                 );
                 if let Some(cl) = resp
                     .headers()
@@ -1395,7 +1453,7 @@ async fn handle_conn(
                 return Ok(());
             }
             _ => {
-                return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Upstream media error", "").await;
+                return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Upstream media error", "", allowed_origin).await;
             }
         }
     }
@@ -1403,11 +1461,11 @@ async fn handle_conn(
     if path_only == "/img-proxy" {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let target_url = parse_query_param(query, "url").unwrap_or_default();
         let Some((dyn_referer, http)) = proxy_connection(&book_db, &target_url, false).await else {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Host not allowed", "", allowed_origin).await;
         };
         let referer = dyn_referer.as_str();
         let origin = referer.trim_end_matches('/');
@@ -1434,16 +1492,16 @@ async fn handle_conn(
                             &mime,
                             &bytes,
                             "Cache-Control: private, max-age=86400\r\n",
-                        )
+                         allowed_origin)
                         .await;
                     }
                     _ => {
-                        return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Image too large or unreadable", "").await;
+                        return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Image too large or unreadable", "", allowed_origin).await;
                     }
                 }
             }
             _ => {
-                return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Upstream image error", "").await;
+                return write_bytes_response(&mut stream, "502 Bad Gateway", "text/plain", b"Upstream image error", "", allowed_origin).await;
             }
         }
     }
@@ -1451,20 +1509,20 @@ async fn handle_conn(
     if let Some(enc_id) = path_only.strip_prefix("/archive/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
-            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "", allowed_origin).await;
         }
         let article_id = urlencoding::decode(enc_id).unwrap_or_default();
         if let Ok(data_dir) = crate::state::sip_data_dir() {
             let hash = crate::rss_api::sha256_short(&article_id);
             let p = data_dir.join("archives").join(format!("{hash}.html"));
             if p.is_file() {
-                return serve_file_with_range(&mut stream, &p, "text/html; charset=utf-8", None).await;
+                return serve_file_with_range(&mut stream, &p, "text/html; charset=utf-8", None, allowed_origin).await;
             }
         }
-        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Archive not found", "").await;
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Archive not found", "", allowed_origin).await;
     }
 
-    write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Not Found", "").await
+    write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Not Found", "", allowed_origin).await
 }
 
 #[cfg(test)]
@@ -1622,7 +1680,7 @@ mod tests {
                 let dd = dir.clone();
                 async move {
                     let (s, _) = listener.accept().await.unwrap();
-                    handle_conn(s, d, "tok", r, dd).await.unwrap();
+                    handle_conn(s, addr.port(), d, "tok", r, dd).await.unwrap();
                     listener
                 }
             });
@@ -1639,7 +1697,7 @@ mod tests {
                 let dd = dir.clone();
                 async move {
                     let (s, _) = listener.accept().await.unwrap();
-                    handle_conn(s, d, "tok", r, dd).await.unwrap();
+                    handle_conn(s, addr.port(), d, "tok", r, dd).await.unwrap();
                 }
             });
             let range_req = format!("GET /vault-asset/video-01.mp4?path={enc}&token=tok HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-15\r\n\r\n");
@@ -1775,7 +1833,7 @@ mod tests {
                 let mut client = TcpStream::connect(addr).await.unwrap();
                 let (server_stream, _) = listener.accept().await.unwrap();
                 let srv = tokio::spawn(async move {
-                    handle_conn(server_stream, db, "tok", roots, data_dir).await.unwrap();
+                    handle_conn(server_stream, addr.port(), db, "tok", roots, data_dir).await.unwrap();
                 });
                 client.write_all(req.as_bytes()).await.unwrap();
                 let mut buf = Vec::new();
@@ -1800,5 +1858,41 @@ mod tests {
         assert!(nometa_resp.contains("缺少网络书源元数据"), "nometa body: {nometa_resp}");
         assert!(nochaps_resp.starts_with("HTTP/1.1 404 Not Found\r\n"), "nochaps: {nochaps_resp}");
         assert!(nochaps_resp.contains("当前书源目录为空"), "nochaps body: {nochaps_resp}");
+    }
+
+    #[test]
+    fn book_server_origin_guard_enforces_no_wildcard_and_blocks_cross_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(BookDb::open(&dir.path().join("books.db"), dir.path()).unwrap()));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let srv = BookAssetServer::start(&rt, Arc::clone(&db), dir.path().to_path_buf()).unwrap();
+        let port = srv.port;
+        let same_origin = format!("http://127.0.0.1:{port}");
+
+        let (no_origin, same, other_port, evil, rebind, cross_site) = rt.block_on(async {
+            async fn raw_get(port: u16, req: &str) -> String {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                s.write_all(req.as_bytes()).await.unwrap();
+                let mut buf = Vec::new();
+                s.read_to_end(&mut buf).await.unwrap();
+                String::from_utf8_lossy(&buf).into_owned()
+            }
+            let r1 = raw_get(port, &format!("GET /engine/index.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")).await;
+            let r2 = raw_get(port, &format!("GET /engine/index.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {same_origin}\r\nConnection: close\r\n\r\n")).await;
+            let r3 = raw_get(port, &format!("GET /ocr?bookId=a&page=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:9999\r\nConnection: close\r\n\r\n")).await;
+            let r4 = raw_get(port, &format!("GET /engine/index.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n")).await;
+            let r5 = raw_get(port, &format!("GET /engine/index.html HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n")).await;
+            let r6 = raw_get(port, &format!("GET /ocr?bookId=a&page=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n")).await;
+            (r1, r2, r3, r4, r5, r6)
+        });
+
+        assert!(no_origin.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(!no_origin.contains("Access-Control-Allow-Origin"));
+        assert!(same.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(same.contains(&format!("Access-Control-Allow-Origin: {same_origin}\r\n")));
+        assert!(other_port.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+        assert!(evil.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+        assert!(rebind.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+        assert!(cross_site.starts_with("HTTP/1.1 403 Forbidden\r\n"));
     }
 }

@@ -395,14 +395,7 @@ mod integration {
             });
             let one = post("ext/highlight/add", &highlight).await?["highlight"].clone();
             assert_eq!(one["sourceId"], "");
-            // 尚未剪藏时，以划线编号直接出题。网页提交的原句不能替换本地原文。
-            let start = post("ext/highlight/practice", &json!({"id":one["id"],"quoteOrig":"别的句子"})).await?;
-            assert_eq!(start, json!({"ok":true, "highlightId":one["id"]}));
-            let target = web_clipper::take_pending_open().expect("主动练习");
-            assert_eq!(target["practiceHighlightId"], one["id"]);
-            assert!(target["ts"].as_i64().unwrap() > 0);
-            assert_eq!(target.as_object().unwrap().len(), 3);
-            let requested = json!({"highlightId":target["practiceHighlightId"]});
+            let requested = json!({"highlightId":one["id"]});
             let direct = crate::learning_assistant::highlight_practice(&state, &requested)?;
             assert_eq!(direct["nextStep"]["revisitKind"], "web");
             assert_eq!(direct["nextStep"]["recallAnswer"], passage);
@@ -511,20 +504,6 @@ mod integration {
             assert!(fs::read_to_string(&path)?.contains("自己的阅读札记。"));
             let open = post("ext/clip/open", &json!({"articleId":id})).await?;
             assert_eq!(open["articleId"], id);
-            // 普通剪藏留在队列。练习与继续阅读只接受最后一次点击，按编号区分同一句。
-            post("ext/highlight/practice", &json!({"id":two["id"]})).await?;
-            post("ext/highlight/practice", &json!({"id":one["id"]})).await?;
-            let target = web_clipper::take_pending_open().expect("打开第一篇的原划线");
-            assert_eq!(target["practiceHighlightId"], one["id"]);
-            assert!(web_clipper::take_pending_open().is_none());
-            let current = crate::learning_assistant::highlight_practice(&state, &requested)?;
-            assert_eq!(current["nextStep"]["revisitId"], id);
-            assert_eq!(current["nextStep"]["targetId"], one["id"]);
-            assert_eq!(current["nextStep"]["recallAnswerZh"], chosen);
-            assert_eq!(current["nextStep"]["recallNote"], "手动修改的批注");
-
-            post("ext/highlight/practice", &json!({"id":two["id"]})).await?;
-            post("ext/clip/open", &json!({"articleId":id})).await?;
             let arrival = web_clipper::take_pending_clip_arrival().expect("优先继续阅读");
             assert_eq!(arrival["articleId"], id);
             assert_eq!(arrival["openInSip"], true);
@@ -533,6 +512,11 @@ mod integration {
             assert_eq!(queued["articleId"], other_id);
             assert_eq!(queued["openInSip"], false);
             assert!(web_clipper::take_pending_clip_arrival().is_none());
+            let current = crate::learning_assistant::highlight_practice(&state, &requested)?;
+            assert_eq!(current["nextStep"]["revisitId"], id);
+            assert_eq!(current["nextStep"]["targetId"], one["id"]);
+            assert_eq!(current["nextStep"]["recallAnswerZh"], chosen);
+            assert_eq!(current["nextStep"]["recallNote"], "手动修改的批注");
             Ok(())
         })
     }

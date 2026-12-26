@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on createMotion, reduceMotion, type MotionSpec, type ViewStyle from "nsh"
- * [OUTPUT]: exports unified motion timing/spring tokens (SIP_EASE_SNAPPY, SIP_SPRING_TACTILE, SIP_SPRING_PILL, SIP_SPRING_POPOVER) and reduceMotion-aware style/motion builders (sipButtonTransition, sipColorTransition, sipSpringTransition, sipPressStyle, sipIconPressStyle, sipEnterSpec, sipEnterMotion)
+ * [OUTPUT]: sipWorkspaceMotion 统一切换专注和换栏的过渡。exports unified motion timing/spring tokens (SIP_EASE_SNAPPY, SIP_SPRING_TACTILE, SIP_SPRING_PILL, SIP_SPRING_POPOVER) and reduceMotion-aware style/motion builders (sipButtonTransition, sipColorTransition, sipSpringTransition, sipPressStyle, sipIconPressStyle, sipEnterSpec, sipEnterMotion)
  * [POS]: Single source of truth for Sip's native Animate-UI inspired physics and Zero Hover Jitter interaction tokens
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -105,4 +105,23 @@ export function sipEnterMotion(opts: SipEnterMotionOptions = {}) {
   return createMotion({
     enter: sipEnterSpec(opts),
   });
+}
+
+
+// 只改变合成属性。保留原来的布局、命中区域和滚动锚点。
+export function sipWorkspaceMotion() {
+  const motion = createMotion();
+  function play(action: "enter" | "leave" | "swap") {
+    if (reduceMotion()) {
+      motion.reset();
+      return;
+    }
+    const scale = action === "enter" ? 0.994 : action === "leave" ? 1.003 : 1;
+    void motion.play({
+      keyframes: { opacity: [0.86, 1], scale: [scale, 1] },
+      duration: action === "enter" ? 180 : 150,
+      easing: SIP_EASE_BEZIER,
+    });
+  }
+  return { style: motion.style, play };
 }

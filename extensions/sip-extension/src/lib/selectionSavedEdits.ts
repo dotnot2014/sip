@@ -1,10 +1,9 @@
 /**
  * [INPUT]: 已保存的划线、当前选区及其仍在显示的卡片。
- * [OUTPUT]: 选区卡与旧划线共用译文回执。批注、选用的译文和手动改译分开提交。练习只用持久化编号。
+ * [OUTPUT]: 选区卡与旧划线共用译文回执。批注、选用的译文和手动改译分开提交。
  * [POS]: 选区卡和网页划线共用的写入操作。编辑中的批注独立于上次存入 Sip 的内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { bindHighlightPractice } from "./highlightPractice.ts";
 import type { CardUiState, PopoverOpenOptions } from "./selectionPopoverModel.ts";
 import { sendBgMessage } from "./storage.ts";
 import type { WebHighlightItem } from "./types.ts";
@@ -32,12 +31,6 @@ export function bindSavedEdits(
     const state = active();
     return state?.savedHighlight?.id === id ? state : null;
   };
-  bindHighlightPractice(card, id, () => Boolean(current()), (message) => {
-    const state = current();
-    if (!state) return;
-    state.practiceMessage = message;
-    render();
-  });
   input.addEventListener("input", () => {
     const state = current();
     if (!state) return;
@@ -50,7 +43,6 @@ export function bindSavedEdits(
     if (!state || state.savingNote) return;
     const note = input.value.trim();
     state.savingNote = true;
-    state.practiceMessage = undefined;
     button.disabled = true;
     button.textContent = "保存中…";
     const res = await sendBgMessage<{ ok?: boolean }>({
@@ -77,7 +69,6 @@ export function bindSavedEdits(
     const previousQuoteZh = state.savedHighlight.quoteZh ?? "";
     if (previousQuoteZh.trim() === quoteZh) return;
     state.updatingTranslation = true;
-    state.practiceMessage = undefined;
     state.translationMessage = undefined;
     render();
     const res = await storeTranslation(id, previousQuoteZh, quoteZh);

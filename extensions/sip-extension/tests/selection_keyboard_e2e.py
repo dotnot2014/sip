@@ -7,9 +7,11 @@
 from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from e2e_harness import install_fast_screenshot_patch
 from reading_e2e import LONG_ZH, ONE_ZH, QUOTE, fixture_server, mode, set_settings
 
 
@@ -82,7 +84,112 @@ def test_keyboard_entry(page, fixture, evidence):
     print("PASS native selection grows with Shift+Arrow and Alt+Enter opens on original or translated reading text")
 
 
-def run(extension, evidence):
+def expect_companion_opened(page, worker, timeout_ms=5000):
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while time.monotonic() < deadline:
+        if page.locator("#sip-ext-companion-drawer-host").count() == 1:
+            return
+        panel_count = worker.evaluate(
+            "() => chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }).then(xs => xs.length)"
+        )
+        if panel_count >= 1:
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError("Timed out waiting for Sip companion drawer or native side panel to open")
+
+
+def test_selection_action_modes(extension, evidence, shared_context=None, shared_worker=None):
+    def _exec(context, worker, fixture):
+        set_settings(worker, fixture.origin, selectionActionMode="off")
+        page = context.pages[0]
+        page.set_viewport_size({"width": 960, "height": 720})
+        page.goto(fixture.origin + "/article")
+        expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
+        # 默认关闭：鼠标拖选不弹操作条或词卡，也不发送 lookup
+        select_translated_range(page.locator("#quote-second"), 0, 20)
+        page.wait_for_timeout(200)
+        expect(page.locator("#sip-ext-popover-host")).to_have_count(0)
+        assert len(fixture.bodies("/api/ext/lookup")) == 0
+        # Alt+T 直接翻译选中文本
+        page.keyboard.press("Alt+T")
+        dialog = page.get_by_role("dialog", name="Sip 语境查词与高亮")
+        expect(dialog).to_be_visible()
+        assert len(fixture.bodies("/api/ext/lookup")) == 1
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        # Alt+Q 引用选中文本打开伴读抽屉或原生侧栏
+        select_translated_range(page.locator("#quote-second"), 0, 20)
+        page.keyboard.press("Alt+Q")
+        expect_companion_opened(page, worker)
+        print("PASS selectionActionMode=off blocks popup/lookup and Alt+T/Alt+Q work")
+
+        # 开启操作条：先显示 [划线 | 翻译 | AI 问答]，点击再划线、翻译或问 AI
+        set_settings(worker, fixture.origin, selectionActionMode="toolbar")
+        page.reload()
+        expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
+        before = len(fixture.bodies("/api/ext/lookup"))
+        select_translated_range(page.locator("#quote-second"), 8, 22)
+        toolbar = page.get_by_role("toolbar", name="选区操作")
+        expect(toolbar).to_be_visible()
+        expect(toolbar.get_by_role("button", name="划线")).to_be_visible()
+        expect(toolbar.get_by_role("button", name="AI 问答")).to_be_visible()
+        expect(toolbar.get_by_role("button", name="翻译")).to_be_visible()
+        assert len(fixture.bodies("/api/ext/lookup")) == before
+        page.screenshot(path=evidence / "11-selection-action-toolbar.png")
+        toolbar.get_by_role("button", name="翻译").click()
+        expect(dialog).to_be_visible()
+        assert len(fixture.bodies("/api/ext/lookup")) == before + 1
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        # 快捷划线 + 写点想法
+        select_translated_range(page.locator("#quote-second"), 0, 20)
+        expect(toolbar).to_be_visible()
+        toolbar.get_by_role("button", name="划线").click()
+        hl_host = page.locator("#sip-ext-popover-host")
+        expect(hl_host.get_by_text("已划线")).to_be_visible()
+        expect(hl_host.get_by_role("button", name="写点想法")).to_be_visible()
+        hl_host.get_by_role("button", name="写点想法").click()
+        note_input = hl_host.get_by_role("textbox", name="想法与批注")
+        expect(note_input).to_be_visible()
+        note_input.fill("快捷想法")
+        note_input.press("Enter")
+        expect(hl_host.get_by_text("已存入 Sip 笔记")).to_be_visible()
+        assert fixture.bodies("/api/ext/highlight/update")[-1]["note"] == "快捷想法"
+        page.keyboard.press("Escape")
+        expect(hl_host).to_have_count(0)
+        select_translated_range(page.locator("#quote-second"), 0, 20)
+        expect(toolbar).to_be_visible()
+        toolbar.get_by_role("button", name="AI 问答").click()
+        expect(toolbar).to_have_count(0)
+        expect_companion_opened(page, worker)
+        print("PASS selectionActionMode=toolbar defers lookup until click and quotes into AI")
+
+    if shared_context is not None and shared_worker is not None:
+        fixture = shared_context._sip_fixture
+        _exec(shared_context, shared_worker, fixture)
+        return
+    with fixture_server() as fixture, TemporaryDirectory(prefix="sip-selection-modes-") as profile, sync_playwright() as pw:
+        context = pw.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=True, locale="en-US",
+            viewport={"width": 960, "height": 720},
+            ignore_default_args=["--disable-extensions"],
+            args=[
+                f"--disable-extensions-except={extension}", f"--load-extension={extension}",
+                f"--proxy-server={fixture.origin}", "--proxy-bypass-list=<-loopback>",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                "--disable-background-networking", "--disable-component-update",
+                "--disable-quic", "--disable-sync", "--no-first-run",
+            ],
+        )
+        try:
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+            _exec(context, worker, fixture)
+        finally:
+            context.close()
+
+
+def run(extension, evidence, include_action_modes=False):
+    install_fast_screenshot_patch()
     evidence.mkdir(parents=True, exist_ok=True)
     with fixture_server() as fixture, TemporaryDirectory(prefix="sip-selection-keyboard-") as profile, sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
@@ -182,6 +289,10 @@ def run(extension, evidence):
             print("PASS long excerpt scrolls with Page Down and retains visible footer actions")
             test_keyboard_entry(page, fixture, evidence)
             assert not any(":41937" in target for target in fixture.blocked)
+            if include_action_modes:
+                fixture.calls.clear()
+                context._sip_fixture = fixture
+                test_selection_action_modes(extension, evidence, shared_context=context, shared_worker=worker)
         finally:
             context.close()
 
@@ -191,4 +302,4 @@ if __name__ == "__main__":
     parser.add_argument("--extension", type=Path, default=Path(".output/chrome-mv3"))
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
-    run(args.extension.resolve(), args.evidence.resolve())
+    run(args.extension.resolve(), args.evidence.resolve(), include_action_modes=True)

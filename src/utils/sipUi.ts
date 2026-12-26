@@ -142,8 +142,6 @@ export interface SipUiUserState {
   checked?: Record<string, boolean>;
   savedNotes?: Record<string, boolean>;
   savedVocab?: Record<string, boolean>;
-  quizOverlay?: boolean;
-  quizRevealed?: Record<string, boolean>;
   activeVersion?: number;
   revisions?: SipUiRevision[];
   updatedAt?: number;

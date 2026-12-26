@@ -1,5 +1,5 @@
 //! [INPUT]: 带日期和归属的记录、当前问题。recommend_terms 提供基础词表。
-//! [OUTPUT]: 返回一个主题的前后依据。主动场景需要新动作、相隔一周和明确共词。
+//! [OUTPUT]: 向跨会话检索提供去噪主题词。返回一个主题的前后依据。主动场景需要新动作、相隔一周和明确共词。
 //! [POS]: 同一作品的两条笔记只比正文。撤回的话题先排除。模型判断两件事是否真有关联。相似度不写成成长结论。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Kind, SipState, Trace, passages};
@@ -15,7 +15,7 @@ use unicode_normalization::UnicodeNormalization;
 pub(super) type Terms = HashSet<String>;
 
 // 问句、动作、相对日期和泛称不能独自支撑跨日联想。
-pub(super) fn terms(text: &str) -> Terms {
+pub(in super::super) fn terms(text: &str) -> Terms {
     static STOP: LazyLock<HashSet<&str>> = LazyLock::new(|| {
         concat!(
         "我想 我在 我是 我要 我去 我会 我會 我有 我把 我的 你的 有什 最近 近的 这个 這個 想要 跟我 给我 給我 请你 請你 ",

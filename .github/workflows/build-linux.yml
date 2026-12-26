@@ -1,4 +1,4 @@
-# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.11.1 的 runner 配置。
 # [OUTPUT]: 运行原文分句与定位回归。已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -28,7 +28,7 @@ permissions:
   contents: read
 env:
   TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
-  NSH_VERSION: v0.10.1
+  NSH_VERSION: v0.11.1
   # rust-cache 会设置此值。命中原生程序时也须使用同一编译环境。
   CARGO_INCREMENTAL: "0"
   SIP_CANDIDATE: ${{ inputs.candidate }}
@@ -145,7 +145,7 @@ jobs:
         timeout-minutes: 7
         env:
           # 官方发行版的文件摘要。更新 NSH_VERSION 时同步核对。
-          NSH_LINUX_SHA256: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+          NSH_LINUX_SHA256: 2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5
         run: |
           cd "$(mktemp -d "$RUNNER_TEMP/sip-nsh.XXXXXXXX")"
           archive=nsh-linux-x86_64.tar.gz

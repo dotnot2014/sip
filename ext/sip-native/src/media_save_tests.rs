@@ -1,5 +1,5 @@
 //! [INPUT]: 用临时目录、模拟地址和独立任务测试下载。
-//! [OUTPUT]: Windows 实际解码验证可开关字幕和烧录后双行像素。验证下载样本、烧录顺序、媒体地址、命名、格式与取消。
+//! [OUTPUT]: 核对原图复制、重复下载与路径编码。Windows 实际解码验证可开关字幕和烧录后双行像素。验证下载样本、烧录顺序、媒体地址、命名、格式与取消。
 //! [POS]: media_save 子模块的本机回归用例。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -594,5 +594,28 @@ fn windows_desktop_downloads_bilingual_video() -> Result<()> {
         }
     }
     assert_eq!(std::fs::read(input)?, original);
+    Ok(())
+}
+
+#[test]
+fn chat_image_file_url_copies_and_downloads_original_bytes() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let state = crate::test_state::make_test_state(tmp.path());
+    let path = tmp.path().join("原图 1 #2.jpg");
+    let original = include_bytes!("../../../assets/assistant-avatars/cat-scholar.jpg");
+    std::fs::write(&path, original)?;
+    let url = reqwest::Url::from_file_path(&path).unwrap().to_string();
+    let payload = serde_json::json!({"url":url, "kind":"image","title":"阅读伙伴"});
+    let data = state.rt.block_on(copy_image(&state, &payload))?;
+    let (_, bytes) = parse_data_url(data["dataUrl"].as_str().unwrap())?;
+    assert_eq!(bytes.as_slice(), original.as_slice());
+    let a = state.rt.block_on(download_asset(&state, &payload))?;
+    let b = state.rt.block_on(download_asset(&state, &payload))?;
+    assert_ne!(a["path"], b["path"]);
+    for item in [a, b] {
+        let dst = PathBuf::from(item["path"].as_str().unwrap());
+        assert!(dst.starts_with(tmp.path().join("downloads")));
+        assert_eq!(std::fs::read(dst)?.as_slice(), original.as_slice());
+    }
     Ok(())
 }

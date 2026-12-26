@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on sipApi from "../api/client", unifiedSettings from "../store/appStore", ImageAspectRatio from "./imageArtifacts"
- * [OUTPUT]: exports QuickPromptScope, QuickPromptItem, QUICK_PROMPT_SCOPES, DEFAULT_QUICK_PROMPTS, SlashMenuItem, parseSlashMenuQuery, filterSlashMenuItems, readQuickPrompts, listQuickPromptCategories, filterQuickPrompts, expandSlashQuickPrompt, saveQuickPrompts, upsertQuickPrompt, deleteQuickPrompt, moveQuickPrompt, resetQuickPrompts
+ * [INPUT]: depends on sipApi and getSettingsWriteEpoch from "../api/client", unifiedSettings from "../store/appStore", ImageAspectRatio from "./imageArtifacts"
+ * [OUTPUT]: exports QuickPromptScope, QuickPromptItem, QUICK_PROMPT_SCOPES, DEFAULT_QUICK_PROMPTS, SlashMenuItem, parseSlashMenuQuery, filterSlashMenuItems, readQuickPrompts, refreshQuickPromptsFromBackend, listQuickPromptCategories, filterQuickPrompts, expandSlashQuickPrompt, saveQuickPrompts, upsertQuickPrompt, deleteQuickPrompt, moveQuickPrompt, resetQuickPrompts
  * [POS]: Centralized Quick Prompts store with user-defined freeform categories (no forced presets), persisted inside subcast.quickPrompts and shared by QuickPromptsPopover, AiUnifiedComposer slash menu, and SettingsQuickPrompts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { sipApi } from "../api/client";
+import { getSettingsWriteEpoch, sipApi } from "../api/client";
 import { unifiedSettings } from "../store/appStore";
 import type { ImageAspectRatio } from "./imageArtifacts";
 
@@ -197,6 +197,29 @@ export function readQuickPrompts(): QuickPromptItem[] {
     return raw.map(sanitizeItem).filter((x): x is QuickPromptItem => x !== null);
   }
   return DEFAULT_QUICK_PROMPTS.map((x) => ({ ...x }));
+}
+
+/** Pull latest quick prompts from backend so edits made in Chrome extension appear immediately. */
+export async function refreshQuickPromptsFromBackend(): Promise<void> {
+  const epoch = getSettingsWriteEpoch();
+  try {
+    const fresh = await sipApi.getSettings();
+    if (epoch !== getSettingsWriteEpoch()) return;
+    const remoteRaw = (fresh.subcast as Record<string, unknown> | undefined)?.quickPrompts ?? null;
+    const cur = unifiedSettings();
+    if (!cur) return;
+    const curRaw = (cur.subcast as Record<string, unknown> | undefined)?.quickPrompts ?? null;
+    if (JSON.stringify(remoteRaw) === JSON.stringify(curRaw)) return;
+    const nextSubcast = { ...(cur.subcast ?? {}) } as Record<string, unknown>;
+    if (Array.isArray(remoteRaw)) {
+      nextSubcast.quickPrompts = remoteRaw;
+    } else {
+      delete nextSubcast.quickPrompts;
+    }
+    unifiedSettings.set({ ...cur, subcast: nextSubcast });
+  } catch {
+    // Ignore transient refresh failures silently
+  }
 }
 
 /** Collect unique user-defined categories actually used in the current list. */

@@ -1,8 +1,8 @@
-//! [INPUT]: 聊天窗口和将要移出窗口的消息。dialogue 排除寒暄与临时选择。写入方持有会话锁。
-//! [OUTPUT]: 带时间与角色的问答摘录。保留一年内最近 480 轮。
+//! [INPUT]: 当前会话目录、聊天窗口和将要移出窗口的消息。dialogue 排除寒暄与临时选择。写入方持有会话锁。
+//! [OUTPUT]: 向跨会话检索提供同一问答过滤器。排除偏好写入轮次。带时间与角色的问答摘录。保留一年内最近 480 轮。
 //! [POS]: 提供超出可见窗口的原话。只记录读者说过的话和同轮回复，不保存推断。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
-use super::super::{assistant_dir, atomic_write};
+use super::super::{atomic_write, sessions};
 use super::{AssistantMessage, clean, local_day};
 use anyhow::Result;
 use chrono::{Local, NaiveDate};
@@ -17,25 +17,25 @@ const LIMIT: usize = 480;
 const MAX_FILE: u64 = 3 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Debug)]
-pub(super) struct Turn {
+pub(in super::super) struct Turn {
     pub at: i64,
     pub question: String,
     pub reply: String,
 }
 
-fn path(dir: &Path) -> PathBuf {
-    assistant_dir(dir).join("learning_turns.json")
+fn path(dir: &Path) -> Result<PathBuf> {
+    Ok(sessions::current_dir(dir)?.join("learning_turns.json"))
 }
 
 pub(in super::super) fn erase(dir: &Path) -> Result<()> {
-    match fs::remove_file(path(dir)) {
+    match fs::remove_file(path(dir)?) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
 }
 
 fn read(dir: &Path, today: NaiveDate) -> Vec<Turn> {
-    let p = path(dir);
+    let Ok(p) = path(dir) else { return Vec::new() };
     if !fs::metadata(&p).is_ok_and(|m| m.len() <= MAX_FILE) {
         return Vec::new();
     }
@@ -78,31 +78,34 @@ fn reminder(raw: &str) -> String {
 
 // 只配对相邻的一问一答。跳过自动练习、工具回执和主动消息。
 fn pairs(messages: &[AssistantMessage]) -> impl Iterator<Item = Turn> + '_ {
-    messages.windows(2).filter_map(|pair| {
-        let (ask, reply) = (&pair[0], &pair[1]);
-        if ask.role != "user"
-            || reply.role != "assistant"
-            || ask.id.starts_with("u-study")
-            || [ask, reply]
-                .iter()
-                .any(|m| m.kind.as_deref().is_some_and(|k| k != "chat"))
-            || !(0..=3_600_000).contains(&reply.created_at.saturating_sub(ask.created_at))
-        {
-            return None;
-        }
-        let question = clean(&ask.content, 256);
-        if question.chars().count() < 4 || super::super::dialogue::skip_recall(&question) {
-            return None;
-        }
-        Some(Turn {
-            at: ask.created_at,
-            question,
-            reply: if reply.tool_calls.is_empty() {
-                reminder(&reply.content)
-            } else {
-                String::new()
-            },
-        })
+    messages.windows(2).filter_map(|p| pair(&p[0], &p[1]))
+}
+
+pub(in super::super) fn pair(ask: &AssistantMessage, reply: &AssistantMessage) -> Option<Turn> {
+    if reply.memory_diff.is_some()
+        || reply.content.trim_start().starts_with("```sip-image")
+        || ask.role != "user"
+        || reply.role != "assistant"
+        || ask.id.starts_with("u-study")
+        || [ask, reply]
+            .iter()
+            .any(|m| m.kind.as_deref().is_some_and(|k| k != "chat"))
+        || !(0..=3_600_000).contains(&reply.created_at.saturating_sub(ask.created_at))
+    {
+        return None;
+    }
+    let question = clean(&ask.content, 256);
+    if question.chars().count() < 4 || super::super::dialogue::skip_recall(&question) {
+        return None;
+    }
+    Some(Turn {
+        at: ask.created_at,
+        question,
+        reply: if reply.tool_calls.is_empty() {
+            reminder(&reply.content)
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -124,7 +127,7 @@ pub(in super::super) fn roll_off(
     if turns.is_empty() {
         return erase(dir);
     }
-    atomic_write(&path(dir), &serde_json::to_string(&turns)?)
+    atomic_write(&path(dir)?, &serde_json::to_string(&turns)?)
 }
 
 pub(super) fn turns(dir: &Path, messages: &[AssistantMessage], day: NaiveDate) -> Vec<Turn> {

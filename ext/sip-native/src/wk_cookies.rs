@@ -754,11 +754,40 @@ fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
-// -- Pinterest 只在原生窗口使用会话。状态不代表服务端授权。 --
+// -- Pinterest 本机会话标记与请求头提取。仅在登录态接口和搜索接口使用。 --
 pub(crate) fn has_pinterest_session(cookies: &[WkCookieItem]) -> bool {
     let domains = &["pinterest.com"];
     pick_cookie(cookies, "_auth", domains) == Some("1")
         && pick_cookie(cookies, "_pinterest_sess", domains).is_some()
+}
+
+pub(crate) fn extract_pinterest_session_headers_from(
+    cookies: &[WkCookieItem],
+    now_secs: i64,
+) -> Option<(String, String)> {
+    let active_on = |name: &str| {
+        cookies.iter().find_map(|c| {
+            if c.name.eq_ignore_ascii_case(name)
+                && !c.value.trim().is_empty()
+                && cookie_is_active(c, now_secs)
+                && domain_matches(&c.domain, "pinterest.com")
+            {
+                Some(c.value.trim())
+            } else {
+                None
+            }
+        })
+    };
+    if active_on("_auth") != Some("1") || active_on("_pinterest_sess").is_none() {
+        return None;
+    }
+    let csrf = active_on("csrftoken")?.to_string();
+    let cookie_header = cookie_header_for_host(cookies, "www.pinterest.com", "/", now_secs)?;
+    Some((cookie_header, csrf))
+}
+
+pub(crate) fn extract_pinterest_session_headers() -> Option<(String, String)> {
+    extract_pinterest_session_headers_from(&read_all_wk_cookies(), now_unix_secs())
 }
 
 /// Returns true iff Sip's shared WKWebView cookie store holds an active YouTube login session.
@@ -1012,6 +1041,44 @@ mod tests {
         assert!(has_pinterest_session(&cookies));
         cookies[0].expires = 1;
         assert!(!has_pinterest_session(&cookies));
+    }
+
+    #[test]
+    fn pinterest_session_headers_require_auth_sess_and_csrf() {
+        let now = 1_800_000_000_i64;
+        let mk_exp = |name: &str, value: &str, domain: &str, expires: i64| WkCookieItem {
+            name: name.into(),
+            value: value.into(),
+            domain: domain.into(),
+            path: "/".into(),
+            expires,
+            http_only: false,
+            secure: true,
+        };
+        let mut cookies = vec![
+            mk_exp("_pinterest_sess", "sess_ok", ".pinterest.com", now + 3600),
+            mk_exp("_auth", "1", ".pinterest.com", now + 3600),
+            mk_exp("other_site", "secret", ".example.org", now + 3600),
+            mk_exp("expired", "old", ".pinterest.com", now - 10),
+        ];
+        // 缺少 csrftoken 时返回 None
+        assert!(extract_pinterest_session_headers_from(&cookies, now).is_none());
+
+        cookies.push(mk_exp("csrftoken", "csrf_123", ".pinterest.com", now + 3600));
+        let (header, csrf) = extract_pinterest_session_headers_from(&cookies, now).unwrap();
+        assert_eq!(csrf, "csrf_123");
+        assert!(header.contains("_pinterest_sess=sess_ok"));
+        assert!(header.contains("_auth=1"));
+        assert!(header.contains("csrftoken=csrf_123"));
+        assert!(!header.contains("other_site"));
+        assert!(!header.contains("expired"));
+
+        // _auth != 1 或已过期则返回 None
+        cookies[1].value = "0".into();
+        assert!(extract_pinterest_session_headers_from(&cookies, now).is_none());
+        cookies[1].value = "1".into();
+        cookies[0].expires = now - 1;
+        assert!(extract_pinterest_session_headers_from(&cookies, now).is_none());
     }
 
     #[test]

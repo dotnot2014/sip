@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+[INPUT]: 本地样式和固定指南脚本。
+[OUTPUT]: 为 Chrome 提供独立的安装引导页。
+[POS]: WXT 排除 Safari。开发快构使用相同挂载点。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="wxt.include" content="['chrome']" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>固定到 Chrome 工具栏 · Sip</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

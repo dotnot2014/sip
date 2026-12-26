@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SettingsReadingPanel 注册文章侧栏和音视频伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
- * [OUTPUT]: 搜索双击查词直达电子书偏好。可按剪藏或浏览器名称定位乔木剪藏扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [OUTPUT]: 支持搜索定位图标图鉴。搜索双击查词直达电子书偏好。可按剪藏或浏览器名称定位乔木剪藏扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
  * [POS]: 设置占据主内容区。搜索阅读进度直达排版下的试读区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -84,6 +84,14 @@ interface SearchEntry {
 }
 
 const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
+  {
+    section: "appearance",
+    subTab: "theme",
+    target: "icons",
+    get title() { return t("iconShelf.title"); },
+    get desc() { return t("iconShelf.search"); },
+    keywords: "app icon logo dock 应用图标 图标 图示 圖示 解鎖 解锁 歪头猫 吸管 アイコン",
+  },
   {
     section: "appearance",
     subTab: "theme",

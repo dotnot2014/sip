@@ -1,7 +1,7 @@
 /**
  * [INPUT]: BilingualDisplayMode 与 BilingualSourceFormat 定义显示方式与源格式。调用方提供翻译接口和任务有效性检查。
  * [OUTPUT]: exports BilingualBlockKind, BilingualSourceFormat, TranslatableBlock, isNonChineseText, isPredominantlyForeignArticle, extractTranslatableBlocks, translateArticleBatches, and composeBilingualHtml
- * [POS]: 阅读器和动态流共用 HTML/Markdown 段落切分。按原生接口上限串行翻译，每批只交付当前任务的有效译文。
+ * [POS]: 阅读器和动态流共用 HTML/Markdown 段落切分。剪藏图片与链接按字符或括号组匹配地址。按原生接口上限串行翻译，每批只交付当前任务的有效译文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal } from "nsh";
@@ -108,8 +108,9 @@ export function isNonChineseText(raw: string): boolean {
 }
 
 export function stripMarkdownToPlain(md: string): string {
-  const withoutImages = (md || "").replace(/!\[[^\]]*\]\((?:[^()]+|\([^)]*\))*\)/g, " ");
-  const unwrappedLinks = withoutImages.replace(/\[([^\]]+)\]\((?:[^()]+|\([^)]*\))*\)/g, "$1");
+  // 地址每轮只消费单个普通字符或一个括号组。整行图片判断也遵循此规则，避免相邻图片触发指数回溯。
+  const withoutImages = (md || "").replace(/!\[[^\]]*\]\((?:[^()]|\([^)]*\))*\)/g, " ");
+  const unwrappedLinks = withoutImages.replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
   const stripped = unwrappedLinks
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*(?:>\s?)+/gm, "")
@@ -263,7 +264,7 @@ export async function translateArticleBatches(
 
 const MD_FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const MD_RULE_RE = /^ {0,3}(?:-\s*){3,}$|^ {0,3}(?:\*\s*){3,}$|^ {0,3}(?:_\s*){3,}$/;
-const MD_IMAGE_ONLY_RE = /^\s*!\[[^\]]*\]\((?:[^()]+|\([^)]*\))*\)\s*$/;
+const MD_IMAGE_ONLY_RE = /^\s*!\[[^\]]*\]\((?:[^()]|\([^)]*\))*\)\s*$/;
 const MD_HEADING_RE = /^ {0,3}#{1,6}\s+/;
 const MD_QUOTE_RE = /^ {0,3}>/;
 const MD_LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;

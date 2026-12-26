@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 使用 nsh 的 mount、effect、桌面窗口、显示器列表与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。用 windowPlacementGuard 守护窗口位置，事件经 sipApi 记到数据目录 logs/window-placement.log。
- * [OUTPUT]: 挂载主窗口。macOS 关窗时隐藏，收到重开事件时聚焦原窗口。显示器休眠唤醒或短暂断开后，把被系统挪动或改尺寸的窗口放回原处。退出应用时清理本机 Agent。
+ * [INPUT]: 使用 nsh 的 mount、effect、桌面窗口、显示器列表与应用事件。用 windowPlacementGuard 守护窗口位置，事件经 sipApi 记到数据目录 logs/window-placement.log。appIcons 恢复本机图标。使用 nsh 的 mount、桌面窗口与应用事件。按 os.platform 区分平台。窗口承载 SipShell。通过 sipApi 关闭预热连接。
+ * [OUTPUT]: 显示器休眠唤醒或短暂断开后，把被系统挪动或改尺寸的窗口放回原处。挂载主窗口。macOS 关窗时隐藏，收到重开事件时聚焦原窗口。退出应用时清理本机 Agent。
  * [POS]: Application entry module referenced by nsh.json
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import { effect, mount } from "nsh";
 import { Application, displays, Window, type WindowRef } from "nsh/desktop";
 import { platform } from "os";
 import { sipApi } from "./src/api/client";
+import { updateIcons } from "./src/store/appIcons";
 import { SipShell } from "./src/components/SipShell";
 import { createPlacementGuard, displaysKey, type Rect } from "./src/utils/windowPlacementGuard";
 
@@ -118,3 +119,5 @@ mount(() => (
     <SipShell />
   </Window>
 ));
+
+void updateIcons("restore");

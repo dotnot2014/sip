@@ -343,7 +343,7 @@ function ensureBilingualStyles(): void {
       font-size: 0.94em;
       line-height: 1.65;
       letter-spacing: 0.01em;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
       color: inherit;
       opacity: 0.88;
       transition: opacity 0.16s ease, filter 0.16s ease, background-color 0.16s ease;
@@ -621,6 +621,7 @@ export class BilingualPageController {
     try {
       const res = await sendBgMessage<{
         ok?: boolean;
+        errorCode?: string;
         translations?: string[];
         error?: string;
       }>({
@@ -631,6 +632,7 @@ export class BilingualPageController {
         persona: this.persona,
         glossary: this.glossary,
         title: document.title,
+        pageUrl: location.href,
       });
       // Reject stale replies after toggle, navigation, or recycled DOM node
       if (
@@ -639,6 +641,10 @@ export class BilingualPageController {
         !el.isConnected ||
         fastTextHash(extractCleanSourceText(el)) !== expectedHash
       ) {
+        return false;
+      }
+      if (!res?.ok && res?.errorCode === "consent_required") {
+        this.paintConsentPrompt(el, placeholder, text);
         return false;
       }
       const tr = res?.ok ? (res.translations?.[0] ?? "").trim() : "";
@@ -651,6 +657,29 @@ export class BilingualPageController {
       this.paint(el, placeholder, text, "", err instanceof Error ? err.message : "翻译请求失败");
       return false;
     }
+  }
+
+  private paintConsentPrompt(el: HTMLElement, node: HTMLElement, text: string): void {
+    if (node.parentElement !== el) return;
+    node.removeAttribute("data-sip-loading");
+    node.setAttribute("data-sip-error", "consent");
+    node.textContent = "";
+    const msg = document.createElement("span");
+    msg.textContent = "未连接 Sip：允许启用免费在线翻译（文本将发往外部服务）？";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "允许并翻译";
+    btn.style.cssText = "margin-left:8px;padding:2px 8px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer;";
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      btn.disabled = true;
+      btn.textContent = "启用中…";
+      await sendBgMessage({ type: "SIP_SAVE_SETTINGS", patch: { standaloneOnlineTranslateConsent: true } }).catch(() => {});
+      resetTranslatedElement(el);
+      void this.translateSingleElement(el);
+    };
+    node.append(msg, btn);
+    void text;
   }
 
   private paint(el: HTMLElement, node: HTMLElement, text: string, value: string, error = ""): void {
@@ -739,6 +768,7 @@ export class BilingualPageController {
         try {
           const res = await sendBgMessage<{
             ok?: boolean;
+            errorCode?: string;
             translations?: string[];
             error?: string;
           }>({
@@ -749,8 +779,18 @@ export class BilingualPageController {
             persona: this.persona,
             glossary: this.glossary,
             title: document.title,
+            pageUrl: location.href,
           });
           if (!this.active || gen !== this.generation || location.href !== startedUrl) return;
+          if (!res?.ok && res?.errorCode === "consent_required") {
+            missIndices.forEach((origIdx, mIdx) => {
+              const el = batch[origIdx];
+              if (!el.isConnected) return;
+              const node = el.querySelector<HTMLElement>(`.${TR_CLASS}`);
+              if (node) this.paintConsentPrompt(el, node, missTexts[mIdx]);
+            });
+            continue;
+          }
           const translations = res?.translations ?? [];
           const toCache: Array<{ key: string; value: string }> = [];
           missIndices.forEach((origIdx, mIdx) => {

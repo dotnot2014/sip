@@ -1,9 +1,10 @@
 /**
- * [INPUT]: updaterPhase 切换更新操作，进度条独立刷新。书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
+ * [INPUT]: NavAccent 只在新选中栏目时滑入底色。updaterPhase 切换更新操作，进度条独立刷新。书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
  * [OUTPUT]: 抽屉编辑完成后返回原面板。导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。剪藏与导入通过 `isClipsHubChannel` 高亮并右键直达全部/文章/音视频。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { NavAccent } from "./ActionMotion";
 import { SIP_ACCENT, SIP_BACKDROP, SIP_LAYOUT, SIP_THEMES } from "../utils/tokens";
 import { colorScheme, computed, effect, Image, locale, Scroll, signal, Text, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
@@ -173,6 +174,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
             : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2.5 py-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
         }
       >
+        <NavAccent active={props.active}/>
         <View class="flex-row items-center gap-2 flex-1 min-w-0">
           <View style={{ flexShrink: 0, width: 17, height: 17 }} class="items-center justify-center">
             <If
@@ -261,6 +263,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
             : "rounded-xl border border-transparent hover:bg-accent active:opacity-75 items-center justify-center"
         }
       >
+        <NavAccent active={props.active} compact/>
         <If
           when={Boolean(props.kubai)}
           else={

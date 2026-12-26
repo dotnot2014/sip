@@ -1,7 +1,7 @@
 /**
  * [INPUT]: wechat_mp 统一公众号链接。rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
  * [OUTPUT]: 改色按独立时间戳同步，保留批注和线型。支持轻量两级分组（`feed_folder_parents`、严格封顶两层、`create_feed_folder_with_parent`/`set_feed_folder_parent`/`folder_and_descendants`、同级上移下移、重命名级联与删除自动提升子分组，以及父分组文章聚合查询）。批量映射文章标题和来源。同毫秒反馈按行号倒排。迁移合并公众号重复文章和阅读记录。摘要刷新保留全文。音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
- * [POS]: 单篇详情只读补齐旧网页视频。全文回填核对原文链接。仅为订阅补齐缺失的视频和封面。文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。为网页划线提供有效网址索引。提供本地订阅、文章、已读、标注与偏好存储。
+ * [POS]: 单篇详情只读补齐旧网页视频。全文回填核对原文链接（含浏览器扩展按链接回填 `backfill_article_fulltext_by_link`）。仅为订阅补齐缺失的视频和封面。文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。为网页划线提供有效网址索引。提供本地订阅、文章、已读、标注与偏好存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use anyhow::Result;
@@ -2594,6 +2594,27 @@ impl RssDb {
             params![id, link, article.fulltext_body(), article.video_url, article.lead_image],
         )?;
         Ok(())
+    }
+
+    pub(crate) fn backfill_article_fulltext_by_link(
+        &self,
+        canonical_link: &str,
+        raw_link: &str,
+        content_html: &str,
+        video_url: Option<&str>,
+        lead_image: Option<&str>,
+    ) -> Result<usize> {
+        let updated = self.conn.execute(
+            "UPDATE articles SET
+               content_html = ?3,
+               video_url = CASE WHEN trim(COALESCE(video_url, '')) = '' THEN ?4 ELSE video_url END,
+               image = CASE WHEN trim(COALESCE(image, '')) = '' THEN ?5 ELSE image END
+             WHERE (link = ?1 OR link = ?2)
+               AND origin IN ('personal', 'newsletter_pool', 'qiaomu')
+               AND length(COALESCE(content_html, '')) < length(?3)",
+            params![canonical_link, raw_link, content_html, video_url, lead_image],
+        )?;
+        Ok(updated)
     }
 
     pub fn update_article_versions(

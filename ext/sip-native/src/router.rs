@@ -1,16 +1,16 @@
 /**
  * [INPUT]: subtitle_import 解析并导入字幕文件。book_source 提供书源和在线书接口。deriveImage 标识本轮看图创作请求。book_fonts 提供文件入库和移除。font_catalog 校验开源字体编号。本机工具检测区分前台请求与后台发现。desktop_files 校验并回收本地文章。回收失败时保留列表记录。换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
- * [OUTPUT]: /diagnostics/window-placement 覆盖写入主窗口位置诊断日志。/media/transcription/import 用导入的字幕替换单集字幕。/books/sources/ 分发书源与章节操作。Pinterest 只返回本机会话与窗口状态。/rss/article-fulltext 同时返回正文、视频与封面。按已确认的原句查另一篇文章。按编号定位划线原文。按编号练习本地划线，未指定时抽题。后台只取主动阅读与练习请求。新增 `/rss/folders/set-parent` 并在 `/bootstrap`、分组 CRUD 与 `/rss/opml/import` 返回 `folderParents`。/recommend/event 由推荐模块保存并刷新画像。/ai/refine-note 接收所选对话。社交登录区分主动读取并携带本次会话。/wechat/circuit-status 返回本机冷却秒数。/export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
+ * [OUTPUT]: /diagnostics/window-placement 覆盖写入主窗口位置诊断日志。/media/transcription/import 用导入的字幕替换单集字幕。按问题查找其他会话。切换学习助理会话。分发书库插件、传书、术语、批注与读书笔记导出。Pinterest 搜索和关注列表由本机读取。/books/sources/ 分发书源与章节操作。Pinterest 只返回本机会话与窗口状态。/rss/article-fulltext 同时返回正文、视频与封面。按已确认的原句查另一篇文章。按编号定位划线原文。按编号练习本地划线，未指定时抽题。后台只取主动阅读与练习请求。新增 `/rss/folders/set-parent` 并在 `/bootstrap`、分组 CRUD 与 `/rss/opml/import` 返回 `folderParents`。/recommend/event 由推荐模块保存并刷新画像。/ai/refine-note 接收所选对话。社交登录区分主动读取并携带本次会话。/wechat/circuit-status 返回本机冷却秒数。/export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::{
-    ambient_brain, book_ai, book_db, book_discovery, book_meta, book_read_along, book_tools,
-    book_webdav, briefing_audio_export, briefing_video, cards, daily_briefing, discovery, hn, hn_discussion, kindle_sync, knowledge,
-    mcp_server, media,
+    ambient_brain, book_ai, book_db, book_discovery, book_kindle_smtp, book_meta, book_plugins,
+    book_read_along, book_tools, book_webdav, briefing_audio_export, briefing_video, cards,
+    daily_briefing, discovery, hn, hn_discussion, kindle_sync, knowledge, mcp_server, media,
     obsidian_source, recommender, rss_api, rss_db::RssDb, social, state::SipState, stats,
-    stream_ranker,
-    system_fonts, web_archive, weread_sync, x_bookmarks, x_sync_sources,
+    stream_ranker, system_fonts, web_archive, weread_sync, weread_upload, x_bookmarks,
+    x_sync_sources,
 };
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -187,6 +187,9 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let request_id = payload.get("requestId").and_then(Value::as_str);
             let task_id = payload.get("taskId").and_then(Value::as_str);
             media::cancel_ai_job(&state, request_id, task_id)
+        }
+        "/ai/warm" => {
+            state.rt.block_on(crate::english_study::warm_ai_backend(&state, &payload))
         }
 
         // ── Qiaomu RSS & Personal RSS ────────────────────────────────────────
@@ -841,6 +844,25 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             serde_json::json!({ "ok": true })
         }
         "/diagnostics/run" => serde_json::to_value(crate::diagnostics::run_diagnostics(&state))?,
+        "/diagnostics/rearview" => {
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(20)
+                .clamp(1, 200) as usize;
+            json!({
+                "stats": state.rearview.stats(),
+                "recent": state.rearview.recent(limit),
+            })
+        }
+        "/diagnostics/rearview/freeze" => {
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100)
+                .clamp(1, 2000) as usize;
+            serde_json::to_value(state.rearview.freeze_snapshot(limit)?)?
+        }
         "/capabilities/list" => crate::capabilities::capabilities_catalog_json(),
         "/rss/mark-all-read" => {
             let origin = payload.get("origin").and_then(Value::as_str);
@@ -912,8 +934,24 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         }
         "/rss/personal/refresh" => {
             let feed_id = payload.get("feedId").and_then(Value::as_str);
-            state.rt.block_on(async {
-                if let Some(fid) = feed_id.filter(|s| !s.is_empty()) {
+            let feed_ids: Vec<String> = payload
+                .get("feedIds")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let res = state.rt.block_on(async {
+                if !feed_ids.is_empty() {
+                    let (ok, items, added) = rss_api::refresh_personal_feed_ids(&state, &feed_ids).await;
+                    let feeds = state.rss_read().list_personal_feeds()?;
+                    Ok::<Value, anyhow::Error>(json!({ "feeds": ok, "items": items, "added": added, "personalFeeds": feeds }))
+                } else if let Some(fid) = feed_id.filter(|s| !s.is_empty()) {
                     let existing = state.rss_db.lock().get_personal_feed(fid)?;
                     let (count, added) = if let Some(ref f) = existing {
                         if f.feed_kind == "social" {
@@ -931,7 +969,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     let feeds = state.rss_read().list_personal_feeds()?;
                     Ok::<Value, anyhow::Error>(json!({ "feeds": ok, "items": items, "added": added, "personalFeeds": feeds }))
                 }
-            })?
+            });
+            state.rearview.record(
+                &[crate::rearview::Waypoint::RssRefresh, crate::rearview::Waypoint::Network],
+                if res.is_ok() { crate::rearview::Receipt::Ok } else { crate::rearview::Receipt::Fail },
+            );
+            res?
         }
         "/rss/personal/update" => {
             let id = payload
@@ -1219,15 +1262,51 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/rss/opml/import" => {
             let xml = payload
                 .get("xml")
+                .or_else(|| payload.get("content"))
                 .and_then(Value::as_str)
-                .ok_or_else(|| anyhow!("缺少 OPML 内容"))?;
-            let added = rss_api::import_opml_into_db(&state, xml)?;
+                .ok_or_else(|| anyhow!("缺少 OPML 或订阅列表内容"))?;
+            let report = rss_api::import_opml_detailed(&state, xml)?;
             let db = state.rss_db.lock();
             let feeds = db.list_personal_feeds()?;
             let folders = db.list_feed_folders();
             let folder_parents = db.get_feed_folder_parents();
             json!({
-                "added": added,
+                "added": report.added,
+                "skipped": report.skipped,
+                "total": report.total,
+                "addedFeedIds": report.added_feed_ids,
+                "personalFeeds": feeds,
+                "folders": folders,
+                "folderParents": folder_parents,
+            })
+        }
+        "/rss/opml/import-path" => {
+            let raw = payload
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少文件路径"))?;
+            let path = crate::desktop_files::local_path(raw)?;
+            let meta = std::fs::metadata(&path)
+                .map_err(|_| anyhow!("找不到要导入的文件"))?;
+            if !meta.is_file() {
+                return Err(anyhow!("请选择普通文件"));
+            }
+            if meta.len() > 10 * 1024 * 1024 {
+                return Err(anyhow!("文件超过 10 MB 限制"));
+            }
+            let bytes = std::fs::read(&path)?;
+            let content = String::from_utf8(bytes)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            let report = rss_api::import_opml_detailed(&state, &content)?;
+            let db = state.rss_db.lock();
+            let feeds = db.list_personal_feeds()?;
+            let folders = db.list_feed_folders();
+            let folder_parents = db.get_feed_folder_parents();
+            json!({
+                "added": report.added,
+                "skipped": report.skipped,
+                "total": report.total,
+                "addedFeedIds": report.added_feed_ids,
                 "personalFeeds": feeds,
                 "folders": folders,
                 "folderParents": folder_parents,
@@ -1236,6 +1315,49 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/rss/opml/export" => {
             let xml = rss_api::export_opml_from_db(&state)?;
             json!({ "xml": xml })
+        }
+        "/rss/opml/export-file" => {
+            let output_dir = payload
+                .get("outputDir")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let reveal = payload
+                .get("reveal")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let (xml, feed_count) = rss_api::export_opml_with_count(&state)?;
+            if feed_count == 0 {
+                json!({
+                    "feedCount": 0,
+                    "path": "",
+                    "fileName": "",
+                    "bytes": 0,
+                    "xml": xml,
+                })
+            } else {
+                let dir = crate::desktop_files::export_folder(output_dir, "")?;
+                let stem = format!(
+                    "sip-subscriptions-{}",
+                    chrono::Local::now().format("%Y-%m-%d")
+                );
+                let dest =
+                    crate::desktop_files::save_named(xml.as_bytes(), &dir, &stem, "opml")?;
+                if reveal {
+                    let _ = crate::desktop_files::reveal(&dest);
+                }
+                let file_name = dest
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                json!({
+                    "path": dest.to_string_lossy(),
+                    "fileName": file_name,
+                    "bytes": xml.len(),
+                    "feedCount": feed_count,
+                    "xml": xml,
+                })
+            }
         }
         "/rss/article/ask" => {
             let id = payload
@@ -2470,7 +2592,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("forceScan")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            state.rt.block_on(book_webdav::webdav_sync_now(&state, force_scan))?
+            let res = state.rt.block_on(book_webdav::webdav_sync_now(&state, force_scan));
+            state.rearview.record(
+                &[crate::rearview::Waypoint::Sync, crate::rearview::Waypoint::Webdav],
+                if res.is_ok() { crate::rearview::Receipt::Ok } else { crate::rearview::Receipt::Fail },
+            );
+            res?
         }
         "/books/webdav/download" => {
             let id = payload
@@ -2698,6 +2825,32 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 book id"))?;
             book_ai::export_book_reading_note(&state, id)?
         }
+        "/books/export-note-file" => book_ai::export_book_reading_note_to_file(&state, &payload)?,
+        "/books/export-csv" => crate::pdf_export::save_csv_to_downloads(&payload)?,
+        "/books/glossary/get" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let entries = state.book_db.lock().get_book_glossary(id);
+            json!({ "entries": entries })
+        }
+        "/books/glossary/save" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let entries: Vec<Value> = payload
+                .get("entries")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let saved = state.book_db.lock().save_book_glossary(id, &entries)?;
+            json!({ "entries": saved })
+        }
+        "/books/pdf-markup/get" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            state.book_db.lock().get_pdf_markup(id)
+        }
+        "/books/pdf-markup/save" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            state.book_db.lock().save_pdf_markup(id, &payload)?
+        }
+        "/books/smart-annotations" => state.rt.block_on(book_ai::generate_smart_annotations(&state, &payload))?,
         "/books/xhs-generate" => state.rt.block_on(cards::generate_book_xhs_slides(&state, &payload))?,
         "/anki/sync" => state.rt.block_on(book_ai::anki_sync(&state, &payload))?,
 
@@ -2779,6 +2932,107 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/kindle/sync-push" => {
             let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
             kindle_sync::kindle_sync_push_progress(&state, book_id)?
+        }
+        // ── Native Kindle SMTP Send-to-Kindle Push ──────────────────────────
+        "/books/kindle/smtp/config" => book_kindle_smtp::kindle_smtp_get_config(&state),
+        "/books/kindle/smtp/save" => book_kindle_smtp::kindle_smtp_save_config(&state, &payload)?,
+        "/books/kindle/smtp/test" => state.rt.block_on(book_kindle_smtp::kindle_smtp_test(&state, &payload))?,
+        "/books/kindle/smtp/check-epub" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            book_kindle_smtp::kindle_smtp_check_epub(&state, book_id)?
+        }
+        "/books/kindle/smtp/send" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let skip_check = payload.get("skipCheck").and_then(Value::as_bool).unwrap_or(false);
+            state.rt.block_on(book_kindle_smtp::kindle_smtp_send_book(&state, book_id, skip_check))?
+        }
+        // ── Native WeRead Web QR Login & Personal Book Upload ───────────────
+        "/books/weread/upload/status" => {
+            let refresh_name = payload.get("refreshName").and_then(Value::as_bool).unwrap_or(false);
+            state.rt.block_on(weread_upload::weread_upload_status(&state, refresh_name))
+        }
+        "/books/weread/upload/qr/start" => state.rt.block_on(weread_upload::weread_upload_qr_start(&state))?,
+        "/books/weread/upload/qr/poll" => {
+            let session_id = payload.get("sessionId").and_then(Value::as_str).unwrap_or("");
+            let otp = payload.get("otp").and_then(Value::as_str).unwrap_or("");
+            state.rt.block_on(weread_upload::weread_upload_qr_poll(&state, session_id, otp))?
+        }
+        "/books/weread/upload/logout" => weread_upload::weread_upload_logout(&state)?,
+        "/books/weread/upload/send" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            weread_upload::weread_upload_send_book(&state, book_id)?
+        }
+        "/books/weread/upload/progress" => {
+            let task_id = payload.get("taskId").and_then(Value::as_str).unwrap_or("");
+            weread_upload::weread_upload_progress(task_id)
+        }
+        "/books/weread/upload/cancel" => {
+            let task_id = payload.get("taskId").and_then(Value::as_str).unwrap_or("");
+            weread_upload::weread_upload_cancel(task_id)
+        }
+        // ── Neutral External Book Plugins (sip-book-plugin/v1) & OPDS 1.2 ───
+        "/books/plugins/list" => book_plugins::plugins_list(&state),
+        "/books/plugins/preview" => state.rt.block_on(book_plugins::plugin_preview(&state, &payload))?,
+        "/books/plugins/install" => state.rt.block_on(book_plugins::plugin_install(&state, &payload))?,
+        "/books/plugins/toggle" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let enabled = payload.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::plugin_toggle(&state, id, enabled)?
+        }
+        "/books/plugins/set-binary" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let path = payload.get("path").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少程序路径"))?;
+            book_plugins::plugin_set_binary(&state, id, path)?
+        }
+        "/books/plugins/uninstall" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let delete_binary = payload.get("deleteBinary").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::plugin_uninstall(&state, id, delete_binary)?
+        }
+        "/books/plugins/status" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            state.rt.block_on(book_plugins::plugin_check_status(&state, id))?
+        }
+        "/books/plugins/open-login" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            book_plugins::plugin_open_login_terminal(&state, id)?
+        }
+        "/books/plugins/search" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            let page = payload.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(20) as u32;
+            let format = payload.get("format").and_then(Value::as_str);
+            state.rt.block_on(book_plugins::plugin_search(&state, id, query, page, limit, format))?
+        }
+        "/books/plugins/download" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let candidate_id = payload.get("candidateId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 candidateId"))?;
+            state.rt.block_on(book_plugins::plugin_download(&state, id, candidate_id))?
+        }
+        "/books/opds/save" => book_plugins::opds_save(&state, &payload)?,
+        "/books/opds/toggle" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let enabled = payload.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::opds_toggle(&state, id, enabled)?
+        }
+        "/books/opds/delete" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            book_plugins::opds_delete(&state, id)?
+        }
+        "/books/opds/test" => state.rt.block_on(book_plugins::opds_test(&state, &payload))?,
+        "/books/opds/discover-local" => state.rt.block_on(book_plugins::opds_discover_local()),
+        "/books/opds/search" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            state.rt.block_on(book_plugins::opds_search(&state, id, query))?
+        }
+        "/books/opds/download" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let download_url = payload.get("downloadUrl").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 downloadUrl"))?;
+            let title = payload.get("title").and_then(Value::as_str).unwrap_or("book");
+            let format = payload.get("format").and_then(Value::as_str).unwrap_or("epub");
+            state.rt.block_on(book_plugins::opds_download(&state, id, download_url, title, format))?
         }
         "/tts/system-voices" | "/tts/macos-voices" => book_tools::list_system_voices(),
         "/tts/now-playing" => book_tools::update_tts_now_playing(&payload),
@@ -2946,9 +3200,6 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         // ── Personal Learning Assistant (Personas, Layered Memory & Heartbeat) ─
         "/assistant/state" => crate::learning_assistant::get_state(&state)?,
         "/assistant/highlight-source" => crate::learning_assistant::highlight_source(&state, &payload)?,
-        "/assistant/highlight-practice" => {
-            crate::learning_assistant::highlight_practice(&state, &payload)?
-        }
         "/assistant/related-passage" => crate::learning_assistant::related_passage(&state, &payload)?,
         "/assistant/next-step" => crate::learning_assistant::get_next_step(&state)?,
         "/assistant/next-step/action" => {
@@ -2962,7 +3213,10 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/assistant/enrich-refs" => state
             .rt
             .block_on(crate::learning_assistant::enrich_external_refs(&state, &payload))?,
+        "/assistant/search-sessions" => crate::learning_assistant::search_sessions(&state, &payload)?,
+        "/assistant/session" => crate::learning_assistant::switch_session(&state, &payload)?,
         "/assistant/clear" => crate::learning_assistant::clear_chat(&state)?,
+        "/assistant/append-turn" => crate::learning_assistant::append_turn(&state, &payload)?,
         "/assistant/rewind" => {
             let keep = payload
                 .get("keepCount")
@@ -3099,6 +3353,18 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("x");
             social::logout_platform_cookie(&state, platform)?
+        }
+        "/social/pinterest-search" => {
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("pins");
+            let bookmark = payload.get("bookmark").and_then(Value::as_str);
+            let page_size = payload
+                .get("pageSize")
+                .and_then(Value::as_u64)
+                .unwrap_or(24) as usize;
+            state.rt.block_on(crate::pinterest::search_pinterest(
+                &state, query, kind, bookmark, page_size,
+            ))?
         }
         "/social/pinterest-session" => {
             use crate::wk_cookies as wk;

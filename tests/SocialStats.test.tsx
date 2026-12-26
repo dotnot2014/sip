@@ -736,7 +736,7 @@ test("Pinterest 公开画板与账号窗口各自独立", async () => {
   expect(app.shows("id:pinterest-session")).toBe(false);
 });
 
-test("Pinterest 搜图可从平台菜单、图库和前缀进入，退出后恢复普通搜索", async () => {
+test("Pinterest 原生搜图、搜作者直接关注与搜画板可从菜单、图库和前缀进入", async () => {
   expect(pinterestSearchUrl("@500px", "users")).toBe("https://www.pinterest.com/search/users/?q=500px");
   expect(pinterestSearchUrl("a+b", "boards")).toBe("https://www.pinterest.com/search/boards/?q=a%2Bb");
   expect(pinterestPreviewUrl("https://www.pinterest.com/joe/摄影/?ref=x")).toBe("https://www.pinterest.com/joe/摄影/");
@@ -761,61 +761,90 @@ test("Pinterest 搜图可从平台菜单、图库和前缀进入，退出后恢�
   await app.type("id:discover-search-input", "雪山");
   await app.press("id:discover-submit");
   await app.waitFor("id:pinterest-results");
-  await app.waitFor("text:Pinterest · 雪山");
+  await app.waitFor("text:Pinterest · 雪山 · 2");
   expect(app.shows("id:discover-search-results")).toBe(false);
+  // 原生图片瀑布流点击打开大图灯箱 + 分页加载更多
+  await app.waitFor("id:pinterest-pin-0");
+  await app.press("id:pinterest-pin-0");
+  await app.waitFor("text:图片预览 · 1 / 2");
+  await app.press("id:media-lightbox-close");
+  await app.press("id:pinterest-load-more");
+  await app.waitFor("text:雪山 续页图片");
+  // 原生作者卡片支持直接关注与预览
   await app.press("id:pinterest-kind-users");
+  await app.waitFor("id:pinterest-user-0");
+  await app.waitFor("text:500px 精选摄影");
+  await app.press("id:pinterest-user-follow-0");
+  await app.waitFor("id:pinterest-user-follow-0 >> text:已订阅");
+  // 原生画板卡片支持直接订阅
   await app.press("id:pinterest-kind-boards");
+  await app.waitFor("id:pinterest-board-result-0");
+  await app.waitFor("text:雪山 建筑灵感");
+  await app.press("id:pinterest-board-follow-0");
+  await app.waitFor("id:pinterest-board-follow-0 >> text:已订阅");
+  // 返回图库 + @用户名自动切作者tab
   await app.press("id:pinterest-return");
   await app.waitFor("text:Studio · 2");
   await app.type("id:discover-search-input", "@500px");
-  await app.waitFor("text:Pinterest · @500px");
+  await app.waitFor("text:Pinterest · @500px · 1");
+  await app.waitFor("id:pinterest-user-0");
   expect(app.shows("id:discover-link-preview-btn")).toBe(false);
   await app.press("id:discover-search-clear");
   await app.press("id:discover-tab-social");
   await app.press("id:discover-platform-pinterest");
   await app.waitFor("id:discover-scope-bar >> text:Pinterest");
   await app.type("id:discover-search-input", "海边");
-  await app.waitFor("text:Pinterest · 海边");
+  await app.waitFor("text:Pinterest · 海边 · 2");
   await app.press("id:discover-scope-bar");
   await app.press("id:discover-scope-all");
   await app.waitFor("id:discover-search-results");
   expect(app.shows("id:pinterest-results")).toBe(false);
   await app.press("id:discover-search-clear");
   await app.type("id:discover-search-input", "pin: 湖泊");
-  await app.waitFor("text:Pinterest · 湖泊");
+  await app.waitFor("text:Pinterest · 湖泊 · 2");
   await app.press("id:discover-search-clear");
   await app.waitFor("id:pinterest-gallery");
 });
 
-test("Pinterest 登录自动读画板，只同步勾选项并保留失败选择", async () => {
+test("Pinterest 登录自动读关注与画板，双栏跨页勾选并保留失败选择", async () => {
   using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
   await app.setViewport(1380, 860);
   await app.press("text:探索发现");
   await app.press("id:discover-tab-pinterest");
   expect(app.shows("id:pinterest-import-boards")).toBe(false);
   await app.press("id:pinterest-login");
-  await app.waitFor("text:导入我的画板 (3)", { timeout: 6000 });
+  await app.waitFor("text:导入关注与画板 (4)", { timeout: 6000 });
   await app.press("id:pinterest-import-boards");
-  await app.waitFor("text:现代设计");
+  // 有关注作者时默认进入关注 tab，勾选后切到画板 tab 保持跨栏勾选
+  await app.waitFor("id:pinterest-following-0");
+  await app.waitFor("text:设计工作室 Studio");
   expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
+  await app.press("id:pinterest-following-0");
+  await app.waitFor("text:同步所选 (1)");
+  await app.press("id:pinterest-import-tab-boards");
+  await app.waitFor("text:现代设计");
   await app.press("id:pinterest-board-0");
+  await app.waitFor("text:同步所选 (2)");
   await app.press("id:pinterest-dismiss");
   await app.press("id:pinterest-import-boards");
   await app.waitFor("text:同步所选 (0)");
+  await app.press("id:pinterest-import-tab-boards");
   await app.type("id:pinterest-filter", "山间");
   await app.press("id:pinterest-select-visible");
   await app.waitFor("text:同步所选 (2)");
   await app.press("id:pinterest-sync");
-  await app.waitFor("text:已同步 1 个画板 · 1 个未成功，已保留勾选");
+  await app.waitFor("text:已同步 1 项 · 1 个未成功，已保留勾选");
   await app.waitFor("text:同步所选 (1)");
   expect(app.accessibility("id:pinterest-board-0")?.disabled).toBe(true);
   expect(app.accessibility("id:pinterest-board-2")?.disabled).toBe(false);
   await app.press("id:pinterest-sync");
-  await app.waitFor("text:已同步 1 个画板");
+  await app.waitFor("text:已同步 1 项");
   expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
   await app.press("id:pinterest-refresh-boards");
-  await app.waitFor("text:未能读取画板。请在「我的 Pinterest」确认登录，再点刷新。");
+  await app.waitFor("text:未能读取关注与画板。请在「我的 Pinterest」确认登录，再点刷新。");
   await app.press("id:pinterest-refresh-boards");
+  await app.waitFor("id:pinterest-import-tab-boards");
+  await app.press("id:pinterest-import-tab-boards");
   await app.waitFor("text:现代设计");
   await app.press("id:pinterest-select-visible");
   await app.waitFor("text:同步所选 (1)");

@@ -861,7 +861,9 @@ pub async fn generate_chat_image(state: &SipState, payload: &Value) -> Result<Va
         .filter(|s| !s.is_empty());
 
     let run_generation = async {
-        let effective_prompt = if payload["visualBrief"].as_bool() == Some(true) {
+        let effective_prompt = if payload["visualBrief"].as_bool() == Some(true)
+            || payload["directPrompt"].as_bool() == Some(true)
+        {
             raw_prompt.to_owned()
         } else {
             enhance_image_prompt(state, raw_prompt, &provider_id, &aspect_ratio, style_id).await

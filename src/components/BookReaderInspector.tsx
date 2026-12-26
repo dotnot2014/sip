@@ -1,16 +1,17 @@
 /**
- * [INPUT]: 输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 问答仅在打开或切换内容时回到底部。会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [INPUT]: knowledge 按当前来源提供划线。输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [OUTPUT]: 问答仅在打开或切换内容时回到底部。编辑本书术语，切换问答风格与多书对照。会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，问答选区浮条复用 `createAiAnswerSelectionState` 并补齐「存笔记」动作，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { highlightsForSource } from "../store/knowledge";
 import { t } from "../utils/i18n";
 import { isNetBookSourcesEnabled } from "../utils/labs";
 import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
-import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, untracked, View, type Bounds, type InputRef, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -19,7 +20,6 @@ import {
   companionPrefs,
   deleteHighlightById,
   escapeDismissTick,
-  highlights,
   notify,
   openKnowledgeHub,
   openPosterForQuote,
@@ -35,16 +35,19 @@ import {
 import { openWordCard } from "./WordCard";
 import { resolveFontFamily } from "../utils/fonts";
 import {
-  bookNotes, openBookReader, weReadStatus, bookQuickPrompts,
+  bookNotes, books, openBookReader, weReadStatus, bookQuickPrompts,
   saveQuickPromptsList,
 } from "../store/bookStore";
+import { Popup, popupAnchor } from "./Popup";
 import type {
+  BookAnswerStyle,
   BookBookmark,
   BookChatSession,
   BookItem,
   BookQuickPrompt,
   BookTocItem,
   HighlightItem,
+  SmartAnnotationCandidate,
 } from "../types";
 import { HIGHLIGHT_PALETTE, parseHighlightColor, stripHighlightColorTag } from "../utils/textHighlights";
 import { AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
@@ -63,6 +66,7 @@ import {
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
+  createAiAnswerSelectionState,
   AiChatFindBar,
   AiComposerQueueTray,
   AiFollowUpChips,
@@ -159,6 +163,7 @@ import {
   normalizeCardTargetCount,
 } from "./ArtControls";
 import { SipButton } from "./SipButton";
+import { SipSpinner } from "./SipArt";
 
 export interface BookAiContextState {
   kind: "selection" | "page" | "pdfFull" | "pdfFullTrimmed";
@@ -167,6 +172,8 @@ export interface BookAiContextState {
   sourceChars: number;
   cfi?: string;
   page?: number;
+  imageDataUrl?: string;
+  imageBase64?: string;
 }
 
 export interface BookSearchHit {
@@ -200,6 +207,16 @@ export interface BookReaderInspectorProps {
   onChatsChanged: (list: BookChatSession[]) => void;
   onRequestVideoChapter: () => Promise<string>;
   onRequestChapterText: () => Promise<string>;
+  smartCandidates?: () => SmartAnnotationCandidate[];
+  smartAnnotBusy?: () => boolean;
+  smartAnnotIntensity?: () => "concise" | "standard" | "detailed";
+  onSmartIntensityChange?: (next: "concise" | "standard" | "detailed") => void;
+  onRunSmartAnnotations?: () => void;
+  onAcceptSmartCandidate?: (cand: SmartAnnotationCandidate) => void;
+  onDismissSmartCandidate?: (id: string) => void;
+  onAcceptAllSmartCandidates?: () => void;
+  onClearSmartCandidates?: () => void;
+  onExportBookNoteToFolder?: () => void;
 }
 
 export function BookReaderInspector(props: BookReaderInspectorProps) {
@@ -220,13 +237,29 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const promptManagerOpen = signal(false);
   const morePromptsOpen = signal(false);
   const editPrompts = signal<BookQuickPrompt[]>([]);
+  const answerStyle = signal<BookAnswerStyle>("standard");
+  const extraBookIds = signal<string[]>([]);
+  const scopePickerOpen = signal(false);
+  const scopePickerAnchor = popupAnchor();
+  const scopeSearch = signal("");
+  const otherBooks = computed(() => {
+    const q = scopeSearch().trim().toLowerCase();
+    return books().filter((b) => {
+      if (b.id === props.book().id) return false;
+      if (!q) return true;
+      return (
+        b.title.toLowerCase().includes(q) ||
+        (b.author || "").toLowerCase().includes(q)
+      );
+    });
+  });
   const bookNoteSelection = createChatNoteSelectionState(bookNoteScope, buildBookSelectableTurns);
   const bookChatQueue = createChatQueueState();
   const bookAttachedQuote = signal<string | null>(null);
   const bookPastedBlocks = signal<PastedTextBlock[]>([]);
   const bookComposerFocused = signal(false);
   const bookDismissedContinueKey = signal<string | null>(null);
-  const bookAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const bookAnswerSelection = createAiAnswerSelectionState();
   const bookFindOpen = signal(false);
   const bookFindQuery = signal("");
   const bookFindIdx = signal(0);
@@ -668,7 +701,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       bookAttachedQuote.set(null);
       bookPastedBlocks.set([]);
       bookDismissedContinueKey.set(null);
-      bookAnswerSelection.set(null);
+      bookAnswerSelection.dismiss();
       bookFindOpen.set(false);
       bookFindQuery.set("");
     }
@@ -744,7 +777,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   let loadId=0;
   effect(()=>{
     const id=props.book().id;
-    const local=highlights().filter(h=>h.sourceKind==="book" && h.sourceId===id);
+    const local=highlightsForSource(id).filter(h => h.sourceKind === "book");
     weReadStatus();
     const ticket=++loadId;
     allNotes.set(local);
@@ -847,7 +880,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const attached = explicitPrompt ? null : bookAttachedQuote();
     const expanded = expandSlashQuickPrompt(rawQ, "book") ?? rawQ;
     const q = attached ? formatQuotedFollowUp(attached, expanded) : expanded;
-    bookAnswerSelection.set(null);
+    bookAnswerSelection.dismiss();
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       draft.set("");
@@ -861,8 +894,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const intent = detectImageIntent(q);
     const explicitImageRequest =
       aiChatMode() === "draw" ||
-      Boolean(parseImageCommand(q)) ||
-      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+      intent.mode === "direct" ||
+      Boolean(parseImageCommand(q));
     if (explicitImageRequest) {
       draft.set("");
       bookAttachedQuote.set(null);
@@ -927,6 +960,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         sourceLabel: ctx?.label,
         sourceCfi: ctx?.cfi ?? props.currentCfi(),
         sourcePage: ctx?.page ?? props.currentPage(),
+        images: ctx?.imageBase64 ? [ctx.imageBase64] : undefined,
+        answerStyle: answerStyle(),
+        extraBookIds: extraBookIds().length ? extraBookIds() : undefined,
         providerId: activeChatProviderId() || undefined,
         model: activeChatModel() || undefined,
         streamKey,
@@ -1063,16 +1099,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
-  function handleBookAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
-    if (e.dragging) return;
-    const text = (e.text || "").trim();
-    if (text.length < 2 || !e.pageBounds) {
-      bookAnswerSelection.set(null);
-      return;
-    }
-    bookAnswerSelection.set({ text, pageBounds: e.pageBounds });
-  }
-
   async function handleAddBookmark() {
     const label = bookmarkInput().trim() || props.currentChapter() || `第 ${props.currentPage()} 页`;
     try {
@@ -1139,6 +1165,28 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       deepLink: `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(cfi)}&page=${page}`,
       chapterLabel: props.currentChapter() || `第 ${page} 页`,
     };
+  }
+
+  function saveBookSnippetAsNote(snippet: string) {
+    const clean = snippet.trim();
+    if (!clean) return;
+    const b = props.book();
+    const link = resolveBookDeepLink([]);
+    void saveHighlight(
+      {
+        sourceKind: "book",
+        sourceId: b.id,
+        sourceTitle: b.title,
+        sourceAuthor: b.author || "电子书",
+        sourceUrl: link.deepLink,
+        quoteOrig: clean.slice(0, 90),
+        quoteZh: "",
+        note: clean,
+        color: "sky",
+        timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
+      },
+      `已存到「${b.title}」的笔记`
+    );
   }
 
   async function saveBookSingleTurn(idx: number, mode: "pair" | "answer_only") {
@@ -1292,8 +1340,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       lastEscBookMs = t;
       if (bookFindOpen()) {
         bookFindOpen.set(false);
-      } else if (bookAnswerSelection()) {
-        bookAnswerSelection.set(null);
+      } else if (bookAnswerSelection.selection()) {
+        bookAnswerSelection.dismiss();
       } else if (bookNoteSelection.active() && !bookNoteSelection.savingMode()) {
         bookNoteSelection.exit();
       }
@@ -1683,7 +1731,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             onEditVideo={runBookVideoGen}
                             onOpenImageRedraw={openBookImageRedraw}
                             onImageToVideo={handleBookImageToVideo}
-                            onSelectionChange={handleBookAnswerSelection}
+                            onSelectionChange={bookAnswerSelection.onSelectionChange}
                             onImagePress={({ image }) =>
                               openMarkdownImageLightbox(turn().content, image.src)
                             }
@@ -1704,6 +1752,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             saveReturnPoint: true,
                           })
                         }
+                        onReuse={(text) => {
+                          onDraftChange(text);
+                          bookComposerInputRef?.focus();
+                        }}
+                        onRetry={(text) => void sendQuestion(text)}
+                        retryDisabled={() => Boolean(sending())}
                         fontSize={() => companionPrefs().chatFontSize}
                         lineHeight={() =>
                           Math.round(
@@ -1846,6 +1900,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   >
                     <AiUserMessageBubble
                       content={() => imgTurn().content}
+                      onReuse={(text) => {
+                        onDraftChange(text);
+                        bookComposerInputRef?.focus();
+                      }}
+                      onRetry={(text) => void sendQuestion(text)}
+                      retryDisabled={() => Boolean(sending() || bookImageGen.busy())}
                       fontSize={() => companionPrefs().chatFontSize}
                       lineHeight={() =>
                         Math.round(
@@ -1868,6 +1928,10 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   <AiUserMessageBubble
                     content={() => pq()?.content ?? ""}
                     sourceQuote={() => pq()?.sourceQuote}
+                    onReuse={(text) => {
+                      onDraftChange(text);
+                      bookComposerInputRef?.focus();
+                    }}
                     fontSize={() => companionPrefs().chatFontSize}
                     lineHeight={() =>
                       Math.round(
@@ -2003,12 +2067,12 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             }}
           />
           <AiAnswerSelectionPill
-            selection={() => bookAnswerSelection()}
+            state={bookAnswerSelection}
             onQuoteAsk={(text) => {
               bookAttachedQuote.set(text);
               bookComposerInputRef?.focus();
             }}
-            onDismiss={() => bookAnswerSelection.set(null)}
+            onSaveNote={(text) => saveBookSnippetAsNote(text)}
           />
           </View>
 
@@ -2017,10 +2081,34 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             {(ctx) => (
               <View class="mx-3 mb-2 rounded-xl border border-border bg-card p-2.5 gap-1">
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-[11px] font-semibold text-muted-foreground">
-                    {ctx()?.label ?? ""} · {ctx()?.sourceChars ?? 0} 字
-                  </Text>
+                  <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+                    <If when={Boolean(ctx()?.imageDataUrl)}>
+                      <Ico icon={ImageIcon} size={12} class={SIP_ACCENT.text} />
+                    </If>
+                    <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
+                      {ctx()?.label ?? ""} · {ctx()?.sourceChars ?? 0} 字
+                      {ctx()?.imageDataUrl ? " · 已附截图" : ""}
+                    </Text>
+                  </View>
                   <View class="flex-row items-center gap-2">
+                    <If when={Boolean(ctx()?.imageDataUrl)}>
+                      <View
+                        onPress={() => {
+                          const url = ctx()?.imageDataUrl || "";
+                          if (!url) return;
+                          void sipApi
+                            .savePoster(url)
+                            .then((saved) => notify(`已保存截图至 ${saved.filePath}`))
+                            .catch((e) => notify(`保存截图失败：${String(e)}`, "error"));
+                        }}
+                        role="button"
+                        activeStyle={sipPressStyle(false, 0.95)}
+                        style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                        class="rounded px-1.5 py-0.5 bg-secondary hover:bg-accent"
+                      >
+                        <Text class="text-[10.5px] text-foreground">保存 PNG</Text>
+                      </View>
+                    </If>
                     <If when={ctx()?.kind === "selection" && (ctx()?.text.length ?? 0) > 120}>
                       <View
                         onPress={() => contextExpanded.update((v) => !v)}
@@ -2058,6 +2146,134 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 </If>
               </View>
             )}
+          </If>
+
+          {/* Answer Depth Style (4-mode) & Cross-Book Reference Scope */}
+          <View class="px-3 pb-1.5 flex-row flex-wrap items-center justify-between gap-1.5">
+            <View class="flex-row items-center rounded-lg bg-secondary p-0.5">
+              {(
+                [
+                  { id: "concise", label: "简明" },
+                  { id: "standard", label: "标准" },
+                  { id: "deep", label: "精读" },
+                  { id: "audit", label: "剖析" },
+                ] as const
+              ).map((mode) => (
+                <View
+                  onPress={() => answerStyle.set(mode.id)}
+                  role="button"
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                  class={
+                    answerStyle() === mode.id
+                      ? "rounded-md bg-card px-2 py-0.5"
+                      : "rounded-md px-2 py-0.5 hover:bg-muted/60"
+                  }
+                >
+                  <Text
+                    class={
+                      answerStyle() === mode.id
+                        ? "text-[11px] font-semibold text-foreground"
+                        : "text-[11px] text-muted-foreground"
+                    }
+                  >
+                    {mode.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <View
+              ref={scopePickerAnchor.ref}
+              onPress={() => scopePickerOpen.update((v) => !v)}
+              role="button"
+              activeStyle={sipPressStyle(false, 0.96)}
+              style={{ cursor: "pointer", ...sipColorTransition(120) }}
+              class={
+                extraBookIds().length > 0
+                  ? "flex-row items-center gap-1 rounded-lg border border-[#E96F1A]/40 bg-[#E96F1A]/10 px-2 py-0.5"
+                  : "flex-row items-center gap-1 rounded-lg border border-border bg-white dark:bg-[#1B1A18] px-2 py-0.5 hover:bg-accent"
+              }
+            >
+              <Ico icon={BookOpen} size={11} class={extraBookIds().length > 0 ? SIP_ACCENT.text : "text-muted-foreground"} />
+              <Text class={extraBookIds().length > 0 ? "text-[11px] font-medium text-sip-accent" : "text-[11px] text-muted-foreground"}>
+                {extraBookIds().length > 0 ? `+${extraBookIds().length} 本参考` : "参考范围"}
+              </Text>
+            </View>
+          </View>
+
+          <If when={scopePickerOpen()}>
+            <Popup anchor={scopePickerAnchor} above align="end" close={() => scopePickerOpen.set(false)}>
+              <View
+                class="w-[260px] max-h-[300px] rounded-xl border border-border bg-white dark:bg-[#1E1D1B] shadow-xl p-2.5 gap-2 overflow-hidden"
+                style={{ borderCurve: "continuous" }}
+              >
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-[12px] font-semibold text-foreground">跨书参考范围（最多 5 本）</Text>
+                  <If when={extraBookIds().length > 0}>
+                    <View
+                      onPress={() => extraBookIds.set([])}
+                      role="button"
+                      style={{ cursor: "pointer" }}
+                      class="rounded px-1.5 py-0.5 hover:bg-accent"
+                    >
+                      <Text class="text-[11px] text-muted-foreground">清空</Text>
+                    </View>
+                  </If>
+                </View>
+                <Input
+                  value={scopeSearch()}
+                  onChange={(e) => scopeSearch.set(e.value)}
+                  placeholder="搜索书库书名或作者…"
+                  class="h-7 rounded-lg border border-border bg-secondary/50 px-2 text-[12px]"
+                />
+                <Scroll smoothWheel class="max-h-[200px]" contentStyle={{ gap: 2 }}>
+                  <If when={otherBooks().length === 0}>
+                    <View class="py-3 items-center">
+                      <Text class="text-[11.5px] text-muted-foreground">
+                        {scopeSearch().trim() ? "没有匹配的参考书籍" : "书库中暂无其他书籍"}
+                      </Text>
+                    </View>
+                  </If>
+                  <Each of={otherBooks().slice(0, 30)}>
+                    {(item) => {
+                      const picked = () => extraBookIds().includes(item().id);
+                      return (
+                        <View
+                          onPress={() => {
+                            const id = item().id;
+                            extraBookIds.update((prev) => {
+                              if (prev.includes(id)) return prev.filter((x) => x !== id);
+                              if (prev.length >= 5) {
+                                notify("最多同时附加 5 本参考书籍");
+                                return prev;
+                              }
+                              return [...prev, id];
+                            });
+                          }}
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          class={
+                            picked()
+                              ? "flex-row items-center justify-between rounded-lg bg-secondary px-2 py-1.5"
+                              : "flex-row items-center justify-between rounded-lg px-2 py-1.5 hover:bg-accent"
+                          }
+                        >
+                          <View class="flex-1 min-w-0 pr-2">
+                            <Text class="text-[12px] text-foreground line-clamp-1">{item().title}</Text>
+                            <If when={Boolean(item().author)}>
+                              <Text class="text-[10.5px] text-muted-foreground line-clamp-1">{item().author}</Text>
+                            </If>
+                          </View>
+                          <If when={picked()}>
+                            <Ico icon={Check} size={13} class={SIP_ACCENT.text} />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </Scroll>
+              </View>
+            </Popup>
           </If>
 
           {/* Custom Quick Prompts Strip (Top 3 + More + Manage) */}
@@ -2532,7 +2748,17 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 />
               }
             >
-              <SipButton label="导出 MD" icon={Copy} variant="secondary" onPress={() => void handleExportBookNote()} />
+              <View class="flex-row items-center gap-1.5">
+                <SipButton label="导出 MD" icon={Copy} variant="secondary" onPress={() => void handleExportBookNote()} />
+                <If when={Boolean(props.onExportBookNoteToFolder)}>
+                  <SipButton
+                    label="同步文件"
+                    size="xs"
+                    variant="secondary"
+                    onPress={() => props.onExportBookNoteToFolder?.()}
+                  />
+                </If>
+              </View>
             </If>
           </View>
 
@@ -2627,6 +2853,153 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           </View>
 
           <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 12, gap: 10 }}>
+            {/* AI Smart Annotation Candidates Review Tray */}
+            <If when={Boolean(props.onRunSmartAnnotations)}>
+              <View class="rounded-xl border border-border bg-card p-3 gap-2.5">
+                <View class="flex-row flex-wrap items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-1.5">
+                    <Ico icon={Highlighter} size={13} class={SIP_ACCENT.text} />
+                    <Text class="text-[12px] font-semibold text-foreground">AI 预读标重点</Text>
+                  </View>
+                  <View class="flex-row items-center gap-1.5">
+                    <View class="flex-row items-center rounded-md bg-secondary p-0.5">
+                      {(
+                        [
+                          { id: "concise", label: "精简" },
+                          { id: "standard", label: "标准" },
+                          { id: "detailed", label: "详细" },
+                        ] as const
+                      ).map((lvl) => (
+                        <View
+                          onPress={() => props.onSmartIntensityChange?.(lvl.id)}
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          class={
+                            (props.smartAnnotIntensity?.() ?? "standard") === lvl.id
+                              ? "rounded bg-card px-1.5 py-0.5"
+                              : "rounded px-1.5 py-0.5 hover:bg-muted/60"
+                          }
+                        >
+                          <Text class="text-[10.5px] text-foreground">{lvl.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                    <View
+                      onPress={() => {
+                        if (!props.smartAnnotBusy?.()) props.onRunSmartAnnotations?.();
+                      }}
+                      role="button"
+                      style={{ cursor: props.smartAnnotBusy?.() ? "default" : "pointer" }}
+                      class="flex-row items-center gap-1 rounded-md bg-[#E96F1A]/12 px-2 py-1 hover:bg-[#E96F1A]/20 active:opacity-75"
+                    >
+                      <If when={Boolean(props.smartAnnotBusy?.())}>
+                        <SipSpinner size={10} color={SIP_ACCENT.mark} />
+                      </If>
+                      <Text class="text-[11px] font-medium text-sip-accent">
+                        {props.smartAnnotBusy?.() ? "分析中…" : "分析本页"}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <If when={(props.smartCandidates?.()?.length ?? 0) > 0}>
+                  <View class="gap-2">
+                    <View class="flex-row flex-wrap gap-1">
+                      {[
+                        { label: "核心主张", bg: "bg-amber-500/12", fg: "text-amber-700 dark:text-amber-300" },
+                        { label: "方法证据", bg: "bg-emerald-500/12", fg: "text-emerald-700 dark:text-emerald-300" },
+                        { label: "背景知识", bg: "bg-blue-500/12", fg: "text-blue-700 dark:text-blue-300" },
+                        { label: "研究限制", bg: "bg-red-500/12", fg: "text-red-700 dark:text-red-300" },
+                      ].map((chip) => (
+                        <View class={`rounded-full px-2 py-0.5 ${chip.bg}`}>
+                          <Text class={`text-[10px] font-medium ${chip.fg}`}>{chip.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                    <View class="flex-row items-center justify-between">
+                      <Text class="text-[11px] text-muted-foreground">
+                        待审核候选 {props.smartCandidates?.()?.length ?? 0} 条（采纳后写入本书笔记）
+                      </Text>
+                      <View class="flex-row items-center gap-1.5">
+                        <View
+                          onPress={() => props.onAcceptAllSmartCandidates?.()}
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          class="rounded px-2 py-0.5 bg-secondary hover:bg-accent"
+                        >
+                          <Text class="text-[11px] font-medium text-foreground">全部采纳</Text>
+                        </View>
+                        <View
+                          onPress={() => props.onClearSmartCandidates?.()}
+                          role="button"
+                          style={{ cursor: "pointer" }}
+                          class="rounded px-1.5 py-0.5 hover:bg-accent"
+                        >
+                          <Text class="text-[11px] text-muted-foreground">清空</Text>
+                        </View>
+                      </View>
+                    </View>
+                    <Each of={props.smartCandidates?.() ?? []}>
+                      {(c) => (
+                        <View class="rounded-lg border border-border/80 bg-secondary/40 p-2.5 gap-1.5">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <View class="flex-row items-center gap-1.5">
+                              <View class="rounded-full bg-card px-2 py-0.5 border border-border/60">
+                                <Text class="text-[10px] font-medium text-foreground">
+                                  {c().type === "underline" ? "下划线" : "荧光笔"} · {c().category}
+                                </Text>
+                              </View>
+                              <If when={Boolean(c().page)}>
+                                <Text class="text-[10.5px] text-muted-foreground">P{c().page}</Text>
+                              </If>
+                            </View>
+                            <View class="flex-row items-center gap-1">
+                              <View
+                                onPress={() =>
+                                  props.onJumpTo({
+                                    page: c().page,
+                                    quote: c().quote,
+                                    saveReturnPoint: true,
+                                  })
+                                }
+                                role="button"
+                                style={{ cursor: "pointer" }}
+                                class="rounded px-1.5 py-0.5 hover:bg-accent"
+                              >
+                                <Text class="text-[10.5px] text-muted-foreground">定位</Text>
+                              </View>
+                              <View
+                                onPress={() => props.onAcceptSmartCandidate?.(c())}
+                                role="button"
+                                style={{ cursor: "pointer" }}
+                                class="rounded px-1.5 py-0.5 bg-[#E96F1A]/12 hover:bg-[#E96F1A]/20"
+                              >
+                                <Text class="text-[10.5px] font-medium text-sip-accent">采纳</Text>
+                              </View>
+                              <View
+                                onPress={() => props.onDismissSmartCandidate?.(c().id)}
+                                role="button"
+                                style={{ cursor: "pointer" }}
+                                class="rounded px-1.5 py-0.5 hover:bg-accent"
+                              >
+                                <Text class="text-[10.5px] text-muted-foreground">忽略</Text>
+                              </View>
+                            </View>
+                          </View>
+                          <Text class="text-[11.5px] leading-[17px] text-foreground line-clamp-3">
+                            {c().quote}
+                          </Text>
+                          <If when={Boolean(c().reason)}>
+                            <Text class="text-[10.5px] text-muted-foreground">{c().reason}</Text>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            </If>
+
             <If when={bookHighlights().length === 0}>
               <View class="rounded-xl border border-border bg-card p-4 gap-2">
                 <Text class="text-[12.5px] font-semibold text-foreground">

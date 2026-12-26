@@ -1,6 +1,6 @@
 /**
  * [INPUT]: article_media 在正文精简前提取直链视频、封面与清晰图。depends on dom_smoothie, dom_query, htmd, flate2, reqwest, regex, chrono, parking_lot, serde_json, state::SipState, wk_cookies::fetch_page_via_wkwebview_with_script
- * [OUTPUT]: scoped_markdown 清理指定正文并保留代码。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
+ * [OUTPUT]: clean_converted_markdown 清理链接内 &#10; 实体与多余空行（不改动围栏代码块）。normalize_wechat_dom / normalize_zhihu_dom 幂等还原公众号语义结构与剥离知乎直答注入链。scoped_markdown 清理指定正文并保留代码。clean_html_fragment 复用水合懒加载与片段净化。is_wechat_verification_page 识别微信「环境异常」拦截并在抓取失败时回退 EveryInfra 云端提取。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
  * [POS]: Unified 3-layer web content extraction engine in ext/sip-native (Layer 0 site-specific extractors -> Layer 1 pure-Rust HTML5 dom_smoothie -> Layer 2 macOS offscreen WKWebView + embedded Defuddle -> polite Wayback fallback) with Pandoc/footnote/MathML protection, Google Docs /mobilebasic, and X short-post auto-expansion
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -29,6 +29,38 @@ const SIP_ANCHOR_PREFIX: &str = "#sip-anchor:";
 const X_SHORT_POST_MAX_WORDS: usize = 80;
 const WAYBACK_MIN_INTERVAL: Duration = Duration::from_secs(12);
 const WAYBACK_MAX_PER_MIN: u32 = 5;
+const WECHAT_VERIFY_BASE_MSG: &str = "微信触发「环境异常」人机验证，无法直接抓取正文；请点「打开原文」在浏览器查看后用 Sip 扩展剪藏";
+
+pub(crate) fn is_wechat_article_host(url: &str) -> bool {
+    Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("mp.weixin.qq.com")))
+        .unwrap_or(false)
+}
+
+/// Detects WeChat Official Account anti-bot verification / rate-limit interstitial pages.
+pub fn is_wechat_verification_page(html: &str, url: &str) -> bool {
+    if !is_wechat_article_host(url) {
+        return false;
+    }
+    if html.contains("id=\"js_content\"") || html.contains("id='js_content'") {
+        return false;
+    }
+    [
+        "环境异常",
+        "id=\"js_verify\"",
+        "id='js_verify'",
+        "wappoc_appmsgcaptcha",
+        "secitptpage/verify",
+        "访问过于频繁",
+    ]
+    .iter()
+    .any(|marker| html.contains(marker))
+}
+
+fn is_wechat_verify_err(err: &anyhow::Error) -> bool {
+    err.to_string().contains("环境异常")
+}
 
 #[derive(Default)]
 struct WaybackState {
@@ -123,6 +155,48 @@ fn is_placeholder_src(src: &str) -> bool {
         || s.ends_with("/pixel.png")
 }
 
+fn hydrate_lazy_images(doc: &Document, base: Option<&Url>) {
+    // 在正文提取器移除响应式候选前选图。
+    crate::article_media::upgrade_images(doc, base);
+    for img in doc.select("img").iter() {
+        let current = img.attr("src").map(|v| v.to_string()).unwrap_or_default();
+        if is_placeholder_src(&current) {
+            let candidate = ["data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url"]
+                .iter()
+                .find_map(|attr| {
+                    img.attr(attr)
+                        .map(|v| v.trim().to_string())
+                        .filter(|s| !is_placeholder_src(s))
+                });
+            if let Some(best) = candidate {
+                img.set_attr("src", &resolve_url(base, &best));
+            }
+        } else {
+            img.set_attr("src", &resolve_url(base, &current));
+        }
+        img.remove_attr("srcset");
+        img.remove_attr("data-srcset");
+        img.remove_attr("loading");
+    }
+}
+
+/// Cleans a pre-extracted HTML fragment (e.g. from EveryInfra or browser extension),
+/// hydrating lazy images, stripping scripts/styles, and returning `(cleaned_html, plain_text)`.
+pub(crate) fn clean_html_fragment(raw_html: &str, base: Option<&Url>) -> (String, String) {
+    let doc = Document::from(raw_html);
+    hydrate_lazy_images(&doc, base);
+    doc.select("script, style, noscript").remove();
+    let body = doc.select("body");
+    let inner = if body.exists() {
+        body.inner_html().to_string()
+    } else {
+        doc.html().to_string()
+    };
+    let cleaned = postprocess_fragment_html(&inner, base);
+    let plain_text = plain_text_from_html(&cleaned);
+    (cleaned, plain_text)
+}
+
 /// Normalizes a parsed DOM in place: hydrates lazy images, resolves relative URLs,
 /// protects Pandoc table headers, footnote anchors, and MathML formulas, removes chrome images & noise.
 fn preprocess_document(doc: &Document, base: Option<&Url>) {
@@ -193,28 +267,7 @@ fn preprocess_document(doc: &Document, base: Option<&Url>) {
         }
     }
 
-    // 在正文提取器移除响应式候选前选图。
-    crate::article_media::upgrade_images(doc, base);
-    for img in doc.select("img").iter() {
-        let current = img.attr("src").map(|v| v.to_string()).unwrap_or_default();
-        if is_placeholder_src(&current) {
-            let candidate = ["data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url"]
-                .iter()
-                .find_map(|attr| {
-                    img.attr(attr)
-                        .map(|v| v.trim().to_string())
-                        .filter(|s| !is_placeholder_src(s))
-                });
-            if let Some(best) = candidate {
-                img.set_attr("src", &resolve_url(base, &best));
-            }
-        } else {
-            img.set_attr("src", &resolve_url(base, &current));
-        }
-        img.remove_attr("srcset");
-        img.remove_attr("data-srcset");
-        img.remove_attr("loading");
-    }
+    hydrate_lazy_images(doc, base);
 
     // 2. Resolve relative href on links
     for a in doc.select("a[href]").iter() {
@@ -616,6 +669,392 @@ fn meta_content(doc: &Document, selectors: &[&str]) -> Option<String> {
     None
 }
 
+fn parse_inline_style_prop<'a>(style: &'a str, target_prop: &str) -> Option<&'a str> {
+    let target = target_prop.trim().to_ascii_lowercase();
+    for decl in style.split(';') {
+        if let Some((k, v)) = decl.split_once(':') {
+            if k.trim().eq_ignore_ascii_case(&target) {
+                let val = v.trim();
+                if !val.is_empty() {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_css_px(val: &str) -> f32 {
+    static PX_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?i)([\d.]+)\s*(px|pt|em|rem)?").unwrap());
+    let Some(caps) = PX_RE.captures(val) else {
+        return 0.0;
+    };
+    let n: f32 = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0.0);
+    if n <= 0.0 {
+        return 0.0;
+    }
+    match caps.get(2).map(|m| m.as_str().to_ascii_lowercase()).as_deref() {
+        Some("pt") => n * (4.0 / 3.0),
+        Some("em") | Some("rem") => n * 16.0,
+        _ => n,
+    }
+}
+
+fn parse_css_weight(val: &str) -> u32 {
+    let low = val.trim().to_ascii_lowercase();
+    if low == "bold" || low == "bolder" {
+        return 700;
+    }
+    if low == "normal" || low == "lighter" {
+        return 400;
+    }
+    low.parse::<u32>().unwrap_or(0)
+}
+
+fn has_visible_left_border_style(style: &str) -> bool {
+    let border_left = parse_inline_style_prop(style, "border-left")
+        .or_else(|| parse_inline_style_prop(style, "border-left-width"))
+        .unwrap_or("");
+    let low = border_left.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "none" || low == "0" || low.contains("transparent") {
+        return false;
+    }
+    let bstyle = parse_inline_style_prop(style, "border-left-style")
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if bstyle == "none" || bstyle == "hidden" {
+        return false;
+    }
+    parse_css_px(border_left) >= 2.0
+}
+
+fn has_tinted_bg_style(style: &str) -> bool {
+    let Some(bg) = parse_inline_style_prop(style, "background-color")
+        .or_else(|| parse_inline_style_prop(style, "background"))
+    else {
+        return false;
+    };
+    let low = bg.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "" | "transparent" | "none" | "inherit" | "initial" | "white" | "#fff" | "#ffffff" | "#fefefe"
+    ) {
+        return false;
+    }
+    static RGBA_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)").unwrap()
+    });
+    if let Some(c) = RGBA_RE.captures(&low) {
+        let r: f32 = c.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(255.0);
+        let g: f32 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(255.0);
+        let b: f32 = c.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(255.0);
+        let a: f32 = c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(1.0);
+        return a >= 0.08 && !(r >= 252.0 && g >= 252.0 && b >= 252.0);
+    }
+    if let Some(hex) = low.strip_prefix('#') {
+        let full = if hex.len() == 3 {
+            hex.chars().flat_map(|ch| [ch, ch]).collect::<String>()
+        } else if hex.len() >= 6 {
+            hex[..6].to_string()
+        } else {
+            return true;
+        };
+        let r = u8::from_str_radix(&full[0..2], 16).unwrap_or(255);
+        let g = u8::from_str_radix(&full[2..4], 16).unwrap_or(255);
+        let b = u8::from_str_radix(&full[4..6], 16).unwrap_or(255);
+        return !(r >= 252 && g >= 252 && b >= 252);
+    }
+    true
+}
+
+fn is_wechat_boilerplate_text(text: &str) -> bool {
+    let t = text.replace('\u{00a0}', " ").replace(['\u{200b}', '\u{feff}'], "");
+    let t = t.trim();
+    matches!(
+        t,
+        "预览时标签不可点" | "继续滑动看下一个" | "轻触阅读原文" | "阅读原文" | "赞赏" | "写留言" | "喜欢此内容的人还喜欢"
+    ) || (t.contains("微信扫一扫") && t.contains("关注该公众号"))
+}
+
+fn normalize_wechat_dom(doc: &Document) {
+    // 1. Convert WeChat code snippets without line-number gutters
+    for snippet in doc
+        .select(".code-snippet__fix, .code-snippet__js, .code-snippet")
+        .iter()
+    {
+        if snippet
+            .ancestors(None)
+            .is(".code-snippet__fix, .code-snippet__js, .code-snippet")
+        {
+            continue;
+        }
+        snippet.select(".code-snippet__line-index").remove();
+        let lang = snippet
+            .select("pre[data-lang]")
+            .attr("data-lang")
+            .or_else(|| snippet.attr("data-lang"))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        let code_nodes = snippet.select("code");
+        let code_text = if code_nodes.length() > 1 {
+            code_nodes
+                .iter()
+                .map(|c| c.text().to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if code_nodes.length() == 1 {
+            code_nodes.text().to_string()
+        } else {
+            snippet.text().to_string()
+        };
+        let cls = if lang.is_empty() {
+            String::new()
+        } else {
+            format!(r#" class="language-{}""#, escape_attr_html(&lang))
+        };
+        let trimmed_code = code_text.trim_end_matches('\n');
+        snippet.replace_with_html(format!("<pre><code{cls}>{}</code></pre>", escape_attr_html(trimmed_code)));
+    }
+
+    // 2. Strip WeChat UI boilerplate
+    for el in doc.select("section, p, div, span").iter() {
+        if el.is("body, html") || el.select("img, pre, code").exists() {
+            continue;
+        }
+        let raw = el.text().to_string();
+        if is_wechat_boilerplate_text(&raw) {
+            el.remove();
+        }
+    }
+
+    let total_chars = doc.select("body").text().replace('\u{00a0}', " ").trim().chars().count();
+
+    // 3. Promote bounded left-border / tinted callout cards to <blockquote>
+    for el in doc.select("section, div").iter() {
+        if el.is("body, html") || el.attr("id").as_deref() == Some("js_content") {
+            continue;
+        }
+        if el.ancestors(None).is("blockquote, pre, table, li")
+            || el.select("pre, blockquote, h1, h2, h3, table").exists()
+        {
+            continue;
+        }
+        let txt = el.text().replace('\u{00a0}', " ").replace(['\u{200b}', '\u{feff}'], "");
+        let txt = txt.trim();
+        let len = txt.chars().count();
+        if !(10..=800).contains(&len) || (total_chars > 0 && len * 2 >= total_chars) {
+            continue;
+        }
+        let style = el.attr("style").map(|v| v.to_string()).unwrap_or_default();
+        let has_pad = parse_inline_style_prop(&style, "padding-left")
+            .or_else(|| parse_inline_style_prop(&style, "padding"))
+            .is_some_and(|p| parse_css_px(p) >= 6.0);
+        if has_visible_left_border_style(&style) || (has_tinted_bg_style(&style) && has_pad) {
+            let inner = el.inner_html().to_string();
+            el.replace_with_html(format!("<blockquote>{inner}</blockquote>"));
+        }
+    }
+
+    // 4. Promote inline-styled WeChat section headings to <h2> / <h3>
+    for el in doc.select("section, p, div").iter() {
+        if el.is("body, html") || el.attr("id").as_deref() == Some("js_content") {
+            continue;
+        }
+        if el.ancestors(None).is("blockquote, pre, table, li, h1, h2, h3, h4")
+            || el.select("img, pre, blockquote, table, h1, h2, h3, section, p, div").exists()
+        {
+            continue;
+        }
+        let txt = el.text().replace('\u{00a0}', " ").replace(['\u{200b}', '\u{feff}'], "");
+        let txt = txt.trim();
+        let len = txt.chars().count();
+        if !(2..=60).contains(&len) || (txt.ends_with('。') && len > 16) {
+            continue;
+        }
+        let style = el.attr("style").map(|v| v.to_string()).unwrap_or_default();
+        let mut fs = parse_inline_style_prop(&style, "font-size")
+            .map(parse_css_px)
+            .unwrap_or(0.0);
+        let mut bold = parse_inline_style_prop(&style, "font-weight")
+            .is_some_and(|w| parse_css_weight(w) >= 600);
+        if !bold && el.select("strong, b").exists() {
+            let b_len = el.select("strong, b").text().replace('\u{00a0}', " ").trim().chars().count();
+            if b_len * 10 >= len * 7 {
+                bold = true;
+            }
+        }
+        if fs <= 0.0 {
+            for child in el.select("span, strong, b").iter() {
+                let c_style = child.attr("style").map(|v| v.to_string()).unwrap_or_default();
+                let c_fs = parse_inline_style_prop(&c_style, "font-size")
+                    .map(parse_css_px)
+                    .unwrap_or(0.0);
+                if c_fs > 0.0 && child.text().trim().chars().count() * 10 >= len * 7 {
+                    fs = c_fs;
+                    break;
+                }
+            }
+        }
+        let tag = if fs >= 19.0 {
+            Some("h2")
+        } else if fs >= 17.0 && bold {
+            Some("h3")
+        } else {
+            None
+        };
+        if let Some(t) = tag {
+            el.replace_with_html(format!("<{t}>{}</{t}>", escape_attr_html(txt)));
+        }
+    }
+
+    // 5. Convert centered / small caption text right after an image-only block
+    for el in doc.select("p, section, div").iter() {
+        if el.is("body, html") || el.attr("id").as_deref() == Some("js_content") {
+            continue;
+        }
+        if el.ancestors(None).is("pre, blockquote, table, h1, h2, h3, h4")
+            || el.select("img, pre, blockquote, table, h1, h2, h3, p, section, div").exists()
+        {
+            continue;
+        }
+        let txt = el.text().replace('\u{00a0}', " ").replace(['\u{200b}', '\u{feff}'], "");
+        let txt = txt.trim();
+        let len = txt.chars().count();
+        if !(2..=80).contains(&len) {
+            continue;
+        }
+        let style = el.attr("style").map(|v| v.to_string()).unwrap_or_default();
+        let centered = parse_inline_style_prop(&style, "text-align")
+            .is_some_and(|v| v.eq_ignore_ascii_case("center"));
+        let small = parse_inline_style_prop(&style, "font-size")
+            .is_some_and(|v| {
+                let px = parse_css_px(v);
+                px > 0.0 && px <= 14.0
+            });
+        if !centered && !small {
+            continue;
+        }
+        let prev_is_img_only = el.nodes().first().is_some_and(|node| {
+            let mut cur = node.prev_sibling();
+            while let Some(sib) = cur {
+                if sib.is_element() {
+                    let s = dom_query::Selection::from(sib);
+                    if s.select("img").exists() && s.text().replace('\u{00a0}', " ").trim().is_empty() {
+                        return true;
+                    }
+                    if !s.text().replace('\u{00a0}', " ").trim().is_empty() {
+                        return false;
+                    }
+                }
+                cur = sib.prev_sibling();
+            }
+            false
+        });
+        if prev_is_img_only {
+            el.replace_with_html(format!("<p><em>{}</em></p>", escape_attr_html(txt)));
+        }
+    }
+}
+
+fn normalize_zhihu_dom(doc: &Document, base: Option<&Url>) {
+    static VOTE_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^\d[\d,.\s万]*人赞同了该(?:文章|回答)$").unwrap());
+    static WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+
+    // 1. Strip Zhihu UI chrome
+    doc.select(
+        ".Voters, .ContentItem-actions, .Reward, .Post-topicsAndReviewer, .RichContent-actions, .BottomActions, .Catalog, td.gutter, .ln",
+    )
+    .remove();
+    for el in doc.select("p, div, span").iter() {
+        if el.is("body, html") || el.select("img, pre, a").exists() {
+            continue;
+        }
+        let txt = el.text().to_string();
+        let trimmed = txt.trim();
+        if !trimmed.is_empty() && VOTE_RE.is_match(trimmed) {
+            el.remove();
+        }
+    }
+
+    // 2. Unwrap Zhihu Zhida auto-injected search links back to plain text
+    for a in doc
+        .select(r#"a[href*="zhida.zhihu.com/search"], a.RichContent-EntityWord"#)
+        .iter()
+    {
+        a.select("svg, .SearchIcon").remove();
+        let txt = WS_RE.replace_all(a.text().trim(), " ").into_owned();
+        a.replace_with_html(escape_attr_html(&txt));
+    }
+
+    // 3. Preserve Zhihu LaTeX math formulas
+    for math in doc
+        .select("span.ztext-math[data-tex], img.ztext-math[data-formula]")
+        .iter()
+    {
+        let tex = math
+            .attr("data-tex")
+            .or_else(|| math.attr("data-formula"))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        if !tex.is_empty() {
+            math.replace_with_html(format!("<code>{}</code>", escape_attr_html(&tex)));
+        }
+    }
+
+    // 4. Hydrate Zhihu lazy images
+    for img in doc.select("img").iter() {
+        let best = ["data-original", "data-actualsrc", "data-src"]
+            .into_iter()
+            .find_map(|k| {
+                img.attr(k)
+                    .map(|v| v.trim().to_string())
+                    .filter(|s| !is_placeholder_src(s))
+            });
+        if let Some(src) = best {
+            img.set_attr("src", &resolve_url(base, &src));
+        }
+    }
+
+    // 5. Flatten a.LinkCard so nested divs never emit &#10;
+    for card in doc.select("a.LinkCard").iter() {
+        let href = card
+            .attr("href")
+            .map(|v| resolve_url(base, &v))
+            .unwrap_or_default();
+        let title_txt = card.select(".LinkCard-title").text().to_string();
+        let raw_label = if title_txt.trim().is_empty() {
+            card.text().to_string()
+        } else {
+            title_txt
+        };
+        let label = WS_RE.replace_all(raw_label.trim(), " ").into_owned();
+        let display = if label.is_empty() { href.clone() } else { label };
+        if href.is_empty() {
+            card.replace_with_html(escape_attr_html(&display));
+        } else {
+            card.replace_with_html(format!(
+                r#"<a href="{}">{}</a>"#,
+                escape_attr_html(&href),
+                escape_attr_html(&display)
+            ));
+        }
+    }
+}
+
+fn normalize_site_dom(doc: &Document, base: Option<&Url>) {
+    let host = base
+        .and_then(|u| u.host_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.contains("mp.weixin.qq.com") {
+        normalize_wechat_dom(doc);
+    } else if host == "zhuanlan.zhihu.com" || host == "www.zhihu.com" || host == "zhihu.com" {
+        normalize_zhihu_dom(doc, base);
+    }
+}
+
 /// Layer 0: Site-specific DOM extractors inspired by Defuddle's extractor registry.
 fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) -> Option<ExtractedArticle> {
     let host = base
@@ -626,6 +1065,12 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
     let (selector, title_sel, author_sel): (&str, Option<&str>, Option<&str>) =
         if host.contains("mp.weixin.qq.com") {
             ("#js_content", Some("#activity-name"), Some("#js_name"))
+        } else if host == "zhuanlan.zhihu.com" || host == "www.zhihu.com" || host == "zhihu.com" {
+            (
+                ".Post-RichTextContainer, .Post-RichText, .AnswerItem .RichContent-inner",
+                Some("h1.Post-Title, h1.QuestionHeader-title"),
+                Some(".AuthorInfo-name"),
+            )
         } else if host == "github.com" || host.ends_with(".github.com") {
             ("article.markdown-body, .comment-body.markdown-body", Some("h1, title"), None)
         } else if host.ends_with(".substack.com") || host == "substack.com" {
@@ -641,7 +1086,10 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
         return None;
     }
     let raw_inner = node.inner_html().to_string();
-    let content_html = postprocess_fragment_html(&raw_inner, base);
+    let frag_doc = Document::from(raw_inner.as_str());
+    normalize_site_dom(&frag_doc, base);
+    let normalized_inner = frag_doc.select("body").inner_html().to_string();
+    let content_html = postprocess_fragment_html(&normalized_inner, base);
     let text_content = plain_text_from_html(&content_html);
     if text_content.chars().count() < 80 {
         return None;
@@ -664,7 +1112,12 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
     let byline = author_sel
         .and_then(|s| {
             let t = doc.select(s).text().to_string();
-            let clean = t.trim().to_string();
+            let clean = t
+                .trim()
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .trim()
+                .to_string();
             if clean.is_empty() { None } else { Some(clean) }
         })
         .or_else(|| meta_content(doc, &["meta[name=\"author\"]", "meta[property=\"article:author\"]"]));
@@ -678,8 +1131,17 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
         &["meta[property=\"og:image\"]", "meta[name=\"twitter:image\"]"],
     )
     .map(|u| resolve_url(base, &u));
-    let site_name = meta_content(doc, &["meta[property=\"og:site_name\"]"])
-        .or_else(|| if !host.is_empty() { Some(host) } else { None });
+    let site_name = meta_content(doc, &["meta[property=\"og:site_name\"]"]).or_else(|| {
+        if host.contains("mp.weixin.qq.com") {
+            Some("微信公众号".to_string())
+        } else if host == "zhuanlan.zhihu.com" || host == "www.zhihu.com" || host == "zhihu.com" {
+            Some("知乎".to_string())
+        } else if !host.is_empty() {
+            Some(host.clone())
+        } else {
+            None
+        }
+    });
     let published_time = meta_content(
         doc,
         &[
@@ -687,7 +1149,16 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
             "meta[name=\"pubdate\"]",
             "meta[name=\"date\"]",
         ],
-    );
+    )
+    .or_else(|| {
+        if host.contains("mp.weixin.qq.com") {
+            let t = doc.select("#publish_time").text().to_string();
+            let clean = t.trim().to_string();
+            (!clean.is_empty()).then_some(clean)
+        } else {
+            None
+        }
+    });
     let content_markdown = html_to_markdown(&content_html);
 
     Some(ExtractedArticle {
@@ -711,6 +1182,7 @@ pub(crate) fn scoped_markdown(html: &str, url: &str) -> Result<String> {
     let base = Url::parse(url)?;
     let doc = Document::from(html);
     preprocess_document(&doc, Some(&base));
+    normalize_site_dom(&doc, Some(&base));
     doc.select("object,embed,input,textarea,select,.sip-ext-root,.sip-ext-tr").remove();
     for (selector, attr) in [("a[href]", "href"), ("img[src]", "src")] {
         for node in doc.select(selector).iter() {
@@ -726,14 +1198,91 @@ pub(crate) fn scoped_markdown(html: &str, url: &str) -> Result<String> {
     }
     let fragment = postprocess_fragment_html(&doc.select("body").inner_html(), Some(&base));
     static SCOPED: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(true));
-    let md = SCOPED.convert(&fragment)?;
+    let md = clean_converted_markdown(&SCOPED.convert(&fragment)?);
     if md.trim().is_empty() {
         if let Some(video) = crate::article_media::document_video(&doc, Some(&base)) {
             return Ok(format!("<{}>", video.url));
         }
         return Err(anyhow!("正文清理后为空，请重新选择原文"));
     }
-    Ok(md.trim().to_string())
+    Ok(md)
+}
+
+/// Cleans Markdown emitted by `htmd` outside fenced code blocks:
+/// unescapes `&#10;` artifacts inside links, normalizes `\u{00a0}` / zero-width chars,
+/// trims trailing spaces, and collapses 3+ blank lines. Fenced code blocks are untouched.
+pub(crate) fn clean_converted_markdown(md: &str) -> String {
+    static LINK_ENTITY_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(!?\[)((?:[^\]]|\n)*?)(\]\([^)]*\))").unwrap());
+    static NL_ENTITY_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?i)(?:&#10;|&#x0?a;)").unwrap());
+    static MULTI_SPACE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[ \t]{2,}").unwrap());
+    static MULTI_NL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut fence_marker: Option<(char, usize)> = None;
+    let mut chunk = String::new();
+
+    let flush_prose = |buf: &mut String, out: &mut Vec<String>| {
+        if buf.is_empty() {
+            return;
+        }
+        let replaced_links = LINK_ENTITY_RE.replace_all(buf, |caps: &regex::Captures| {
+            let prefix = &caps[1];
+            let label_raw = &caps[2];
+            let suffix = &caps[3];
+            let cleaned_label = NL_ENTITY_RE.replace_all(label_raw, " ");
+            let cleaned_label = cleaned_label.replace(['\r', '\n', '\u{00a0}'], " ");
+            let cleaned_label = MULTI_SPACE_RE.replace_all(cleaned_label.trim(), " ");
+            format!("{prefix}{cleaned_label}{suffix}")
+        });
+        let cleaned = NL_ENTITY_RE
+            .replace_all(&replaced_links, " ")
+            .replace('\u{00a0}', " ")
+            .replace(['\u{200b}', '\u{feff}'], "");
+        let collapsed = MULTI_NL_RE.replace_all(&cleaned, "\n\n");
+        for line in collapsed.split('\n') {
+            out.push(line.trim_end_matches([' ', '\t']).to_string());
+        }
+        buf.clear();
+    };
+
+    for line in md.replace("\r\n", "\n").split('\n') {
+        let trimmed_start = line.trim_start();
+        let fence_hit = if trimmed_start.starts_with("```") {
+            let count = trimmed_start.chars().take_while(|&c| c == '`').count();
+            Some(('`', count))
+        } else if trimmed_start.starts_with("~~~") {
+            let count = trimmed_start.chars().take_while(|&c| c == '~').count();
+            Some(('~', count))
+        } else {
+            None
+        };
+
+        if let Some((open_ch, open_len)) = fence_marker {
+            out_lines.push(line.to_string());
+            if let Some((ch, len)) = fence_hit {
+                if ch == open_ch && len >= open_len && trimmed_start[len..].trim().is_empty() {
+                    fence_marker = None;
+                }
+            }
+            continue;
+        }
+
+        if let Some((ch, len)) = fence_hit {
+            flush_prose(&mut chunk, &mut out_lines);
+            fence_marker = Some((ch, len));
+            out_lines.push(line.to_string());
+        } else {
+            if !chunk.is_empty() {
+                chunk.push('\n');
+            }
+            chunk.push_str(line);
+        }
+    }
+    flush_prose(&mut chunk, &mut out_lines);
+
+    out_lines.join("\n").trim().to_string()
 }
 
 fn markdown_converter(bare_pre_as_code_block: bool) -> htmd::HtmlToMarkdown {
@@ -750,8 +1299,7 @@ fn markdown_converter(bare_pre_as_code_block: bool) -> htmd::HtmlToMarkdown {
 pub fn html_to_markdown(html: &str) -> String {
     static CONVERTER: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(false));
     let md = CONVERTER.convert(html).unwrap_or_else(|_| plain_text_from_html(html));
-    static MULTI_NL: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
-    MULTI_NL.replace_all(md.trim(), "\n\n").into_owned()
+    clean_converted_markdown(&md)
 }
 
 fn escape_attr_html(raw: &str) -> String {
@@ -938,6 +1486,9 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
             "检测到 Google Docs 画布编辑壳，无法直接提取正文；请使用公开分享链接（/mobilebasic）或通过浏览器扩展剪藏"
         ));
     }
+    if is_wechat_verification_page(raw_html, url) {
+        return Err(anyhow!("{WECHAT_VERIFY_BASE_MSG}"));
+    }
     let base = Url::parse(url).ok();
     let doc = Document::from(raw_html);
     preprocess_document(&doc, base.as_ref());
@@ -1108,6 +1659,9 @@ async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
         .to_string();
     let base = Url::parse(&final_url).ok();
     let raw_html = val.get("contentHtml").and_then(|v| v.as_str()).unwrap_or("");
+    if is_wechat_verification_page(raw_html, &final_url) {
+        return Err(anyhow!("{WECHAT_VERIFY_BASE_MSG}"));
+    }
     let content_html = postprocess_fragment_html(raw_html, base.as_ref());
     let text_content = plain_text_from_html(&content_html);
     let video = crate::article_media::html_video(raw_html, base.as_ref());
@@ -1563,12 +2117,25 @@ async fn fetch_and_extract_article_inner(
         Ok(art) if !allow_wkwebview_fallback || !looks_like_weak_or_js_shell(&art) => Ok(art),
         Ok(weak_art) => {
             // Try Layer 2 WebView + Defuddle and keep whichever extracted more meaningful text
+            let mut best = weak_art;
             if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
-                if wk_art.text_content.chars().count() > weak_art.text_content.chars().count() {
-                    return Ok(wk_art);
+                if wk_art.text_content.chars().count() > best.text_content.chars().count() {
+                    best = wk_art;
                 }
             }
-            Ok(weak_art)
+            if is_wechat_article_host(trimmed)
+                && looks_like_weak_or_js_shell(&best)
+                && crate::everyinfra::is_configured(state)
+            {
+                if let Ok(ei_art) =
+                    crate::everyinfra::fetch_wechat_article_extracted(state, trimmed).await
+                {
+                    if ei_art.text_content.chars().count() > best.text_content.chars().count() {
+                        return Ok(ei_art);
+                    }
+                }
+            }
+            Ok(best)
         }
         Err(http_err) => {
             let msg = http_err.to_string();
@@ -1578,6 +2145,26 @@ async fn fetch_and_extract_article_inner(
             if allow_wkwebview_fallback {
                 if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
                     return Ok(wk_art);
+                }
+            }
+            if is_wechat_article_host(trimmed) {
+                if crate::everyinfra::is_configured(state) {
+                    match crate::everyinfra::fetch_wechat_article_extracted(state, trimmed).await {
+                        Ok(ei_art) => return Ok(ei_art),
+                        Err(ei_err) if is_wechat_verify_err(&http_err) => {
+                            return Err(anyhow!(
+                                "微信触发「环境异常」人机验证，云端备用提取也未成功（{ei_err}）；请点「打开原文」在浏览器查看后用 Sip 扩展剪藏"
+                            ));
+                        }
+                        Err(_) => {}
+                    }
+                } else if is_wechat_verify_err(&http_err) {
+                    return Err(anyhow!(
+                        "{WECHAT_VERIFY_BASE_MSG}（或在「设置 › 社交平台 › EveryInfra」配置云端备用提取）"
+                    ));
+                }
+                if is_wechat_verify_err(&http_err) {
+                    return Err(http_err);
                 }
             }
             if depth == 0 {
@@ -1903,5 +2490,115 @@ mod tests {
         assert!(text_looks_like_binary_garbage(garbage));
         assert!(extract_from_html(garbage, "https://lemmy.ml/pictrs/image/demo.jpeg").is_err());
         assert!(!text_looks_like_binary_garbage("这是一篇正常的中文技术文章，包含少量英文 Rust 与 JSON。"));
+    }
+
+    #[test]
+    fn detects_wechat_environment_abnormal_verification_page() {
+        let wx_url = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499385&idx=1&sn=fccb7eb679d2546018b5af8379bf149d";
+        let verify_html = r#"<!doctype html><html><body>
+            <div class="weui-msg">
+                <h2 class="weui-msg__title">环境异常</h2>
+                <p class="weui-msg__desc">当前环境异常，完成验证后即可继续访问。</p>
+                <a class="weui-btn weui-btn_primary" id="js_verify">去验证</a>
+            </div>
+        </body></html>"#;
+        assert!(is_wechat_verification_page(verify_html, wx_url));
+        let err = extract_from_html(verify_html, wx_url).unwrap_err().to_string();
+        assert!(err.contains("环境异常"), "unexpected error: {err}");
+
+        let real_html = r#"<!doctype html><html><body>
+            <h1 id="activity-name">为什么有些网页会提示环境异常</h1>
+            <div id="js_content">
+                <p>这篇文章讨论常见风控机制，有时网页会返回环境异常提示，但这里是真正的公众号正文内容，字数足够长，不应被误判为验证拦截页面。</p>
+            </div>
+        </body></html>"#;
+        assert!(!is_wechat_verification_page(real_html, wx_url));
+        assert!(!is_wechat_verification_page(verify_html, "https://example.com/post"));
+    }
+
+    #[test]
+    fn clean_html_fragment_hydrates_wechat_lazy_images_and_strips_scripts() {
+        let wx_url = Url::parse("https://mp.weixin.qq.com/s/demo").unwrap();
+        let raw = r#"<section>
+            <p>第一段正文。</p>
+            <img data-src="https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="插图" />
+            <script>window.__evil = 1;</script>
+            <style>.hide{display:none}</style>
+            <p>第二段正文。</p>
+        </section>"#;
+        let (html, text) = clean_html_fragment(raw, Some(&wx_url));
+        assert!(html.contains(r#"src="https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png""#));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<style"));
+        assert!(text.contains("第一段正文。"));
+        assert!(text.contains("第二段正文。"));
+    }
+
+    #[test]
+    fn clean_converted_markdown_fixes_link_entities_and_preserves_fenced_code() {
+        let raw = "[&#10;&#10;向阳乔木&#10;&#10;](https://x.com/vista8)\n\n\n正文\u{00a0}含不换行空格\u{200b}。\n\n```\n# 示例\n    x = 1\n\n\n    y = 2\n```";
+        let cleaned = clean_converted_markdown(raw);
+        assert!(cleaned.contains("[向阳乔木](https://x.com/vista8)"), "{cleaned}");
+        assert!(!cleaned.contains("&#10;"));
+        assert!(!cleaned.contains('\u{00a0}'));
+        assert!(!cleaned.contains('\u{200b}'));
+        assert!(cleaned.contains("```\n# 示例\n    x = 1\n\n\n    y = 2\n```"), "{cleaned}");
+    }
+
+    #[test]
+    fn normalizes_wechat_semantics_and_strips_boilerplate() {
+        let wx_url = "https://mp.weixin.qq.com/s/demo";
+        let html = r#"<!doctype html><html><body>
+            <h1 id="activity-name">公众号语义测试</h1>
+            <span id="js_name">硅谷AI判断</span>
+            <em id="publish_time">2026-12-19</em>
+            <div id="js_content">
+                <section style="font-size: 20px; font-weight: bold;">一、核心结论</section>
+                <p>第一段正文足够长以确保超过站点提取器的八十字符门槛，同时验证不换行空格&nbsp;会被正确清洗为普通空格。</p>
+                <section style="border-left: 3px solid #d97706; padding-left: 12px;">这是一段非常重要的引用卡片内容，用于测试左边框识别。</section>
+                <div class="code-snippet__fix">
+                    <ul class="code-snippet__line-index"><li>1</li><li>2</li></ul>
+                    <pre data-lang="rust"><code>let x = 1;</code><code>let y = 2;</code></pre>
+                </div>
+                <p><img data-src="https://mmbiz.qpic.cn/demo/640?wx_fmt=png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /></p>
+                <p style="text-align: center; font-size: 13px;">图 1：示例图注</p>
+                <section>预览时标签不可点</section>
+                <p>阅读原文</p>
+            </div>
+        </body></html>"#;
+        let art = extract_from_html(html, wx_url).unwrap();
+        assert_eq!(art.site_name.as_deref(), Some("微信公众号"));
+        assert_eq!(art.published_time.as_deref(), Some("2026-12-19"));
+        assert!(art.content_markdown.contains("## 一、核心结论"), "{}", art.content_markdown);
+        assert!(art.content_markdown.contains("> 这是一段非常重要的引用卡片内容"), "{}", art.content_markdown);
+        assert!(art.content_markdown.contains("let x = 1;\nlet y = 2;"), "{}", art.content_markdown);
+        assert!(!art.content_markdown.contains("预览时标签不可点"));
+        assert!(!art.content_markdown.contains("阅读原文"));
+        assert!(art.content_markdown.contains("*图 1：示例图注*"), "{}", art.content_markdown);
+    }
+
+    #[test]
+    fn normalizes_zhihu_zhida_links_votes_math_and_lazy_images() {
+        let zh_url = "https://zhuanlan.zhihu.com/p/2113265804586260470";
+        let html = r#"<!doctype html><html><body>
+            <h1 class="Post-Title">@土豆姐Lauren的那些神级提示词</h1>
+            <div class="AuthorInfo-name">[[老金带你玩AI]]</div>
+            <div class="Post-RichTextContainer">
+                <div class="Voters">2 人赞同了该文章</div>
+                <p>最近 <a href="https://zhida.zhihu.com/search?content_id=1&q=土豆姐">土豆姐<svg><path/></svg></a> 发的提示词非常火，这里补充足够多的正文文字来通过八十字符最小正文长度校验，同时确认知乎直答链接被干净解开为纯文本并且保留原有段落节奏与阅读顺序。</p>
+                <p>核心公式：<img class="ztext-math" data-formula="E=mc^2" src="https://www.zhihu.com/equation?tex=E" /></p>
+                <figure><img data-original="https://picx.zhimg.com/v2-demo_r.jpg" src="data:image/svg+xml;utf8,<svg/>" /></figure>
+                <a class="LinkCard" href="https://example.com/guide"><div class="LinkCard-title">完整指南</div><div>简介</div></a>
+            </div>
+        </body></html>"#;
+        let art = extract_from_html(html, zh_url).unwrap();
+        assert_eq!(art.byline.as_deref(), Some("老金带你玩AI"));
+        assert_eq!(art.site_name.as_deref(), Some("知乎"));
+        assert!(art.content_markdown.contains("土豆姐"), "{}", art.content_markdown);
+        assert!(!art.content_markdown.contains("zhida.zhihu.com"));
+        assert!(!art.content_markdown.contains("2 人赞同了该文章"));
+        assert!(art.content_markdown.contains("`E=mc^2`"), "{}", art.content_markdown);
+        assert!(art.content_markdown.contains("https://picx.zhimg.com/v2-demo_r.jpg"));
+        assert!(art.content_markdown.contains("[完整指南](https://example.com/guide)"));
     }
 }

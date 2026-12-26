@@ -1,5 +1,5 @@
 //! [INPUT]: 本机临时资料库和临时会话。通过生产写入路径保存合成短答。
-//! [OUTPUT]: 提供双出处预测用例的临时原文。核对单段、对读和练习的回执。覆盖双出处的证据顺序、材料冲突及历史回退。
+//! [OUTPUT]: 合成回答显式标明未使用记忆。提供双出处预测用例的临时原文。核对单段、对读和练习的回执。覆盖双出处的证据顺序、材料冲突及历史回退。
 //! [POS]: chat 的幂等用例。从本机书库解析原句。使用无法解析的模型配置校验回执早于模型请求。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -36,6 +36,7 @@ fn record_completed(state: &SipState, payload: &Value, answer: &str) -> Result<A
         &mut history,
         question,
         CompletedTurn {
+            memory_sources: vec![],
             persona: resolve_persona(&load_config(&state.data_dir), None),
             model_label: Some("Initial model".into()),
             clean_answer: answer.into(),

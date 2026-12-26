@@ -51,12 +51,50 @@ fn base() -> reqwest::ClientBuilder {
         .user_agent(UA)
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(120))
-        // Proxies (Clash and the like) and servers drop idle keep-alive connections; reusing one of those fails with
-        // "error sending request". Retire idle connections early and probe live ones.
-        .pool_idle_timeout(Duration::from_secs(20))
+        // Proxies (Clash and the like) and servers drop idle keep-alive connections; keep warm up to 90s for
+        // interactive side-panel follow-ups while probing live TCP keepalive every 30s.
+        .pool_idle_timeout(Duration::from_secs(90))
         .tcp_keepalive(Duration::from_secs(30))
         .gzip(true)
         .brotli(true)
+}
+
+static PREWARM_AT: Lazy<RwLock<std::collections::HashMap<String, Instant>>> =
+    Lazy::new(Default::default);
+const PREWARM_TTL: Duration = Duration::from_secs(45);
+
+/// Best-effort origin pre-connect (DNS + TCP + TLS + HTTP/2) so the next LLM request skips handshake latency.
+pub async fn prewarm_origin(base_url: &str) {
+    let trimmed = base_url.trim();
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+        return;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return;
+    }
+    let Some(host) = parsed.host_str() else {
+        return;
+    };
+    let origin = match parsed.port() {
+        Some(port) => format!("{}://{host}:{port}", parsed.scheme()),
+        None => format!("{}://{host}", parsed.scheme()),
+    };
+    let now = Instant::now();
+    {
+        let map = PREWARM_AT.read();
+        if map
+            .get(&origin)
+            .is_some_and(|last| now.duration_since(*last) < PREWARM_TTL)
+        {
+            return;
+        }
+    }
+    PREWARM_AT.write().insert(origin.clone(), now);
+    let _ = client()
+        .head(&origin)
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await;
 }
 
 fn normalize_proxy_url(raw: &str, default_scheme: &str) -> Option<String> {

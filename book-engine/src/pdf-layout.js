@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on pdfjs-dist PDFPageProxy & Util
- * [OUTPUT]: exports extractPdfPageBlocks(page, pageNum, textContent) producing column-ordered structured blocks (title/paragraph/caption/formula/table/header/footer) with stable blockIds
+ * [OUTPUT]: exports extractPdfPageBlocks, isReferenceHeading, serializeTableCsv, annotateCrossPageContinuations producing column-ordered structured blocks (title/paragraph/caption/formula/table/reference/header/footer) with stable blockIds
  * [POS]: Fast zero-latency local PDF layout analyzer in book-engine/src/ backing Original/Split/Reflow/Translation 4-view reading
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,171 @@ import { Util } from "pdfjs-dist/legacy/build/pdf.mjs";
 const MATH_SYMBOL_RE = /[=∑∏∫∂∇≈≠≤≥±×÷∞αβγδεζηθλμνξπρστυφχψωΔΣΠΩ√∈∉⊂⊃∪∩→←⇒⇔]/g;
 const CAPTION_RE = /^(?:Fig(?:ure)?\.?\s*\d+|Table\s*\d+|Algorithm\s*\d+|图\s*\d+|表\s*\d+|算法\s*\d+)/i;
 const EQUATION_NUM_RE = /^\(\s*[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*\s*\)$/;
+const REFERENCE_HEADING_RE =
+  /^(?:\d+(?:\.\d+)*\.?\s+)?(?:References|Bibliography|Works Cited|参考文献)\s*$/i;
+const CITATION_ENTRY_RE = /^(?:\[\d{1,3}\]|\d{1,3}\.\s+[A-Z][a-zA-Z\-]+)/;
+const TERMINAL_PUNCT_RE = /[.!?。！？:：)\]"'»]$/;
+
+export function isReferenceHeading(text) {
+  return REFERENCE_HEADING_RE.test(String(text || "").trim());
+}
+
+/**
+ * Serialize extracted table rows to RFC-4180 CSV with spreadsheet formula-injection neutralization.
+ */
+export function serializeTableCsv(rows) {
+  const safeCell = (val) => {
+    let s = String(val ?? "").replace(/\r?\n/g, " ").trim();
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
+    if (/[",]/.test(s)) {
+      s = `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => Array.isArray(row) && row.length > 0)
+    .map((row) => row.map(safeCell).join(","))
+    .join("\n");
+}
+
+function joinContinuationText(prevText, nextText) {
+  const a = String(prevText || "").trim();
+  const b = String(nextText || "").trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (/[a-zA-Z]-$/.test(a) && /^[a-z]/.test(b)) {
+    return a.slice(0, -1) + b;
+  }
+  if (/[\u4e00-\u9fff]$/.test(a) && /^[\u4e00-\u9fff]/.test(b)) {
+    return a + b;
+  }
+  return `${a} ${b}`;
+}
+
+function extractTableRowsFromLines(lines) {
+  if (!Array.isArray(lines) || lines.length < 3) return null;
+  const rows = [];
+  let multiColCount = 0;
+  for (const line of lines) {
+    const runs = [...(line.runs || [])].sort((a, b) => a.x - b.x);
+    if (!runs.length) continue;
+    const cells = [];
+    let cur = runs[0].str;
+    let prevRight = runs[0].x + runs[0].w;
+    for (let i = 1; i < runs.length; i++) {
+      const r = runs[i];
+      const gap = r.x - prevRight;
+      if (gap > Math.max(runs[i - 1].h, r.h) * 1.15) {
+        cells.push(cur.trim());
+        cur = r.str;
+      } else {
+        const needsSpace = gap > r.h * 0.22 && !cur.endsWith(" ") && !r.str.startsWith(" ");
+        cur += (needsSpace ? " " : "") + r.str;
+      }
+      prevRight = r.x + r.w;
+    }
+    if (cur.trim()) cells.push(cur.trim());
+    if (cells.length >= 2) multiColCount++;
+    rows.push(cells);
+  }
+  const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  if (maxCols >= 2 && multiColCount >= Math.max(2, Math.floor(rows.length * 0.6))) {
+    return rows;
+  }
+  return null;
+}
+
+/**
+ * Annotate cross-page paragraph continuations and propagate trailing reference-section skipping.
+ */
+export function annotateCrossPageContinuations(pageBlocksMap) {
+  if (!pageBlocksMap || typeof pageBlocksMap.keys !== "function") return;
+  const pages = Array.from(pageBlocksMap.keys()).sort((a, b) => a - b);
+
+  // Clear stale annotations before recomputing across the loaded window
+  let seenRefSection = false;
+  for (const p of pages) {
+    const blocks = pageBlocksMap.get(p) || [];
+    let pageHasRefHeading = false;
+    let citationLikeCount = 0;
+    let bodyCount = 0;
+    for (const blk of blocks) {
+      delete blk.continuedFrom;
+      delete blk.continuedTo;
+      delete blk.mergedText;
+      if (blk.kind === "header" || blk.kind === "footer") continue;
+      if (blk.kind === "reference") {
+        blk.skipTranslate = true;
+        continue;
+      }
+      bodyCount++;
+      if (isReferenceHeading(blk.text)) {
+        pageHasRefHeading = true;
+        seenRefSection = true;
+        blk.skipTranslate = true;
+        continue;
+      }
+      if (CITATION_ENTRY_RE.test(blk.text)) {
+        citationLikeCount++;
+      }
+      if (pageHasRefHeading) {
+        blk.kind = "reference";
+        blk.skipTranslate = true;
+      } else {
+        delete blk.skipTranslate;
+      }
+    }
+    // Trailing pages after References that consist mainly of citations skip translation too
+    if (
+      seenRefSection &&
+      !pageHasRefHeading &&
+      bodyCount > 0 &&
+      citationLikeCount >= Math.max(1, Math.ceil(bodyCount * 0.5))
+    ) {
+      for (const blk of blocks) {
+        if (blk.kind === "header" || blk.kind === "footer") continue;
+        blk.kind = "reference";
+        blk.skipTranslate = true;
+      }
+    }
+  }
+
+  // Merge unfinished last paragraph of page p with continuation first paragraph of page p+1
+  for (let i = 0; i < pages.length - 1; i++) {
+    const p = pages[i];
+    const nextP = pages[i + 1];
+    if (nextP !== p + 1) continue;
+    const curList = (pageBlocksMap.get(p) || []).filter(
+      (b) => b.kind !== "header" && b.kind !== "footer"
+    );
+    const nextList = (pageBlocksMap.get(nextP) || []).filter(
+      (b) => b.kind !== "header" && b.kind !== "footer"
+    );
+    const prevBlk = curList[curList.length - 1];
+    const nextBlk = nextList[0];
+    if (!prevBlk || !nextBlk) continue;
+    if (prevBlk.kind !== "paragraph" || nextBlk.kind !== "paragraph") continue;
+    if (prevBlk.skipTranslate || nextBlk.skipTranslate) continue;
+
+    const prevText = String(prevBlk.text || "").trim();
+    const nextText = String(nextBlk.text || "").trim();
+    if (!prevText || !nextText) continue;
+    const unfinished = !TERMINAL_PUNCT_RE.test(prevText);
+    const hyphenatedEnd = /[a-zA-Z]-$/.test(prevText);
+    const lowercaseStart = /^[a-z]/.test(nextText);
+    const cjkContinuation =
+      /[\u4e00-\u9fff]$/.test(prevText) && /^[\u4e00-\u9fff]/.test(nextText);
+
+    if (unfinished && (hyphenatedEnd || lowercaseStart || cjkContinuation)) {
+      prevBlk.continuedTo = nextBlk.id;
+      prevBlk.mergedText = joinContinuationText(prevText, nextText);
+      nextBlk.continuedFrom = prevBlk.id;
+      nextBlk.skipTranslate = true;
+    }
+  }
+}
 
 function joinHyphenatedLines(lines) {
   let out = "";
@@ -160,8 +325,13 @@ export function extractPdfPageBlocks(page, pageNum, textContent) {
 
       // Classify block kind
       let kind = "paragraph";
+      let tableRows = null;
+      let skipTranslate = false;
       if ((y0 / pageH < 0.065 || y1 / pageH > 0.935) && text.length < 90 && cur.lines.length <= 2) {
         kind = y0 / pageH < 0.5 ? "header" : "footer";
+      } else if (isReferenceHeading(text)) {
+        kind = "title";
+        skipTranslate = true;
       } else if (CAPTION_RE.test(text)) {
         kind = "caption";
       } else if (avgH >= bodyFontH * 1.18 && text.length < 160 && cur.lines.length <= 3) {
@@ -171,11 +341,17 @@ export function extractPdfPageBlocks(page, pageNum, textContent) {
         const hasEqNum = cur.lines.some((l) => EQUATION_NUM_RE.test(l.text.trim()));
         if ((mathHits >= 3 && text.length < 220 && cur.lines.length <= 3) || hasEqNum) {
           kind = "formula";
+        } else {
+          const maybeRows = extractTableRowsFromLines(cur.lines);
+          if (maybeRows) {
+            kind = "table";
+            tableRows = maybeRows;
+          }
         }
       }
 
       seq += 1;
-      blocks.push({
+      const block = {
         id: `p${pageNum}-b${seq}`,
         page: pageNum,
         kind,
@@ -186,7 +362,10 @@ export function extractPdfPageBlocks(page, pageNum, textContent) {
           width: Math.min(1, Number(((x1 - x0) / pageW).toFixed(4))),
           height: Math.min(1, Number(((y1 - y0) / pageH).toFixed(4))),
         },
-      });
+      };
+      if (tableRows) block.tableRows = tableRows;
+      if (skipTranslate) block.skipTranslate = true;
+      blocks.push(block);
       cur = null;
     };
 
@@ -210,6 +389,21 @@ export function extractPdfPageBlocks(page, pageNum, textContent) {
       }
     }
     flush();
+  }
+
+  // Mark blocks following a References heading on this same page
+  let inRefs = false;
+  for (const blk of blocks) {
+    if (blk.kind === "header" || blk.kind === "footer") continue;
+    if (isReferenceHeading(blk.text)) {
+      inRefs = true;
+      blk.skipTranslate = true;
+      continue;
+    }
+    if (inRefs) {
+      blk.kind = "reference";
+      blk.skipTranslate = true;
+    }
   }
 
   return blocks;

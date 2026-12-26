@@ -276,7 +276,7 @@ test("scrollFollowIntent 支持 NSH delta 归一化、顶部锚定留白与悬�
   expect(shouldShowJumpToBottomPill({ distanceFromRealBottom: 180, isStreaming: false, currentlyVisible: false })).toBe(true);
 });
 
-test("createChatAutoScroll 方案 A：提问顶置、屏外静默生成、按需跟底与零延迟滚轮脱钩", async () => {
+test("createChatAutoScroll Orca/T3 Code 自然跟底：无留白占位、流式跟底、零延迟滚轮脱钩与回底重吸", async () => {
   let streaming = true;
   const calls: Array<{ y?: number; animated?: boolean }> = [];
   const fakeScroll = {
@@ -293,31 +293,21 @@ test("createChatAutoScroll 方案 A：提问顶置、屏外静默生成、按需
   ctrl.onViewportLayout(makeBounds(0, 600));
   ctrl.onBottomLayout(makeBounds(1000, 1));
 
-  // New question submitted -> pre-seeds spacer and waits for new turn layout
+  // New question submitted -> zero fake trailing spacer, follows bottom naturally
   ctrl.anchorNewTurn();
-  expect(ctrl.spacerHeight()).toBeGreaterThan(0);
+  expect(ctrl.spacerHeight()).toBe(0);
+  expect(calls.at(-1)?.y).toBe(400);
 
   ctrl.onAnchorLayout(makeBounds(900, 48));
   ctrl.onBottomLayout(makeBounds(1020, 1));
-  expect(ctrl.spacerHeight()).toBe(600 - TOP_ANCHOR_PADDING_PX - 120);
+  expect(ctrl.spacerHeight()).toBe(0);
+  expect(calls.at(-1)?.y).toBe(420);
 
-  await new Promise((r) => setTimeout(r, 30));
-  expect(calls.at(-1)?.y).toBe(900 - TOP_ANCHOR_PADDING_PX);
-
-  // Content grows past viewport during streaming -> viewport MUST stay stationary & pill appears
-  const countBeforeOverflow = calls.length;
+  // Content grows past viewport during streaming -> naturally tracks the bottom
   ctrl.onBottomLayout(makeBounds(1700, 1));
   expect(ctrl.spacerHeight()).toBe(0);
-  expect(calls.length).toBe(countBeforeOverflow);
-  expect(ctrl.showJumpPill()).toBe(true);
-
-  // User opts in via pill -> scrolls to real bottom and enables polite height-driven follow
-  ctrl.jumpToBottom(true);
-  expect(ctrl.showJumpPill()).toBe(false);
   expect(calls.at(-1)?.y).toBe(1100);
-
-  ctrl.onBottomLayout(makeBounds(1900, 1));
-  expect(calls.at(-1)?.y).toBe(1300);
+  expect(ctrl.showJumpPill()).toBe(false);
 
   // Immediately (within 1ms, no 100/120ms deadlock) wheeling UP unpins immediately
   ctrl.onWheel({
@@ -327,9 +317,24 @@ test("createChatAutoScroll 方案 A：提问顶置、屏外静默生成、按需
     deltaMode: "points",
     modifiers: {},
   } as any);
+  ctrl.onScroll({
+    offset: { x: 0, y: 800 },
+    contentSize: { width: 380, height: 1700 },
+    size: { width: 380, height: 600 },
+  } as any);
+  expect(ctrl.showJumpPill()).toBe(true);
+
   const countAfterUnpin = calls.length;
   ctrl.onBottomLayout(makeBounds(2200, 1));
   expect(calls.length).toBe(countAfterUnpin);
+
+  // User opts back in via pill -> scrolls to real bottom and resumes following
+  ctrl.jumpToBottom(true);
+  expect(ctrl.showJumpPill()).toBe(false);
+  expect(calls.at(-1)?.y).toBe(1600);
+
+  ctrl.onBottomLayout(makeBounds(2400, 1));
+  expect(calls.at(-1)?.y).toBe(1800);
 
   streaming = false;
   ctrl.dispose();

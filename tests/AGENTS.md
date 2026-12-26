@@ -53,36 +53,39 @@ manualSignIn.test.ts: 用虚构文本验证两栏拒绝导出文件，提示不�
 SocialStats.tsx: 模拟 Pinterest 窗口、候选画板、限流与单项失败。提供动态订阅、单篇预览和跨模态学习统计的离线隔离窗口。
 SocialStats.test.tsx: 验证 Pinterest 登录后勾选画板、取消、失败重试与跳过已订阅项。验证图库、账号跳转、选择范围、关键词搜索与返回。验证逐图失败提示和重试。核对 HTML 与 Markdown 的链接原图按栏宽显示，加载时可进入灯箱。保留普通链接、图标与小图尺寸。验证动态卡片流、人物搜索、动态开关显隐、公众号/RSS 正文内联图片与引用图片全局灯箱及缩放/首尾快捷键、单篇预览直读与返回，以及跨模态学习统计工作台。
 Theme.test.tsx: 验证五套四字界面主题、设置页与侧栏一键明暗切换及默认霜银琥珀配置。
-CommandSearch.test.tsx: 验证长清单末项、输入锚点、命令切换、组字与回车操作。验证导出失败提示和四语言命令、卡片与链接。校验推荐书目按需读取。校验仅本地与切回联网的调用次数。验证四语言分类与重试、手动刷新与去重。验证面板高度与滚动边界。换词后保留分类和平台。区分空结果与断网。验证快慢来源独立返回、失败重试、首项键盘选择和滚动跟随。
+CommandSearch.test.tsx: 验证同址首项与分入口检索范围。验证长清单末项、输入锚点、命令切换、组字与回车操作。验证导出失败提示和四语言命令、卡片与链接。校验推荐书目按需读取。校验仅本地与切回联网的调用次数。验证四语言分类与重试、手动刷新与去重。验证面板高度与滚动边界。换词后保留分类和平台。区分空结果与断网。验证快慢来源独立返回、失败重试、首项键盘选择和滚动跟随。
 DiscoveryFlow.test.tsx: 验证小红书精读返回的列表和位置。验证节目语言和分类筛选。核对多页博客筛选、续查与重试。验证目录故障隔离、查找、恢复筛选和取消退订。单条退订确认覆盖失败重试和防重复提交。
 SubscriptionManagement.tsx: 按检索次数生成小红书笔记。区分节目的中文标签与译名。模拟博客分页和后续页重试。可按需生成 180 个节目和精选源。提供独立目录与单条退订故障。隔离登录与推荐。模拟笔记导出错误。记录推荐书目读取。汇总五个模拟来源的检索次数。模拟手动刷新、慢频道和分区失败。模拟慢搜索、同词重复提交和部分写入失败。为全类型订阅管理、探索发现预览/Readwise榜单、Cmd+K 搜索及侧栏模块显隐开关提供离线隔离窗口。
 SubscriptionManagement.test.tsx: 用手动时钟区分立即搜索和自动搜索后的回车重试。验证直达目录跳过演讲、推荐断网停止、手动重试和订阅包换列。命令和订阅断言统一使用简体中文。覆盖 ⌘F、⌘K、乱序响应、原词重试、部分成功与撤销边界。验证目录与已订阅源分离、探索发现书店式浏览/预览/Readwise榜单/返回、Cmd+K 回车直接搜索、X 书签显隐开关及设置页全类型订阅管理。
-SettingsRedesign.tsx: 记录模拟本机工具的检查和执行次数。内存中单航道（singleflight）初始化并模拟 Claude Code (3 档)、Codex CLI (带原生 `modelEfforts`) 与 OpenCode (30 档) 本机 Agent 及设置持久化，隔离验证设置重设计交互。
-SettingsRedesign.test.tsx: 验证窄窗直达双击查词。核对 Windows 启动、手动更新和行内反馈。验证方向键、Esc、按卡片定位与临时侧栏编辑的两种退出路径。验证大量 Agent 模型默认折叠与关键词搜索选型、按模型条件显露原始原生推理档（无推理档模型自动隐藏）、8 大场景路由（含知识卡片与双语对照及条件推理档选择）下拉搜索分配及设置左栏全局搜索直达。
+SettingsRedesign.tsx: 固定简体中文。区分手动刷新和前台补查。合成图标进度、多款同时解锁与选用失败。记录模拟本机工具的检查和执行次数。内存中单航道（singleflight）初始化并模拟 Claude Code (3 档)、Codex CLI (带原生 `modelEfforts`) 与 OpenCode (30 档) 本机 Agent 及设置持久化，隔离验证设置重设计交互。
+SettingsRedesign.test.tsx: 两端留存图鉴与解锁截图。覆盖图标挑战、前后台切换、提示队列、稍后、选用、重试和重进。验证窄窗直达双击查词。核对 Windows 启动、手动更新和行内反馈。验证方向键、Esc、按卡片定位与临时侧栏编辑的两种退出路径。验证大量 Agent 模型默认折叠与关键词搜索选型、按模型条件显露原始原生推理档（无推理档模型自动隐藏）、8 大场景路由（含知识卡片与双语对照及条件推理档选择）下拉搜索分配及设置左栏全局搜索直达。
 SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文件夹导入与书房三项聚合导航提供离线隔离窗口。
-SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
+SidebarOrder.test.tsx: 仅读取 OPML 导入和导出菜单项。验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
 SidebarVisibility.test.tsx: 固定简体中文核对剪藏标签。验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
-MotionPolish.tsx: 展示明暗主题下的整行开关与独立开关。隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
+MotionPolish.tsx: 实际运行计数过渡。展示明暗主题下的整行开关与独立开关。隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
 MotionPolish.test.tsx: 核对五主题轨道与滑块颜色。Windows 原生窗口保存深色开关截图。验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。
 SubcastAbsorption.test.tsx: 校验 A4 内嵌字体许可。验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
 Recommendation.test.tsx: 模拟延迟和乱序写入。验证同源防重、分页、预取与跨栏目详情载入。
 StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作，区分首次同步与空搜索。
+LibraryRefresh.test.ts: 核对两万条划线、两千个来源、乱序书架和生词写入。
 CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证视频预取迟到只更新原篇，回看保留订阅封面。验证阅读器退出进度刷盘串行门禁、跨全频道与前后台切换阅读心跳必刷与防后台虚增、短摘要个人 RSS 非阻塞单次全文补抓、列表突破 120/200 上限的 offset 分页与 J 键按可见筛选列表预取导航、单源刷新零冗余 bootstrap、500 段长文划线 AST 纯函数注入性能、个人/动态源未读角标实时同步、中文周刊跨行 HTML 标签防双语误判、CLI Agent 路由自愈及双语对照统一单 TextView 跨段选中与译文划线。
 CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自愈、滚动跟随意图与程序滚动保护窗、对话工作节奏条分类、SipButton 4s/45s 慢网与超时解锁状态机、以及后台辅助模型健康监控与轻量思考档降级。
 UpdateProgress.tsx: 用合成进度驱动关于与更新页。
 UpdateProgress.test.tsx: 检查三种栏宽下的下载按钮位移。核对解包和退出安装操作。
 Updater.test.ts: 覆盖跳过版本、安装权限、分片合并和差分回退。检查 Windows ZIP 地址和防降级规则。验证原生内核优先于 TSX 热更的更新判定、错误显露（不误报最新版）、字节与百分比进度文案格式化以及 AbortError 识别。
-ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.4 说明卡片，不请求网络。
-WhatsNew.test.ts: 核对 0.5.4 五条说明与发布清单一致。验证四语离线说明与词典顺序一致。关于页隐藏后续版本。覆盖手动查看与关闭、静默首装、升级去重及热更缓存。
+PdfPaperReadFeatures.test.mjs: 验证公式、引用、跨页、表格与批注。
+ThreadLedger.test.ts: 验证对话快照顺序、删除与重置。
+ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.5 说明卡片，不请求网络。
+WhatsNew.test.ts: 核对 0.5.5 五条说明与发布清单一致。验证四语离线说明与词典顺序一致。关于页隐藏后续版本。覆盖手动查看与关闭、静默首装、升级去重及热更缓存。
 AiMemory.test.ts: 验证记忆模板、表单回读与主题评分。覆盖四语标题、跨级继承和多行注释。
 Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控制首批响应。
-Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。
+Bilingual.test.ts: 覆盖并排图片、图后链接和未闭合地址。 验证分批边界、漏译重试、预取缓存与切文后停止请求。
 ArticleFulltext.test.ts: 验证纯图 RSS 载荷的可见文本长度判定、跨 `personal`/`newsletter_pool`/`qiaomu` 来源的自动全文补抓策略、截断摘要识别以及防正文降级保护。
 Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官方 `auth.ted.com/session/new` 登录入口契约。
-ClipsHub.tsx: 在 SipShell 中打开剪藏混排的文章和单集。
-ClipsHub.test.tsx: 验证混排顺序、切换和刷新。
+ClipsHub.tsx: 可投递一次浏览器打开请求。在 SipShell 中打开剪藏混排的文章和单集。
+ClipsHub.test.tsx: 验证并排图片与图后链接的正文可读。验证混排顺序、切换和刷新。
 ClipsNarrow.tsx: 以实际 StreamList 打开空剪藏。文件选择和目录发现留在内存。
 ClipsNarrow.test.tsx: 验证 250 点栏宽和三项导入。原生窗口保留暗色和四语 115% 字号截图。
 aiChatNotes.test.ts: 核对读图后绘图、拒绝出图和单次提问。切篇输入后验证迟到的听写不能覆盖新问题。校验多选顺序、会话切换和批注正文。
@@ -119,12 +122,14 @@ Navigation.test.tsx: 覆盖全部订阅的仅未读记忆、重置与历史优�
 SavedHub.test.tsx: 核对启动时剪藏与导入数量、X 书签乱序回包。验证文章和音视频收藏的实时计数、切换与取消。覆盖预览重开、删除与跨栏撤销、频道续查、跨页检索、重复提交及标签、字幕与详情迟到。核对重扫和卸载文件夹后仍有效的收藏。验证云同步后的反向操作和删除期间返回的旧分页。
 AnswerSpeech.tsx: 独立挂载回答操作栏。拦截合成请求，验证原生窗口无需预载学习助理。
 AnswerSpeech.test.tsx: 核对换句、长等待和停止时的按钮位置与无障碍状态。
-AiChatUx.test.tsx: 验证短答和长答的未读提示、落盘与布局顺序、回底动画与手动上翻。覆盖问答队列、引用与批量保存。
-AssistantLifecycle.test.ts: 草稿只暂停自动提醒。忽略输入时迟到的回执。输入、停止与新一轮交错时废弃预测。核对对读引文与出处的顺序、中断片段、同题异源和迟到回执。校验原句反馈、停止、偏好重排、换题和清空后的响应顺序。
-AssistantPreferences.tsx: 预载原生窗口依赖。用内存档案模拟保存前出现的另一处编辑。
-AssistantPreferences.test.tsx: 学习回顾单独保存。验证预测只在本机开关。校验偏好合并、编辑冲突和跨午夜安静时段。
-AssistantStudy.tsx: 提供合成单集短聊。按需模拟自动提醒和延后听写结果。使用合成听写回执。注册主窗口同款练习入口。分开回传预测和正文。对读按原句顺序提供两处前后文。按需提供同主题长文和两个定位段。用少推回执释放延迟结果。提供能查看前后文和回读的比例题。通过双语长摘录测试窄栏。提供可回读的临时练习和今日复习。模拟回答中断、取消与模型不可用。记录重试的轮次和作答。短答带文章或划线出处。模拟列表慢于正文。模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
-AssistantBrowserPractice.test.tsx: 知识本窄栏检查共享划线删除按钮。通过网页回执和知识本操作验证题目编号、窄窗、回读、重开和旧题恢复。
+AiChatUx.test.tsx: 验证短答和长答的未读提示、落盘与布局顺序、回底动画与手动上翻。验证 `createAiAnswerSelectionState` 防失焦误销毁（悬停/按下锁定、无悬停宽限期、离开后收起、显式关闭）。覆盖问答队列、引用与批量保存。
+AiAnswerSelection.tsx: 独立挂载 `AiAnswerSelectionPill` 与 `createAiAnswerSelectionState`，提供立即/延迟失焦清空触发器。
+AiAnswerSelection.test.tsx: 验证悬停或快速失焦后点击引用追问、存笔记与复制均正常生效并收起浮条。
+AssistantLifecycle.test.ts: 核对生图写入与清空的顺序。草稿只暂停自动提醒。忽略输入时迟到的回执。输入、停止与新一轮交错时废弃预测。核对对读引文与出处的顺序、中断片段、同题异源和迟到回执。校验原句反馈、停止、偏好重排、换题和清空后的响应顺序。
+AssistantPreferences.tsx: 可保持原文不变。预载原生窗口依赖。用内存档案模拟保存前出现的另一处编辑。
+AssistantPreferences.test.tsx: 验证纠错、删除和跨会话开关。学习回顾单独保存。验证预测只在本机开关。校验偏好合并、编辑冲突和跨午夜安静时段。
+AssistantSessions.test.tsx: 在两端核对窄窗历史与草稿。核对跨会话检索、回跳、右键下载和切图。核对绘图接口素材、新对话隔离、恢复草稿与首次授权后的自动录音。
+AssistantStudy.tsx: 模拟跨会话来源与图库。模拟会话切换并记录生图请求。提供合成单集短聊。按需模拟自动提醒和延后听写结果。使用合成听写回执。分开回传预测和正文。对读按原句顺序提供两处前后文。按需提供同主题长文和两个定位段。用少推回执释放延迟结果。提供能查看前后文和回读的比例题。通过双语长摘录测试窄栏。提供可回读的临时练习和今日复习。模拟回答中断、取消与模型不可用。记录重试的轮次和作答。短答带文章或划线出处。模拟列表慢于正文。模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
 AssistantPractice.test.tsx: 通过输入框发起选读和练习。验证四语作答、原句跳转、重试和窄窗截图。
 AssistantStudyChecks.ts: 从输入框发出本地请求。返回原生截图是否可用。读取窗口坐标，等待控件连续多帧稳定。检查窄窗边界，保留原生截图。
 AssistantRelated.test.tsx: 验证双原句重试、草稿保留与双出处各自展开和回跳。返回后核对展开状态和原位置。验证两类卡片喜欢后展示同主题原句。检查原卡保留、跨文定位和同文反馈同步。覆盖重试、迟到、无结果与英文窄窗的对读按钮边界。
@@ -132,7 +137,7 @@ AssistantStudy.test.tsx: 验证普通问题中断回填与模型配置入口、�
 voiceFixture.ts: 测试窗口主动放行本次回执。模拟录音、云服务确认、权限错误和迟到转写。拦截所有听写请求。
 AssistantVoice.test.tsx: 先编辑或取消，再放行听写结果。校验听写、题卡作答和自动提醒的互斥。留存窄窗确认与录音按钮截图。验证麦克风点按、长按、快捷键、组字、草稿和题卡隔离。
 AssistantPrediction.test.tsx: 用真实助理输入框验证 Tab 采纳、回车发送、组字与撤销建议。验证预测开关和流式正文隔离。
-FolderTree.test.tsx: 验证父子目录、路径和分组顺序。
+FolderTree.test.tsx: 验证两千个分组与特殊名称。验证父子目录、路径和分组顺序。
 LearningAssistant.test.tsx: 核验窄窗首访、九位助理、名字草稿、性格保存与重置。验证播客时间戳链接分类、行内代码/区间自动绑定、多期分段与追问继承。区分导入笔记、订阅和网页剪藏。确认小数与区间、比例差值、换场景与理解追问的作答边界。练习区分词义、例句与作答。验证六本示例书的试读问题与续读边界。校验无原词理由、多语理由和旧会话兼容、偏好短语、单篇追问、六类导读问题、回忆题防泄题、全半角和整句核对。验证跨来源链接与复制朗读的原句。
 PassageFocus.test.tsx: 让浏览器打开百段长文。核对第 76 段的重复引文落在视口内。
 ReaderScale.tsx: 与主程序使用相同的平台标题栏。可投递带划线的长文打开请求。可预置首篇已读。独立预置文章和音视频标签，记录文章标签写入。可核对文章导出字体。记录两处拖入入口的原始地址。用文件总数和未读数不等的样本校验剪藏计数。分开保存文章和单集收藏。提供跨页播客、视频与独立 X 书签。本地书籍样本用空画布验证往返。用文章和节目 ID 模拟全局直达。模拟延迟、拒绝写入已读。模拟设置中的手动更新结果和进度。用百段编号长文复测重排。模拟另一设备批量已读和分组末集带字幕。用合成订阅和文章挂载 SipShell。模拟大库阅读、换栏和收藏。
@@ -159,11 +164,13 @@ vaultAssetVideo.test.ts: 重开应用后刷新本地剪藏资源地址。验证�
 UiTypography.test.ts: 验证界面字体中英混排栈顺序、不抢占中文、macOS/Windows 默认值、预设识别与字号缩放钳制。
 ArticleChatNotes.tsx: 模拟视觉模型和生图接口。控制切篇后听写回执顺序。暂停首篇笔记追加。记录两篇合成文章的保存内容。
 aiChatNotes.test.ts: 验证历史裁剪、迟到回执、部分失败重试与切篇后的草稿隔离。
-NoteMarkdown.test.ts: 验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
+NoteMarkdown.test.ts: 核对原生解析深层引用及分段代码块后的复制文本。验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
 BookNoteMarkdown.tsx: 模拟 AI 伴读逐条保存延迟与失败。隔离挂载 `BookReaderInspector` 本书笔记栏，记录保存的批注内容。
 BookNoteMarkdown.test.tsx: 验证从存笔记菜单多选并合并。覆盖换书期间保存的回跳位置、部分失败重试与提炼超限。验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
 SocialWechatTab.tsx: 用合成 RPC 挂载 SettingsSocialPanel。模拟登录过期、后台频控和自然到期。
 SocialWechatTab.test.tsx: 验证登录检测边界、冷却禁发、设置页同步恢复与配置保留。
 AssistantThinking.test.ts: 验证 9 位学习助理四语分拍思考文案、零 emoji、无名前缀、深夜彩蛋与回退逻辑。
+AssistantHandover.test.ts: 验证 9 位学习助理四语接班问候词库、零 emoji、无默认名硬编码、`{prev}` 插值、防连复环形缓冲、时段/历史门控、上下文话题按钮与长标题截断。
+StreamingReveal.test.ts: 验证突发追赶、等长更正与停止隔离。验证流式平滑控制器在 URL 就地缩短与指令剥离时保留公共前缀（绝不从头重放），全替换时干净切换，以及 `assistantReplyPreview` 拦截全部 `[SIP_*]` 半截指令前缀并放行 `[SIP](url)` 链接。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

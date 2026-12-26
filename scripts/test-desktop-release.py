@@ -1,6 +1,6 @@
 """
 [INPUT]: 独立目录、模拟的 Rust 工具链、GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
-[OUTPUT]: 隔离不同候选版本的原生程序。核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
+[OUTPUT]: 核对 NSH 的精确版本。隔离不同候选版本的原生程序。核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -414,6 +414,28 @@ class MicrophoneTests(unittest.TestCase):
 
 @unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
 class MacRustTests(unittest.TestCase):
+    def test_nsh_requires_exact_cli_before_packaging(self):
+        script = Path(__file__).resolve().with_name("release-macos.sh")
+        shell = 'source "$1"; nsh() { echo "nsh $CLI (test)"; }; sip_check_nsh_version'
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "ext/sip-native/Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            for pin, cli, valid in [
+                ("=0.11.1", "0.11.1", True),
+                ("=0.11.1", "0.11.0", False),
+                ("=0.11.1", "0.10.1", False),
+                ("0.11.1", "0.11.1", False),
+                ("", "", False),
+            ]:
+                with self.subTest(pin=pin, cli=cli):
+                    manifest.write_text(f'nsh-core = "{pin}"\n')
+                    result = subprocess.run(
+                        ["/bin/bash", "-ec", shell, "test", script],
+                        cwd=tmp, env={"PATH": "/bin:/usr/bin", "CLI": cli}, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+
+
     def test_macos_toolchain_uses_host_llvm_only_when_installed(self):
         script = Path(__file__).resolve().with_name("release-macos.sh")
         with tempfile.TemporaryDirectory(prefix="sip rust ") as tmp:

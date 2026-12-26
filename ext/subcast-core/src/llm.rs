@@ -1,5 +1,5 @@
 //! [INPUT]: Provider 指定服务地址、模型和思考模式。net 提供 HTTP 客户端。
-//! [OUTPUT]: chat_with_images 只给本轮问题附图。读取模型凭据，发送对话请求，解析流式增量与最终回复。
+//! [OUTPUT]: 内存缓存密钥消除每次 Keychain IPC。Anthropic 长正文首消息自动打 Prefix-Cache 断点。chat_with_images_ext 实时透传 thinking/reasoning 增量与 cacheHitPct。只给本轮问题附图。
 //! [POS]: 通用模型传输层。按官方域名与模型名限制 Index 翻译输出。截断时拒绝交付。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //!
@@ -15,11 +15,15 @@ use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use parking_lot::RwLock;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 const KEYRING_SERVICE: &str = "ai.qiaomu.subcast";
 static NO_KEYCHAIN: AtomicBool = AtomicBool::new(false);
+static KEY_CACHE: once_cell::sync::Lazy<RwLock<HashMap<String, Option<String>>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 static KEY_PERSIST_HOOK: OnceLock<Arc<dyn Fn(&str, &str) + Send + Sync>> = OnceLock::new();
 static KEY_READ_HOOK: OnceLock<Arc<dyn Fn(&str) -> Option<String> + Send + Sync>> = OnceLock::new();
 
@@ -127,6 +131,10 @@ pub fn set_key(provider: &str, key: &str) -> Result<()> {
     if let Some(hook) = KEY_PERSIST_HOOK.get() {
         hook(provider, trimmed);
     }
+    KEY_CACHE.write().insert(
+        provider.to_string(),
+        (!trimmed.is_empty()).then(|| trimmed.to_string()),
+    );
     if skip_keychain() {
         return Ok(());
     }
@@ -211,11 +219,15 @@ pub fn get_key(provider: &str) -> Option<String> {
     if skip_keychain() {
         return None;
     }
-    keyring::Entry::new(KEYRING_SERVICE, provider)
-        .ok()?
-        .get_password()
+    if let Some(cached) = KEY_CACHE.read().get(provider) {
+        return cached.clone();
+    }
+    let loaded = keyring::Entry::new(KEYRING_SERVICE, provider)
         .ok()
-        .filter(|k| !k.trim().is_empty())
+        .and_then(|e| e.get_password().ok())
+        .filter(|k| !k.trim().is_empty());
+    KEY_CACHE.write().insert(provider.to_string(), loaded.clone());
+    loaded
 }
 
 pub fn key_source(provider: &str) -> Option<&'static str> {
@@ -292,6 +304,29 @@ fn anthropic_system(model: &str, system: &str) -> Value {
     } else {
         json!(system)
     }
+}
+
+/// Anthropic `messages`: marks a stable long leading context message (`messages[0]`) with an ephemeral
+/// cache breakpoint when there is at least one follow-up turn so repeated side-panel Q&A hits KV-Cache.
+fn anthropic_messages(model: &str, messages: &[Message]) -> Vec<Value> {
+    let min_chars = cache_min_tokens(model).saturating_mul(2);
+    let cache_first = messages.len() >= 2
+        && messages[0].role == "user"
+        && messages[0].content.chars().count() >= min_chars;
+    messages
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            if idx == 0 && cache_first {
+                json!({
+                    "role": m.role,
+                    "content": [{ "type": "text", "text": m.content, "cache_control": { "type": "ephemeral" } }]
+                })
+            } else {
+                json!({ "role": m.role, "content": m.content })
+            }
+        })
+        .collect()
 }
 
 /// OpenAI and DeepSeek report usage in a stream only when asked; other gateways may reject the field.
@@ -642,10 +677,34 @@ pub async fn chat_with_images(
     json_mode: bool,
     thinking_mode: &str,
     cancel: &AtomicBool,
+    on_delta: impl FnMut(&str),
+) -> Result<String> {
+    chat_with_images_ext(p, images, system, messages, max_tokens, json_mode, thinking_mode, cancel, on_delta, |_| {}, |_, _| {}).await
+}
+
+pub async fn chat_with_images_ext(
+    p: &Provider,
+    images: &[String],
+    system: &str,
+    messages: &[Message],
+    max_tokens: u32,
+    json_mode: bool,
+    thinking_mode: &str,
+    cancel: &AtomicBool,
     mut on_delta: impl FnMut(&str),
+    mut on_think: impl FnMut(&str),
+    mut on_cache_stats: impl FnMut(u64, u64),
 ) -> Result<String> {
     if p.protocol == "chatgpt-siwc" || p.id == "chatgpt" {
-        let mut last_err = match chat_chatgpt_siwc(p, images, system, messages, thinking_mode, cancel, &mut on_delta).await {
+        let mut emitted = false;
+        let mut last_err = match chat_chatgpt_siwc(p, images, system, messages, thinking_mode, cancel, &mut |piece: &str| {
+            if !piece.is_empty() {
+                emitted = true;
+            }
+            on_delta(piece);
+        })
+        .await
+        {
             Ok(out) => return Ok(out),
             Err(err) => err,
         };
@@ -656,17 +715,24 @@ pub async fn chat_with_images(
                 || msg.contains("does not exist")
                 || msg.contains("not available")
         };
-        if is_unsupported(&last_err) {
+        if !emitted && is_unsupported(&last_err) {
             for &cand in crate::settings::CHATGPT_FALLBACK_MODELS {
                 if cand.eq_ignore_ascii_case(p.model.trim()) {
                     continue;
                 }
                 let mut fallback = p.clone();
                 fallback.model = cand.into();
-                match chat_chatgpt_siwc(&fallback, images, system, messages, thinking_mode, cancel, &mut on_delta).await {
+                match chat_chatgpt_siwc(&fallback, images, system, messages, thinking_mode, cancel, &mut |piece: &str| {
+                    if !piece.is_empty() {
+                        emitted = true;
+                    }
+                    on_delta(piece);
+                })
+                .await
+                {
                     Ok(out) => return Ok(out),
                     Err(err) => {
-                        let keep_trying = is_unsupported(&err);
+                        let keep_trying = !emitted && is_unsupported(&err);
                         last_err = err;
                         if !keep_trying {
                             break;
@@ -710,10 +776,7 @@ pub async fn chat_with_images(
         let res = loop {
             tries += 1;
             let req = if anthropic {
-                let msgs: Vec<Value> = messages
-                    .iter()
-                    .map(|m| json!({"role": m.role, "content": m.content}))
-                    .collect();
+                let msgs = anthropic_messages(&p.model, messages);
                 let mut body = json!({
                     "model": p.model,
                     "max_tokens": budget,
@@ -884,8 +947,9 @@ pub async fn chat_with_images(
                 };
                 usage.absorb(&v);
                 let piece = if anthropic {
-                    if v["delta"]["thinking"].is_string() {
+                    if let Some(th) = v["delta"]["thinking"].as_str().filter(|x| !x.is_empty()) {
                         thought = true;
+                        on_think(th);
                     }
                     if v["delta"]["stop_reason"].as_str() == Some("max_tokens") {
                         cut = true;
@@ -911,12 +975,13 @@ pub async fn chat_with_images(
                         return Err(anyhow!("模型服务出错：{e}"));
                     }
                     let d = &v["choices"][0]["delta"];
-                    if d["reasoning_content"]
+                    if let Some(rc) = d["reasoning_content"]
                         .as_str()
-                        .is_some_and(|x| !x.is_empty())
-                        || d["reasoning"].as_str().is_some_and(|x| !x.is_empty())
+                        .or_else(|| d["reasoning"].as_str())
+                        .filter(|x| !x.is_empty())
                     {
                         thought = true;
+                        on_think(rc);
                     }
                     if matches!(v["choices"][0]["finish_reason"].as_str(), Some("length" | "max_tokens")) {
                         cut = true;
@@ -965,6 +1030,7 @@ pub async fn chat_with_images(
         if is_hosted_index_translate(p) {
             ensure_complete_translation(cut)?;
         }
+        let streamed_any = !full.trim().is_empty();
         let outcome = match stream_err {
             Some(err) => Err(err),
             None => finish(full, thought || think.saw, cut),
@@ -972,10 +1038,15 @@ pub async fn chat_with_images(
         if let Some(line) = usage.line(&p.model) {
             eprintln!("{line}");
         }
+        let prompt_total = usage.input + usage.cache_read + usage.cache_write;
+        if prompt_total > 0 {
+            on_cache_stats(usage.cache_read, prompt_total);
+        }
         match outcome {
             Ok(out) => return Ok(out),
             Err(err)
                 if attempt < 2
+                    && !streamed_any
                     && !cancel.load(Ordering::Relaxed)
                     && is_reasoning_exhausted_error(&err.to_string()) =>
             {
@@ -1102,6 +1173,32 @@ mod reply_tests {
 #[cfg(test)]
 mod cache_tests {
     use super::*;
+    #[test]
+    fn anthropic_leading_context_cache_breakpoint() {
+        let long_doc = "中".repeat(2500);
+        let msgs = vec![
+            Message { role: "user".into(), content: long_doc.clone() },
+            Message { role: "assistant".into(), content: "ok".into() },
+            Message { role: "user".into(), content: "为何".into() },
+        ];
+        let out = anthropic_messages("claude-sonnet-4-5", &msgs);
+        assert_eq!(out[0]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(out[1]["content"], "ok");
+        assert_eq!(out[2]["content"], "为何");
+    }
+
+    #[test]
+    fn key_cache_updates_on_set_key() {
+        set_no_keychain(true);
+        KEY_CACHE.write().insert("unit-cache-test".into(), Some("old".into()));
+        assert_eq!(get_key("unit-cache-test"), None); // skip_keychain returns None before cache
+        set_key("unit-cache-test", "fresh-token").unwrap();
+        assert_eq!(get_key("unit-cache-test").as_deref(), Some("fresh-token"));
+        set_key("unit-cache-test", "").unwrap();
+        assert_eq!(KEY_CACHE.read().get("unit-cache-test").cloned().flatten(), None);
+        set_no_keychain(false);
+    }
+
     #[test]
     fn anthropic_stream_usage() {
         let mut u = Usage::default();

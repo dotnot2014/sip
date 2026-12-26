@@ -564,16 +564,120 @@ sipApi.logoutSocialCookie = async (platform) => {
   }
   return { ok: true, clearedCookies: 2, config: { ...socialCfgState } };
 };
+const mockFollowing = [
+  {
+    title: "设计工作室 Studio",
+    handle: "@studio_demo",
+    url: "https://www.pinterest.com/studio_demo/feed.rss",
+    avatar: "https://i.pinimg.com/140x140_RS/demo.jpg",
+    followers: "12.5K",
+    pinCount: 320,
+    kind: "user" as const,
+  },
+];
 const mockBoards = [
-  { title: "山间木屋", url: "https://www.pinterest.com/sipdemo/cabin.rss" },
-  { title: "山间森林", url: "https://www.pinterest.com/sipdemo/forest.rss" },
-  { title: "现代设计", url: "https://www.pinterest.com/sipdemo/design.rss" },
+  { title: "山间木屋", url: "https://www.pinterest.com/sipdemo/cabin.rss", kind: "board" as const },
+  { title: "山间森林", url: "https://www.pinterest.com/sipdemo/forest.rss", kind: "board" as const },
+  { title: "现代设计", url: "https://www.pinterest.com/sipdemo/design.rss", kind: "board" as const },
 ];
 let pinterestSignedIn = false;
 let listRequests = 0;
 sipApi.pinterestBoards = async () => {
   if (!pinterestSignedIn || ++listRequests === 2) throw new Error("unavailable");
-  return { account: "sipdemo", boards: mockBoards, hidden: true, partial: false };
+  return { account: "sipdemo", following: mockFollowing, boards: mockBoards, hidden: true, partial: false };
+};
+sipApi.pinterestSearch = async (query, kind, bookmark) => {
+  const q = query.trim().replace(/^@/, "");
+  if (kind === "users") {
+    return {
+      kind: "users",
+      query: q,
+      bookmark: bookmark ? null : "users_p2",
+      pins: [],
+      boards: [],
+      users: bookmark
+        ? [
+            {
+              username: "more_creator",
+              fullName: "More Creator",
+              handle: "@more_creator",
+              feedUrl: "https://www.pinterest.com/more_creator/feed.rss",
+              followers: "3.2K",
+              pinCount: 88,
+              boardCount: 5,
+            },
+          ]
+        : [
+            {
+              username: "500px",
+              fullName: "500px 精选摄影",
+              handle: "@500px",
+              feedUrl: "https://www.pinterest.com/500px/feed.rss",
+              followers: "120K",
+              pinCount: 4500,
+              boardCount: 24,
+              previews: ["https://i.pinimg.com/192x/u1.jpg", "https://i.pinimg.com/192x/u2.jpg"],
+            },
+          ],
+    };
+  }
+  if (kind === "boards") {
+    return {
+      kind: "boards",
+      query: q,
+      bookmark: null,
+      pins: [],
+      users: [],
+      boards: [
+        {
+          title: `${q} 建筑灵感`,
+          description: "精选建筑与空间摄影画板",
+          feedUrl: "https://www.pinterest.com/arch_demo/inspo.rss",
+          pinCount: 240,
+          ownerName: "Arch Demo",
+          ownerHandle: "@arch_demo",
+        },
+      ],
+    };
+  }
+  return {
+    kind: "pins",
+    query: q,
+    bookmark: bookmark ? null : "pins_p2",
+    users: [],
+    boards: [],
+    pins: bookmark
+      ? [
+          {
+            id: "pin_more_1",
+            title: `${q} 续页图片`,
+            image: "https://i.pinimg.com/736x/more1.jpg",
+            link: "https://www.pinterest.com/pin/pin_more_1/",
+            authorName: "Studio",
+            authorHandle: "@studio_demo",
+            authorUrl: "https://www.pinterest.com/studio_demo/feed.rss",
+          },
+        ]
+      : [
+          {
+            id: "pin_1",
+            title: `${q} 极简构图`,
+            image: "https://i.pinimg.com/736x/p1.jpg",
+            link: "https://www.pinterest.com/pin/pin_1/",
+            authorName: "500px",
+            authorHandle: "@500px",
+            authorUrl: "https://www.pinterest.com/500px/feed.rss",
+          },
+          {
+            id: "pin_2",
+            title: `${q} 光影空间`,
+            image: "https://i.pinimg.com/736x/p2.jpg",
+            link: "https://www.pinterest.com/pin/pin_2/",
+            boardTitle: "Architecture",
+            boardUrl: "https://www.pinterest.com/contemporist/architecture.rss",
+          },
+        ],
+  };
 };
 sipApi.pinterestSession = async () => ({
   supported: true, hasSession: pinterestSignedIn, windowOpen: false, loadFailed: false,

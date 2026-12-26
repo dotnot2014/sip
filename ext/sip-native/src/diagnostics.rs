@@ -7,6 +7,7 @@
 use crate::book_webdav;
 use crate::capabilities;
 use crate::mcp_server;
+use crate::rearview::{RearviewEntry, RearviewLedger, RearviewStats, Receipt, Waypoint};
 use crate::state::SipState;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,10 @@ pub struct DiagnosticsReport {
     pub asset_count: usize,
     pub checks: Vec<DiagnosticCheck>,
     pub markdown: String,
+    #[serde(default)]
+    pub rearview_stats: RearviewStats,
+    #[serde(default)]
+    pub rearview_recent: Vec<RearviewEntry>,
 }
 
 pub fn verify_embedded_asset_manifest() -> Result<AssetManifest, String> {
@@ -291,6 +296,23 @@ pub fn run_diagnostics(state: &SipState) -> DiagnosticsReport {
     checks.push(proxy_check);
 
     let ok = checks.iter().all(|c| c.status != "error");
+    state.rearview.record(
+        &[Waypoint::Diagnostics, Waypoint::Db],
+        if ok { Receipt::Ok } else { Receipt::Fail },
+    );
+    let rearview_stats = state.rearview.stats();
+    let rearview_recent = state.rearview.recent(10);
+    checks.push(DiagnosticCheck {
+        id: "rearview".into(),
+        label: "本地足迹账本（Rearview）".into(),
+        status: "ok".into(),
+        code: None,
+        summary: format!(
+            "共 {} 条 · ✓ {} · ! {} · ? {}",
+            rearview_stats.total, rearview_stats.ok, rearview_stats.fail, rearview_stats.unknown
+        ),
+        detail: "仅记录封闭词表路点与分钟级 UTC 时间，无隐私正文，无自动上传通道。".into(),
+    });
     let mut report = DiagnosticsReport {
         ok,
         generated_at: Utc::now().to_rfc3339(),
@@ -300,6 +322,8 @@ pub fn run_diagnostics(state: &SipState) -> DiagnosticsReport {
         asset_count,
         checks,
         markdown: String::new(),
+        rearview_stats,
+        rearview_recent,
     };
     report.markdown = format_diagnostics_markdown(&report);
     report
@@ -331,6 +355,14 @@ pub fn format_diagnostics_markdown(report: &DiagnosticsReport) -> String {
             "- {icon} **{}**{code_suffix}：{} — {}\n",
             c.label, c.summary, c.detail
         ));
+    }
+    if !report.rearview_recent.is_empty() {
+        out.push_str("\n## 最近本地足迹（Rearview · 封闭词表）\n\n```text\n");
+        for entry in &report.rearview_recent {
+            out.push_str(&RearviewLedger::format_line(entry));
+            out.push('\n');
+        }
+        out.push_str("```\n");
     }
     out
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * [INPUT]: 离线读取 Cargo 依赖的平台范围。scans src/components/** and src/components/SettingsView.tsx on disk
- * [OUTPUT]: 核对导读分句依赖不受平台限制。exits 0 when all Sip design & engineering invariants pass, or exits 1 with exact file:line violations
+ * [INPUT]: 离线读取 Cargo 依赖的平台范围、nsh.json 与各端应用图标 PNG。scans src/components/** and src/components/SettingsView.tsx on disk
+ * [OUTPUT]: 核对导读分句依赖不受平台限制、跨平台应用图标按平台分离且留白符合 HIG/桌面规范。exits 0 when all Sip design & engineering invariants pass, or exits 1 with exact file:line violations
  * [POS]: Automated CI/pre-release guard script inspired by makecindy/cindy's engineering-guards & check-settings-search
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const COMPONENTS_DIR = path.join(ROOT, "src", "components");
@@ -136,10 +137,155 @@ for (const file of walkTsx(COMPONENTS_DIR)) {
   }
 }
 
+// 5. Cross-platform app icon sizing guard (PM-006)
+{
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+  };
+  const inspectRgbaPng = (filePath) => {
+    const buf = fs.readFileSync(filePath);
+    if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) {
+      throw new Error("invalid PNG signature");
+    }
+    let width = 0;
+    let height = 0;
+    let bitDepth = 0;
+    let colorType = 0;
+    let interlace = 0;
+    const idats = [];
+    let offset = 8;
+    while (offset + 8 <= buf.length) {
+      const len = buf.readUInt32BE(offset);
+      const type = buf.toString("ascii", offset + 4, offset + 8);
+      const start = offset + 8;
+      const end = start + len;
+      if (end + 4 > buf.length) throw new Error("truncated PNG chunk");
+      if (type === "IHDR") {
+        width = buf.readUInt32BE(start);
+        height = buf.readUInt32BE(start + 4);
+        bitDepth = buf[start + 8];
+        colorType = buf[start + 9];
+        interlace = buf[start + 12];
+      } else if (type === "IDAT") {
+        idats.push(buf.subarray(start, end));
+      } else if (type === "IEND") {
+        break;
+      }
+      offset = end + 4;
+    }
+    if (bitDepth !== 8 || colorType !== 6 || interlace !== 0) {
+      throw new Error(`expected 8-bit non-interlaced RGBA PNG, got bitDepth=${bitDepth} colorType=${colorType} interlace=${interlace}`);
+    }
+    const bpp = 4;
+    const stride = width * bpp;
+    const inflated = zlib.inflateSync(Buffer.concat(idats));
+    if (inflated.length < height * (stride + 1)) {
+      throw new Error("truncated PNG image data");
+    }
+    const pixels = Buffer.alloc(height * stride);
+    for (let y = 0; y < height; y++) {
+      const filter = inflated[y * (stride + 1)];
+      const srcOff = y * (stride + 1) + 1;
+      const dstOff = y * stride;
+      const prevOff = (y - 1) * stride;
+      for (let x = 0; x < stride; x++) {
+        const raw = inflated[srcOff + x];
+        const left = x >= bpp ? pixels[dstOff + x - bpp] : 0;
+        const up = y > 0 ? pixels[prevOff + x] : 0;
+        const upLeft = y > 0 && x >= bpp ? pixels[prevOff + x - bpp] : 0;
+        let val;
+        if (filter === 0) val = raw;
+        else if (filter === 1) val = (raw + left) & 0xff;
+        else if (filter === 2) val = (raw + up) & 0xff;
+        else if (filter === 3) val = (raw + ((left + up) >> 1)) & 0xff;
+        else if (filter === 4) val = (raw + paeth(left, up, upLeft)) & 0xff;
+        else throw new Error(`unsupported PNG filter ${filter}`);
+        pixels[dstOff + x] = val;
+      }
+    }
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+      const row = y * stride;
+      for (let x = 0; x < width; x++) {
+        if (pixels[row + x * bpp + 3] > 200) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    const cornerAlpha = pixels[3];
+    const wRatio = maxX >= minX ? (maxX - minX + 1) / width : 0;
+    const hRatio = maxY >= minY ? (maxY - minY + 1) / height : 0;
+    return { width, height, cornerAlpha, wRatio, hRatio, minX, minY, maxX, maxY };
+  };
+
+  const nshPath = path.join(ROOT, "nsh.json");
+  const nsh = JSON.parse(fs.readFileSync(nshPath, "utf8"));
+  const icon = nsh.icon;
+  if (!icon || typeof icon !== "object" || Array.isArray(icon)) {
+    errors.push(`[app-icon] ${rel(nshPath)}: icon must be a per-platform object with macos/windows/linux keys (see PM-006)`);
+  } else {
+    for (const plat of ["macos", "windows", "linux"]) {
+      if (typeof icon[plat] !== "string" || !icon[plat]) {
+        errors.push(`[app-icon] ${rel(nshPath)}: missing string path for icon.${plat}`);
+      }
+    }
+    if (typeof icon.macos === "string" && icon.windows === icon.macos) {
+      errors.push(`[app-icon] ${rel(nshPath)}: icon.windows must not reuse macOS padded icon (${icon.macos})`);
+    }
+    if (typeof icon.macos === "string" && icon.linux === icon.macos) {
+      errors.push(`[app-icon] ${rel(nshPath)}: icon.linux must not reuse macOS padded icon (${icon.macos})`);
+    }
+    for (const plat of ["macos", "windows", "linux"]) {
+      const iconRel = icon[plat];
+      if (typeof iconRel !== "string" || !iconRel) continue;
+      const iconAbs = path.join(ROOT, iconRel);
+      if (!fs.existsSync(iconAbs)) {
+        errors.push(`[app-icon] ${rel(nshPath)}: icon.${plat} file not found: ${iconRel}`);
+        continue;
+      }
+      try {
+        const info = inspectRgbaPng(iconAbs);
+        if (info.width !== 1024 || info.height !== 1024) {
+          errors.push(`[app-icon] ${iconRel} (icon.${plat}): expected 1024x1024 PNG, got ${info.width}x${info.height}`);
+          continue;
+        }
+        const pct = `${(info.wRatio * 100).toFixed(1)}%x${(info.hRatio * 100).toFixed(1)}%`;
+        if (plat === "macos") {
+          if (info.wRatio < 0.78 || info.wRatio > 0.84 || info.hRatio < 0.78 || info.hRatio > 0.84) {
+            errors.push(`[app-icon] ${iconRel} (icon.macos): expected 824/1024 HIG padded bounds (78%-84%), got ${pct}`);
+          }
+        } else {
+          if (info.wRatio < 0.95 || info.hRatio < 0.95) {
+            errors.push(`[app-icon] ${iconRel} (icon.${plat}): expected full-bleed bounds (>=95%), got ${pct}`);
+          }
+          if (info.cornerAlpha !== 0) {
+            errors.push(`[app-icon] ${iconRel} (icon.${plat}): expected transparent outer corner (0,0) for squircle silhouette, got alpha=${info.cornerAlpha}`);
+          }
+        }
+      } catch (err) {
+        errors.push(`[app-icon] ${iconRel} (icon.${plat}): ${err.message}`);
+      }
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error(`Sip engineering guard failed with ${errors.length} violation(s):`);
   for (const err of errors) console.error(`  - ${err}`);
   process.exit(1);
 }
 
-console.log(`✓ Sip engineering guards passed (${walkTsx(COMPONENTS_DIR).length} component files + SettingsView search index + SipSettings Rust/TS parity + shared passage dependencies verified)`);
+console.log(`✓ Sip engineering guards passed (${walkTsx(COMPONENTS_DIR).length} component files + SettingsView search index + SipSettings Rust/TS parity + shared passage dependencies + cross-platform app icons verified)`);

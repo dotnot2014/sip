@@ -1,5 +1,5 @@
 //! [INPUT]: user question text, executed tool names, and historical assistant message content
-//! [OUTPUT]: detect_structured_ui_intent (0..=2 primitives, zero prompt tokens for casual chat), build_structured_ui_prompt (compact LORS specs), and compact_sip_ui_for_context (prevents schema bleed in history)
+//! [OUTPUT]: 旧划线出题口令不触发复习卡。图片回执仅保留占位，排除路径与生图参数。detect_structured_ui_intent (0..=2 primitives, zero prompt tokens for casual chat), build_structured_ui_prompt (compact LORS specs), and compact_sip_ui_for_context (prevents schema bleed in history)
 //! [POS]: Intent-gated structured UI prompt router for Sip Learning Assistant (never injected into guided::StudyTurn paths)
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -8,7 +8,7 @@
 /// so zero extra prompt tokens are spent and Anti-Over-Carding stays strictly enforced.
 pub fn detect_structured_ui_intent(question: &str, tool_names: &[&str]) -> Vec<&'static str> {
     let q = question.trim().to_lowercase();
-    if q.is_empty() {
+    if q.is_empty() || matches!(q.trim_end_matches(['!', '！', '.', '。', '?', '？']), "quiz me" | "test me") {
         return Vec::new();
     }
 
@@ -42,7 +42,7 @@ pub fn detect_structured_ui_intent(question: &str, tool_names: &[&str]) -> Vec<&
 
     // 1. Recall: quizzes, flashcards, active testing
     if [
-        "考考我", "出题", "自测", "测验", "闪卡", "抽认卡", "复习题", "练习题", "检验理解",
+        "出题", "自测", "测验", "闪卡", "抽认卡", "复习题", "练习题", "检验理解",
         "quiz", "flashcard", "test me", "check my understanding",
     ]
     .iter()
@@ -181,7 +181,8 @@ pub fn compact_sip_ui_for_context(content: &str) -> String {
                 let len = trimmed.chars().take_while(|c| *c == ch).count();
                 let header = trimmed[len..].trim();
                 let lower = header.to_ascii_lowercase();
-                if lower.starts_with("sip-ui")
+                if lower == "sip-image"
+                    || lower.starts_with("sip-ui")
                     || lower.starts_with("sip-digest")
                     || lower.starts_with("sip-compare")
                     || lower.starts_with("sip-sequence")
@@ -212,6 +213,11 @@ pub fn compact_sip_ui_for_context(content: &str) -> String {
                 if !out.is_empty() {
                     out.push('\n');
                 }
+                if kind.eq_ignore_ascii_case("sip-image") {
+                    out.push_str("（已生成图片）");
+                    in_sip_ui = false;
+                    continue;
+                }
                 out.push_str(&format!(
                     "（曾展示结构化卡片：{label}，共 {} 项）",
                     items.max(1)
@@ -235,6 +241,13 @@ pub fn compact_sip_ui_for_context(content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_commands_do_not_request_cards() {
+        for text in ["考考我", "拿划线考考我", "Quiz me!", "Test me"] {
+            assert!(detect_structured_ui_intent(text, &[]).is_empty());
+        }
+    }
 
     #[test]
     fn golden_eval_20_negative_samples_zero_false_positives() {
@@ -272,7 +285,7 @@ mod tests {
     #[test]
     fn golden_eval_20_positive_samples_route_precisely() {
         let cases: &[(&str, &[&str], &str)] = &[
-            ("帮我考考我刚才读的这一章", &[], "recall"),
+            ("根据这章的重点出题", &[], "recall"),
             ("出几道自测题检验理解", &[], "recall"),
             ("生成 3 张主动回忆闪卡", &[], "recall"),
             ("quiz me on this chapter", &[], "recall"),

@@ -14,6 +14,7 @@ import {
   moveQuickPrompt,
   QUICK_PROMPT_SCOPES,
   readQuickPrompts,
+  refreshQuickPromptsFromBackend,
   resetQuickPrompts,
   upsertQuickPrompt,
   type QuickPromptItem,
@@ -57,6 +58,8 @@ export function SettingsQuickPrompts() {
   const saving = signal(false);
   const resetting = signal(false);
   const confirmDeleteId = signal<string | null>(null);
+
+  void refreshQuickPromptsFromBackend();
 
   const allItems = computed(() => readQuickPrompts());
   const userCategories = computed(() => listQuickPromptCategories(allItems()));

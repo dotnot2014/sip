@@ -4,6 +4,7 @@
 [POS]: 在真实 Chromium 读安装后的图标。临时用户目录与本机扩展隔离。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
+from argparse import ArgumentParser
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 import os
 
 from playwright.sync_api import expect, sync_playwright
+from e2e_harness import install_fast_screenshot_patch
 from reading_e2e import fixture_server, set_settings
 
 
@@ -38,27 +40,30 @@ def check_visibility(page, worker, base, fixture, evidence):
     page.goto(fixture.origin + "/article")
     page.bring_to_front()
 
-    def open_popup():
+    def open_popup(max_height=380):
+        page.bring_to_front()
         popup.goto(base + "/popup.html")
         expect(popup.locator(".site-host")).to_have_text("127.0.0.1")
-        expect(popup.locator("details[open]")).to_have_count(0)
         for action in ("bilingual", "companion", "spotlight", "clip"):
             expect(popup.locator("#btn-" + action)).to_be_in_viewport()
-        expect(popup.locator("#tog-pill")).not_to_be_visible()
-        assert popup.evaluate("document.body.scrollHeight") <= 400
+        expect(popup.locator("#btn-read-page")).to_have_count(0)
+        expect(popup.locator("details")).to_have_count(0)
+        assert popup.evaluate("document.body.scrollHeight") <= max_height
         popup.locator(".wrap").screenshot(path=evidence / "popup-collapsed.png")
-        popup.locator("#web-tools summary").click()
 
     def open_hide_options():
         handle.click()
         expect(page.locator("[data-hide=page]")).not_to_be_visible()
         page.locator("#sip-ext-floating-pill-host summary").click()
 
-    toggle = popup.locator("#tog-pill")
+    options_page = page.context.new_page()
+    options_page.goto(base + "/options.html#learning")
+    toggle = options_page.locator("[data-toggle='showFloatingPill']")
     handle = page.get_by_role("button", name="Sip 快捷菜单")
     open_popup()
     expect(toggle).not_to_be_checked()
     expect(page.locator("#sip-ext-floating-pill-host")).to_have_count(0)
+    toggle.scroll_into_view_if_needed()
     expect(toggle).to_be_in_viewport()
     popup.screenshot(path=evidence / "popup-default.png")
     worker.evaluate("""() => {
@@ -66,10 +71,12 @@ def check_visibility(page, worker, base, fixture, evidence):
       chrome.storage.local.set = () => Promise.reject(new Error("synthetic write failure"));
     }""")
     toggle.click()
-    expect(popup.get_by_role("alert")).to_have_text("悬浮球设置未保存，请重试")
-    expect(toggle).not_to_be_checked()
+    expect(options_page.locator("#saveBadge")).to_contain_text("synthetic write failure")
+    expect(page.locator("#sip-ext-floating-pill-host")).to_have_count(0)
     expect(handle).to_have_count(0)
     worker.evaluate("() => { chrome.storage.local.set = globalThis.restoreTestStorageSet; }")
+    options_page.reload()
+    expect(toggle).not_to_be_checked()
     toggle.check()
     expect(handle).to_be_visible()
     assert page.locator("#sip-ext-floating-pill-host").evaluate("el => el.style.top") == "60%"
@@ -88,10 +95,10 @@ def check_visibility(page, worker, base, fixture, evidence):
     page.get_by_role("button", name="在此站隐藏悬浮球").click()
     expect(handle).to_have_count(0)
     expect(second).to_have_count(0)
-    open_popup()
-    expect(toggle).to_be_checked()
+    open_popup(max_height=420)
+    expect(popup.locator("#restore-pill")).to_be_visible()
     popup.screenshot(path=evidence / "popup-restore.png")
-    popup.get_by_role("button", name="在此站恢复").click()
+    popup.locator("#restore-pill").click()
     expect(handle).to_be_visible()
     expect(second).to_be_visible()
     open_hide_options()
@@ -106,7 +113,7 @@ def check_visibility(page, worker, base, fixture, evidence):
     hide_all.click()
     expect(handle).to_have_count(0)
     expect(second).to_have_count(0)
-    open_popup()
+    options_page.reload()
     expect(toggle).not_to_be_checked()
     toggle.check()
     expect(handle).to_be_visible()
@@ -116,17 +123,42 @@ def check_visibility(page, worker, base, fixture, evidence):
     saved = worker.evaluate("async () => (await chrome.storage.local.get('sip_ext_settings_v1')).sip_ext_settings_v1")
     assert saved["hiddenPillDomains"] == ["keep.example"] and saved["floatingPillTop"] == 60
     assert saved["showFloatingPill"] is False
-    popup.locator("#translation summary").click()
-    expect(toggle).not_to_be_visible()
+    open_popup()
+    sel_toolbar = popup.locator("[data-selmode=toolbar]")
+    expect(sel_toolbar).to_be_in_viewport()
+    sel_toolbar.click()
+    expect(sel_toolbar).to_have_class("active")
+    expect(popup.locator("#sel-mode-demo[data-mode=toolbar]")).to_be_visible()
+    popup.locator(".wrap").screenshot(path=evidence / "popup-sel-toolbar.png")
+    sel_saved = worker.evaluate("async () => (await chrome.storage.local.get('sip_ext_settings_v1')).sip_ext_settings_v1")
+    assert sel_saved["selectionActionMode"] == "toolbar"
+    popup.locator("[data-selmode=instant]").click()
+    expect(popup.locator("#sel-mode-demo[data-mode=instant]")).to_be_visible()
+    popup.locator(".wrap").screenshot(path=evidence / "popup-sel-instant.png")
+    sel_toolbar.click()
+    popup.locator("#btn-sel-quick").click()
+    expect(popup.locator("#sel-quick-panel")).to_be_visible()
+    popup.locator("[data-toolbar-item='search-sip']").click()
+    expect(popup.locator("#sel-mode-demo")).to_contain_text("搜 Sip")
+    tb_saved = worker.evaluate("async () => (await chrome.storage.local.get('sip_ext_settings_v1')).sip_ext_settings_v1")
+    assert "search-sip" in tb_saved["selectionToolbarItems"]
+    popup.locator("#btn-more-prefs").click()
+    expect(popup.locator("#more-prefs-panel")).to_be_visible()
+    expect(popup.locator("[data-vocab-style=tint]")).to_be_visible()
+    expect(popup.locator("#tog-web-highlights")).to_be_visible()
+    expect(popup.locator("#tog-show-pill")).to_be_visible()
+    popup.locator(".wrap").screenshot(path=evidence / "popup-more-prefs.png")
+    popup.locator("#btn-translate-quick").click()
+    expect(popup.locator("#more-prefs-panel")).to_have_count(0)
     expect(popup.locator("[data-persona=tech]")).to_be_visible()
     popup.locator("[data-engine=google]").click()
     expect(popup.locator("[data-persona=tech]")).not_to_be_visible()
     expect(popup.locator("[data-engine=google]")).to_be_visible()
-    popup.locator("#captions summary").click()
-    expect(popup.locator("#tog-merge")).to_be_visible()
-    popup.locator("#tog-yt").uncheck()
-    expect(popup.locator("#tog-merge")).not_to_be_visible()
-    expect(popup.locator("#tog-yt")).to_be_visible()
+    popup.locator("#tog-site-enabled").uncheck()
+    expect(popup.get_by_text("已在此网站停用 Sip")).to_be_visible()
+    popup.locator("#btn-enable-site").click()
+    expect(popup.locator("#btn-bilingual")).to_be_visible()
+    options_page.close()
     other.close()
     popup.close()
     print("PASS upgrade, failed writes and retry, opt-in, page/site/global hide, restore, persistence and cross-tab sync")
@@ -173,50 +205,61 @@ def check_pill(page, fixture, evidence):
 
 
 def run(extension, evidence):
+    install_fast_screenshot_patch()
     manifest = json.loads((extension / "manifest.json").read_text())
     evidence.mkdir(parents=True, exist_ok=True)
-    with fixture_server() as fixture, sync_playwright() as pw:
-        for scale in (1, 1.25, 1.5, 1.75, 2):
-            with TemporaryDirectory(prefix="sip-icons-") as profile:
-                context = pw.chromium.launch_persistent_context(
-                    profile, channel="chromium", headless=True, locale="zh-CN",
-                    viewport={"width": 880, "height": 660}, device_scale_factor=scale,
-                    ignore_default_args=["--disable-extensions"],
-                    args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}",
-                          f"--proxy-server={fixture.origin}", "--proxy-bypass-list=<-loopback>",
-                          "--disable-background-networking", "--disable-sync", "--no-first-run"],
-                )
-                context.set_default_timeout(7000)
-                page = context.pages[0]
-                try:
-                    worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
-                    set_settings(worker, fixture.origin)
-                    ext_id = urlsplit(worker.url).netloc
-                    meta = worker.evaluate("() => chrome.runtime.getManifest()")
-                    assert meta["version"] == manifest["version"]
-                    size = int(16 * scale)
-                    assert meta["action"]["default_icon"][str(size)] == f"icon/{size}.png"
-                    if scale == 1:
-                        page.goto(f"chrome://extensions/?id={ext_id}")
-                        detail = page.locator("extensions-detail-view")
-                        expect(detail).to_contain_text(manifest["name"])
-                        mark = detail.locator("img#icon")
-                        expect(mark).to_be_visible()
-                        assert mark.evaluate("el => el.naturalWidth") >= 24
-                        page.screenshot(path=evidence / "detail.png")
-                    check_popup(page, f"chrome-extension://{ext_id}", scale, evidence)
-                    if scale == 1:
-                        check_visibility(page, worker, f"chrome-extension://{ext_id}", fixture, evidence)
-                        set_settings(worker, fixture.origin)
-                        page.set_viewport_size({"width": 320, "height": 406})
-                        check_pill(page, fixture, evidence)
-                except Exception:
-                    page.screenshot(path=evidence / "failure.png")
-                    raise
-                finally:
-                    context.close()
+    with fixture_server() as fixture, TemporaryDirectory(prefix="sip-icons-") as profile, sync_playwright() as pw:
+        context = pw.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=True, locale="zh-CN",
+            viewport={"width": 880, "height": 660}, device_scale_factor=1,
+            ignore_default_args=["--disable-extensions"],
+            args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}",
+                  f"--proxy-server={fixture.origin}", "--proxy-bypass-list=<-loopback>",
+                  "--disable-background-networking", "--disable-sync", "--no-first-run"],
+        )
+        context.set_default_timeout(7000)
+        page = context.pages[0]
+        try:
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+            set_settings(worker, fixture.origin)
+            ext_id = urlsplit(worker.url).netloc
+            meta = worker.evaluate("() => chrome.runtime.getManifest()")
+            assert meta["version"] == manifest["version"]
+            for scale in (1, 1.25, 1.5, 1.75, 2):
+                size = int(16 * scale)
+                assert meta["action"]["default_icon"][str(size)] == f"icon/{size}.png"
+
+            page.goto(f"chrome://extensions/?id={ext_id}")
+            detail = page.locator("extensions-detail-view")
+            expect(detail).to_contain_text(manifest["name"])
+            mark = detail.locator("img#icon")
+            expect(mark).to_be_visible()
+            assert mark.evaluate("el => el.naturalWidth") >= 24
+            page.screenshot(path=evidence / "detail.png")
+
+            cdp = context.new_cdp_session(page)
+            for scale in (1, 1.25, 1.5, 1.75, 2):
+                cdp.send("Emulation.setDeviceMetricsOverride", {
+                    "width": 880, "height": 660, "deviceScaleFactor": scale, "mobile": False,
+                })
+                check_popup(page, f"chrome-extension://{ext_id}", scale, evidence)
+            cdp.send("Emulation.clearDeviceMetricsOverride")
+
+            check_visibility(page, worker, f"chrome-extension://{ext_id}", fixture, evidence)
+            set_settings(worker, fixture.origin)
+            page.set_viewport_size({"width": 320, "height": 406})
+            check_pill(page, fixture, evidence)
+        except Exception:
+            page.screenshot(path=evidence / "failure.png")
+            raise
+        finally:
+            context.close()
 
 
 if __name__ == "__main__":
-    folder = Path(__file__).resolve().parents[1] / ".output/chrome-mv3"
-    run(folder, Path(os.environ.get("SIP_EXT_EVIDENCE", folder.parent / "icon-evidence")))
+    default_ext = Path(__file__).resolve().parents[1] / ".output/chrome-mv3"
+    parser = ArgumentParser()
+    parser.add_argument("--extension", type=Path, default=default_ext)
+    parser.add_argument("--evidence", type=Path, default=os.environ.get("SIP_EXT_EVIDENCE", default_ext.parent / "icon-evidence"))
+    args = parser.parse_args()
+    run(args.extension.resolve(), Path(args.evidence).resolve())

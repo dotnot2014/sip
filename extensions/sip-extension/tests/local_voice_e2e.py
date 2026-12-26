@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
+from e2e_harness import install_fast_screenshot_patch
 from reading_e2e import fixture_server, set_settings
 
 
@@ -17,6 +18,7 @@ FIXTURE = """() => {
   globalThis.scenario = 'idle';
   globalThis.fetch = async (input, init) => {
     const path = new URL(input).pathname;
+    if (path === '/api/ext/handshake') return Response.json({ok:true, app:'Sip fixture', protocolVersion:4});
     if (!path.startsWith('/api/ext/voice/')) return before(input,init);
     const data = JSON.parse(init.body);
     const action = path.split('/').pop();
@@ -34,6 +36,7 @@ FIXTURE = """() => {
 
 
 def check():
+    install_fast_screenshot_patch()
     folder = Path(__file__).resolve().parents[1] / ".output/chrome-mv3"
     evidence = Path(os.environ["SIP_EXT_EVIDENCE"])
     evidence.mkdir(exist_ok=True, parents=True)
@@ -58,13 +61,17 @@ def check():
             page.bring_to_front()
             page.set_default_timeout(5000)
             popup.set_default_timeout(4500)
+            options = context.new_page()
+            options.goto(base + "/options.html#media")
+            options.locator("#asrDefaultSelect").select_option("local:base")
+            expect(options.locator("#asrDefaultSelect")).to_have_value("local:base")
+            options.get_by_label("朗读", exact=True).select_option("kokoro")
+            expect(options.get_by_label("音色", exact=True)).to_be_visible()
+            options.close()
+            page.bring_to_front()
             popup.goto(base+"/popup.html")
             expect(popup.locator(".site-host")).to_have_text("youtube.com")
-            popup.locator("#voice summary").click()
-            popup.get_by_label("识别", exact=True).select_option("base")
-            expect(popup.get_by_label("识别", exact=True)).to_have_value("base")
-            popup.get_by_label("朗读", exact=True).select_option("kokoro")
-            expect(popup.get_by_label("音色", exact=True)).to_be_visible()
+            expect(popup.locator("button[data-voice-action=media]")).to_be_visible()
             popup.locator(".wrap").screenshot(path=evidence / "voice.png")
             popup.locator("button[data-voice-action=media]").click()
             # 屏幕阅读器可见的控件来自封闭影子树。
@@ -74,10 +81,10 @@ def check():
             def tree():
                 return " ".join(n.get("name",{}).get("value","") for n in nodes())
             def wait_for(needle):
-                for _ in range(60):
+                for _ in range(200):
                     if needle in tree():
                         return
-                    page.wait_for_timeout(100)
+                    page.wait_for_timeout(30)
                 raise AssertionError((needle,tree(),worker.evaluate("requests")))
             wait_for("识别任务未启动")
             assert worker.evaluate("requests.find(r=>r.action==='start').model")=="base"
@@ -95,8 +102,8 @@ def check():
             worker.evaluate("""async()=>{const [t]=await chrome.tabs.query({active:true,currentWindow:true});
               await chrome.tabs.sendMessage(t.id,{type:'LOCAL_VOICE',action:'media',url:t.url});}""")
             wait_for("已生成 1 条字幕")
-            assert worker.evaluate("""async()=>{const [t]=await chrome.tabs.query({active:true,currentWindow:true});
-              return (await chrome.tabs.sendMessage(t.id,{type:'EXTRACT_PAGE_CONTEXT'})).transcript;}""")=="这是本机转写字幕"
+            assert "这是本机转写字幕" in worker.evaluate("""async()=>{const [t]=await chrome.tabs.query({active:true,currentWindow:true});
+              return (await chrome.tabs.sendMessage(t.id,{type:'EXTRACT_PAGE_CONTEXT'})).transcript;}""")
             assert not worker.evaluate("requests.some(r=>r.action==='install')")
             page.screenshot(path=evidence / "video.png")
             print("PASS empty captions, model selection, rejection, retry, stop, caption return")

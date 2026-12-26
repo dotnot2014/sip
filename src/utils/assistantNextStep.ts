@@ -15,12 +15,20 @@ export function assistantReplyPreview(input: string): string {
   return visibleReply(unwrapReply(visibleReply(input)));
 }
 
+const SIP_DIRECTIVE_TAGS = [
+  "[SIP_TOOL]",
+  "[SIP_NEXT]",
+  "[SIP_MEMORY_ADD]",
+  "[SIP_HEARTBEAT_ADD]",
+  "[SIP_USER_ADD]",
+] as const;
+
 // 标记可以被任意切片。保留正文里的 Markdown 链接，等下一片再判定行尾的前缀。
 function visibleReply(input: string): string {
   const text = input.split(/^[^\S\n]*\[SIP_(?:TOOL|NEXT|MEMORY_ADD|HEARTBEAT_ADD|USER_ADD)\](?!\()/im, 1)[0] ?? "";
   const start = text.lastIndexOf("\n") + 1;
   const tail = text.slice(start).trimStart().toUpperCase();
-  return tail && "[SIP_NEXT]".startsWith(tail) ? text.slice(0, start) : text;
+  return tail && SIP_DIRECTIVE_TAGS.some((tag) => tag.startsWith(tail)) ? text.slice(0, start) : text;
 }
 
 function unwrapReply(text: string): string {

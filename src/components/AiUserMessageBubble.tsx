@@ -1,18 +1,23 @@
 /**
- * [INPUT]: AssistantExcerpt 在助理引文内展开长划线。收起时通知会话定位当前问题。depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
- * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble with optional fontFamily sync)
+ * [INPUT]: AssistantExcerpt 在助理引文内展开长划线。收起时通知会话定位当前问题。depends on nsh primitives (cleanup, Clipboard, signal, Text, View), Lucide icons from ./Icons, SipTooltip, i18n t, notify, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
+ * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。用户提问正文与引文支持拖选复制，气泡下方预留固定高度 hover 操作栏（复制、填回输入框、重新发送，零布局抖动）。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble with optional fontFamily sync)
  * [POS]: Shared user-turn bubble reused by AssistantConversation, MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { signal, Text, View } from "nsh";
+import { cleanup, Clipboard, signal, Text, View } from "nsh";
+import { notify } from "../store/appStore";
+import { t } from "../utils/i18n";
 import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
+import { SipTooltip } from "./SipTooltip";
 import {
   BookOpen,
+  Check,
   ChevronDown,
   ChevronUp,
   Clapperboard,
   Code2,
   Compass,
+  Copy,
   Feather,
   GitBranch,
   GraduationCap,
@@ -20,7 +25,9 @@ import {
   ImageIcon,
   Layers,
   MessageSquare,
+  PenLine,
   Quote,
+  RotateCcw,
   Search,
 } from "./Icons";
 import { ARTICLE_PROMPTS, BOOK_PROMPTS, MEDIA_PROMPTS } from "./AiChatEmptyIntro";
@@ -133,13 +140,44 @@ export function AiUserMessageBubble(props: {
   sourceQuote?: () => string | null | undefined;
   fullSourceQuote?: boolean;
   onSourceFold?: () => void;
+  onSourceToggle?: () => void;
   canJumpSource?: () => boolean;
   onJumpSource?: () => void;
+  onReuse?: (content: string) => void;
+  onRetry?: (content: string) => void;
+  retryDisabled?: () => boolean;
   fontSize?: () => number;
   lineHeight?: () => number;
   fontFamily?: () => string;
 }) {
   const expanded = signal(false);
+  const hovered = signal(false);
+  const copied = signal(false);
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+  });
+
+  async function copyPrompt() {
+    const text = props.content();
+    if (!text) return;
+    try {
+      const status = await Clipboard.write({ text });
+      if (status === "failed") throw new Error("copy failed");
+      copied.set(true);
+      notify(t("common.copied"));
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = null;
+        copied.set(false);
+      }, 1800);
+    } catch {
+      notify(t("common.copyFailed"), "error");
+    }
+  }
 
   const preset = () => summarizeBuiltInPrompt(props.content());
   const longText = () => !preset() && isLongUserPrompt(props.content());
@@ -157,112 +195,179 @@ export function AiUserMessageBubble(props: {
 
   return (
     <View
-      testID="ai-user-bubble"
-      class={
-        isLit()
-          ? hasQuote()
-            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 gap-1.5"
-            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 max-w-[90%] gap-1.5"
-          : hasQuote()
-            ? "self-stretch rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
-            : "self-end rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 max-w-[90%] gap-1.5"
-      }
+      class={hasQuote() ? "self-stretch gap-1" : "self-end items-end max-w-[90%] gap-1"}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
     >
-      <If when={hasQuote()}>
-        <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
-          <StudyExcerptToggle excerpt={excerpt} testID="assistant-quote-expand" onFold={props.onSourceFold} />
-          <Text testID="ai-user-source-quote" style={props.fullSourceQuote ? textStyle() : undefined} class={props.fullSourceQuote
-            ? excerpt.collapsed() ? "line-clamp-4 text-[13px] leading-[20px] text-foreground/85"
-              : "text-[13px] leading-[20px] text-foreground/85"
-            : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
-            “{props.sourceQuote?.()}”
-          </Text>
-          <If when={Boolean(props.canJumpSource?.() && props.onJumpSource)}>
-            <View
-              onPress={() => props.onJumpSource?.()}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="self-start active:opacity-75"
-            >
-              <Text class="text-[11px] font-medium text-sip-accent">↩ 查看原文</Text>
+      <View
+        testID="ai-user-bubble"
+        class={
+          isLit()
+            ? hasQuote()
+              ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 gap-1.5"
+              : "rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 gap-1.5"
+            : hasQuote()
+              ? "self-stretch rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
+              : "rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
+        }
+      >
+        <If when={hasQuote()}>
+          <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
+            <StudyExcerptToggle excerpt={excerpt} testID="assistant-quote-expand" onFold={props.onSourceFold} onToggle={props.onSourceToggle} />
+            <View selectable>
+              <Text testID="ai-user-source-quote" style={props.fullSourceQuote ? textStyle() : undefined} class={props.fullSourceQuote
+                ? excerpt.collapsed() ? "line-clamp-4 text-[13px] leading-[20px] text-foreground/85"
+                  : "text-[13px] leading-[20px] text-foreground/85"
+                : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
+                “{props.sourceQuote?.()}”
+              </Text>
             </View>
-          </If>
-        </View>
-      </If>
-
-      <If
-        when={preset()}
-        else={
-          <View class="gap-1.5">
-            <Text
-              class={
-                longText() && !expanded()
-                  ? "text-foreground line-clamp-4"
-                  : "text-foreground"
-              }
-              style={textStyle()}
-            >
-              {props.content()}
-            </Text>
-            <If when={longText()}>
+            <If when={Boolean(props.canJumpSource?.() && props.onJumpSource)}>
               <View
+                onPress={() => props.onJumpSource?.()}
                 role="button"
-                onPress={() => expanded.set(!expanded())}
                 style={{ cursor: "pointer" }}
-                class="self-start flex-row items-center gap-1 rounded-md px-1.5 py-0.5 -ml-1 hover:bg-accent active:opacity-75"
+                class="self-start active:opacity-75"
               >
-                <Ico
-                  icon={expanded() ? ChevronUp : ChevronDown}
-                  size={12}
-                  class="text-muted-foreground"
-                />
-                <Text class="text-[11px] font-medium text-muted-foreground">
-                  {expanded() ? "收起" : "展开全部"}
-                </Text>
+                <Text class="text-[11px] font-medium text-sip-accent">↩ 查看原文</Text>
               </View>
             </If>
           </View>
-        }
-      >
-        {(info) => (
-          <View class="gap-1.5">
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
-                <Ico
-                  icon={info().icon}
-                  size={13}
-                  class="text-sip-accent shrink-0"
-                />
-                <Text class="text-[13px] font-medium leading-[19px] text-foreground line-clamp-1">
-                  {info().label}
-                </Text>
-              </View>
-              <View
-                role="button"
-                onPress={() => expanded.set(!expanded())}
-                style={{ cursor: "pointer" }}
-                class="flex-row items-center gap-0.5 rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75 shrink-0"
-              >
-                <Text class="text-[10.5px] text-muted-foreground">
-                  {expanded() ? "收起" : "提示词"}
-                </Text>
-                <Ico
-                  icon={expanded() ? ChevronUp : ChevronDown}
-                  size={11}
-                  class="text-muted-foreground"
-                />
-              </View>
-            </View>
-            <If when={expanded()}>
-              <View class="rounded-lg bg-background/70 border border-border/60 px-2.5 py-2">
-                <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
+        </If>
+
+        <If
+          when={preset()}
+          else={
+            <View class="gap-1.5">
+              <View selectable>
+                <Text
+                  class={
+                    longText() && !expanded()
+                      ? "text-foreground line-clamp-4"
+                      : "text-foreground"
+                  }
+                  style={textStyle()}
+                >
                   {props.content()}
                 </Text>
               </View>
-            </If>
+              <If when={longText()}>
+                <View
+                  role="button"
+                  onPress={() => expanded.set(!expanded())}
+                  style={{ cursor: "pointer" }}
+                  class="self-start flex-row items-center gap-1 rounded-md px-1.5 py-0.5 -ml-1 hover:bg-accent active:opacity-75"
+                >
+                  <Ico
+                    icon={expanded() ? ChevronUp : ChevronDown}
+                    size={12}
+                    class="text-muted-foreground"
+                  />
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {expanded() ? "收起" : "展开全部"}
+                  </Text>
+                </View>
+              </If>
+            </View>
+          }
+        >
+          {(info) => (
+            <View class="gap-1.5">
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+                  <Ico
+                    icon={info().icon}
+                    size={13}
+                    class="text-sip-accent shrink-0"
+                  />
+                  <Text class="text-[13px] font-medium leading-[19px] text-foreground line-clamp-1">
+                    {info().label}
+                  </Text>
+                </View>
+                <View
+                  role="button"
+                  onPress={() => expanded.set(!expanded())}
+                  style={{ cursor: "pointer" }}
+                  class="flex-row items-center gap-0.5 rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75 shrink-0"
+                >
+                  <Text class="text-[10.5px] text-muted-foreground">
+                    {expanded() ? "收起" : "提示词"}
+                  </Text>
+                  <Ico
+                    icon={expanded() ? ChevronUp : ChevronDown}
+                    size={11}
+                    class="text-muted-foreground"
+                  />
+                </View>
+              </View>
+              <If when={expanded()}>
+                <View selectable class="rounded-lg bg-background/70 border border-border/60 px-2.5 py-2">
+                  <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
+                    {props.content()}
+                  </Text>
+                </View>
+              </If>
+            </View>
+          )}
+        </If>
+      </View>
+
+      <View
+        testID="ai-user-actions"
+        class="self-end flex-row items-center gap-0.5 pr-1"
+        style={{ height: 22, opacity: hovered() || copied() ? 1 : 0 }}
+      >
+        <View
+          testID="ai-user-copy-btn"
+          role="button"
+          accessibilityLabel={copied() ? t("common.copied") : t("chat.copyPrompt")}
+          tooltip={<SipTooltip label={() => copied() ? t("common.copied") : t("chat.copyPrompt")} />}
+          onPress={() => void copyPrompt()}
+          style={{ width: 22, height: 22, cursor: "pointer" }}
+          class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+        >
+          <Ico
+            icon={copied() ? Check : Copy}
+            size={12}
+            class={copied() ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}
+          />
+        </View>
+        <If when={Boolean(props.onReuse)}>
+          <View
+            testID="ai-user-reuse-btn"
+            role="button"
+            accessibilityLabel={t("chat.reusePrompt")}
+            tooltip={<SipTooltip label={() => t("chat.reusePrompt")} />}
+            onPress={() => props.onReuse?.(props.content())}
+            style={{ width: 22, height: 22, cursor: "pointer" }}
+            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+          >
+            <Ico icon={PenLine} size={12} class="text-muted-foreground" />
           </View>
-        )}
-      </If>
+        </If>
+        <If when={Boolean(props.onRetry)}>
+          <View
+            testID="ai-user-retry-btn"
+            role="button"
+            accessibilityLabel={t("chat.retryPrompt")}
+            accessibilityState={{ disabled: Boolean(props.retryDisabled?.()) }}
+            tooltip={<SipTooltip label={() => t("chat.retryPrompt")} />}
+            onPress={() => {
+              if (props.retryDisabled?.()) return;
+              props.onRetry?.(props.content());
+            }}
+            style={{
+              width: 22,
+              height: 22,
+              cursor: props.retryDisabled?.() ? "not-allowed" : "pointer",
+              opacity: props.retryDisabled?.() ? 0.4 : 1,
+            }}
+            class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+          >
+            <Ico icon={RotateCcw} size={12} class="text-muted-foreground" />
+          </View>
+        </If>
+      </View>
     </View>
   );
 }

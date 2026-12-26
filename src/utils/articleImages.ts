@@ -1,6 +1,6 @@
 /**
  * [INPUT]: TextView 提供正文图片和链接。articleInk 校验字色。socialMeta 处理图片代理。wechatLinks 解包原文跳转。
- * [OUTPUT]: 正文和灯箱共用原图。原图按栏宽显示，保留加载中的点击区域。保留普通链接、装饰图片和缩图到原图的映射。
+ * [OUTPUT]: 压平过深的引用，保留正文顺序。正文和灯箱共用原图。原图按栏宽显示，保留加载中的点击区域。保留普通链接、装饰图片和缩图到原图的映射。
  * [POS]: RSS、剪藏、双语正文和助理 Markdown 共用的图片归一化与灯箱入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -418,7 +418,10 @@ export function prepareDocumentImages(
     return changed ? out : inlines;
   }
 
-  function mapBlocks(blocks: TextViewBlock[]): TextViewBlock[] {
+  // NSH 的原生参数最多嵌套 64 层。引用块与 children 数组各占一层。
+  // 给行内样式和划线留出空间，只在展示副本上展开过深的引用。
+  const maxQuoteDepth = 16;
+  function mapBlocks(blocks: TextViewBlock[], depth = 0): TextViewBlock[] {
     let changed = false;
     const nextBlocks: TextViewBlock[] = [];
 
@@ -466,8 +469,11 @@ export function prepareDocumentImages(
           break;
         }
         case "blockquote": {
-          const nextChildren = mapBlocks(block.children);
-          if (nextChildren !== block.children) {
+          const nextChildren = mapBlocks(block.children, depth + 1);
+          if (depth >= maxQuoteDepth) {
+            changed = true;
+            for (const child of nextChildren) nextBlocks.push(child);
+          } else if (nextChildren !== block.children) {
             changed = true;
             nextBlocks.push({ ...block, children: nextChildren });
           } else {
@@ -478,7 +484,7 @@ export function prepareDocumentImages(
         case "list": {
           let listChanged = false;
           const nextItems = block.items.map((item) => {
-            const nextChildren = mapBlocks(item.children);
+            const nextChildren = mapBlocks(item.children, depth + 2);
             if (nextChildren !== item.children) {
               listChanged = true;
               return { ...item, children: nextChildren };
@@ -495,7 +501,7 @@ export function prepareDocumentImages(
         }
         case "details": {
           const nextSummary = mapInlines(block.summary);
-          const nextChildren = mapBlocks(block.children);
+          const nextChildren = mapBlocks(block.children, depth + 1);
           if (nextSummary !== block.summary || nextChildren !== block.children) {
             changed = true;
             nextBlocks.push({ ...block, summary: nextSummary, children: nextChildren });
@@ -544,7 +550,7 @@ export function prepareDocumentImages(
           break;
         }
         case "custom": {
-          const nextChildren = block.children ? mapBlocks(block.children) : undefined;
+          const nextChildren = block.children ? mapBlocks(block.children, depth + 1) : undefined;
           const nextContent = block.content ? mapInlines(block.content) : undefined;
           if (nextChildren !== block.children || nextContent !== block.content) {
             changed = true;

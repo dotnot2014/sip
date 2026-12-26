@@ -1,6 +1,6 @@
 /**
  * [INPUT]: study 定义单集时间和章节。 (pure domain types matching ext/sip-native JSON serialization)
- * [OUTPUT]: 主动短聊引用可附原句和字幕起点。学习回顾和主动提醒开关独立。单篇导读、两段对读与练习追问分开传递。出处卡可携带已核对的前文和后文。练习材料含出处、题面、作答和已有译文。推荐保留原因编号和原始主题。主动建议和限时推荐带可定位的原句。区分网页剪藏与本地笔记。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
+ * [OUTPUT]: 声明会话摘要、搜索命中、记忆来源和版本。会话索引分开当前编号和历史标题。约定书库插件、传书、PDF 批注与术语类型。主动短聊引用可附原句和字幕起点。学习回顾和主动提醒开关独立。单篇导读、两段对读与练习追问分开传递。出处卡可携带已核对的前文和后文。练习材料含出处、题面、作答和已有译文。推荐保留原因编号和原始主题。主动建议和限时推荐带可定位的原句。区分网页剪藏与本地笔记。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
  * [POS]: Shared type contract between src/api/client.ts, src/store/appStore.ts, and all UI components
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -459,6 +459,73 @@ export interface SocialPreviewResult {
   articles: RssArticle[];
 }
 
+export interface PinterestSearchPin {
+  id: string;
+  title: string;
+  image: string;
+  width?: number | null;
+  height?: number | null;
+  link: string;
+  authorName?: string | null;
+  authorHandle?: string | null;
+  authorUrl?: string | null;
+  authorAvatar?: string | null;
+  boardTitle?: string | null;
+  boardUrl?: string | null;
+}
+
+export interface PinterestSearchUser {
+  username: string;
+  fullName: string;
+  handle: string;
+  feedUrl: string;
+  avatar?: string | null;
+  followers?: string | null;
+  pinCount?: number | null;
+  boardCount?: number | null;
+  previews?: string[];
+}
+
+export interface PinterestSearchBoard {
+  title: string;
+  description?: string | null;
+  feedUrl: string;
+  pinCount?: number | null;
+  cover?: string | null;
+  ownerName?: string | null;
+  ownerHandle?: string | null;
+  ownerAvatar?: string | null;
+  previews?: string[];
+}
+
+export interface PinterestSearchResult {
+  kind: "pins" | "users" | "boards";
+  query: string;
+  bookmark?: string | null;
+  pins: PinterestSearchPin[];
+  users: PinterestSearchUser[];
+  boards: PinterestSearchBoard[];
+}
+
+export interface PinterestImportItem {
+  title: string;
+  url: string;
+  handle?: string | null;
+  avatar?: string | null;
+  cover?: string | null;
+  followers?: string | null;
+  pinCount?: number | null;
+  kind?: "user" | "board";
+}
+
+export interface PinterestImportList {
+  account: string;
+  following?: PinterestImportItem[];
+  boards: PinterestImportItem[];
+  partial: boolean;
+  hidden: boolean;
+}
+
 export interface ClipSingleUrlResult {
   article: RssArticle;
   authorFeedUrl?: string | null;
@@ -779,6 +846,28 @@ export interface DiagnosticCheck {
   detail: string;
 }
 
+export interface RearviewEntry {
+  id: string;
+  ts: string;
+  chain: string;
+  receipt: string;
+}
+
+export interface RearviewStats {
+  total: number;
+  ok: number;
+  fail: number;
+  unknown: number;
+}
+
+export interface RearviewSnapshot {
+  ok: boolean;
+  count: number;
+  stats: RearviewStats;
+  snapshotText: string;
+  filePath: string;
+}
+
 export interface DiagnosticsReport {
   ok: boolean;
   generatedAt: string;
@@ -788,6 +877,8 @@ export interface DiagnosticsReport {
   assetCount: number;
   checks: DiagnosticCheck[];
   markdown: string;
+  rearviewStats?: RearviewStats;
+  rearviewRecent?: RearviewEntry[];
 }
 
 export interface PosterDraft {
@@ -1682,6 +1773,53 @@ export interface BookQuickPrompt {
   prompt: string;
 }
 
+export interface BookGlossaryEntry {
+  id: string;
+  en: string;
+  zh: string;
+  updatedAt?: number;
+}
+
+export type BookAnswerStyle = "concise" | "standard" | "deep" | "audit";
+
+export interface SmartAnnotationCandidate {
+  id: string;
+  type: "highlight" | "underline";
+  color: "yellow" | "green" | "blue" | "red";
+  category: string;
+  quote: string;
+  prefix?: string;
+  suffix?: string;
+  reason: string;
+  page?: number;
+  cfi?: string;
+}
+
+export type PdfToolMode = "select" | "region" | "ink" | "text" | "erase";
+
+export interface PdfInkStroke {
+  id: string;
+  page: number;
+  color: string;
+  width: number;
+  points: [number, number][];
+}
+
+export interface PdfTextBox {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  color: string;
+  fontSize: number;
+  text: string;
+}
+
+export interface PdfMarkupState {
+  strokes: PdfInkStroke[];
+  textBoxes: PdfTextBox[];
+}
+
 export interface CustomFontEntry {
   id: string;
   name: string;
@@ -1858,6 +1996,167 @@ export interface KindleConfig {
   user: string;
   paired: boolean;
   remoteDir: string;
+}
+
+export interface KindleSmtpConfig {
+  preset: "qq" | "163" | "gmail" | "outlook" | "custom" | string;
+  to: string;
+  from: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: "auto" | "tls" | "starttls" | string;
+  checkContent: boolean;
+}
+
+export interface KindleSmtpStatus {
+  config: KindleSmtpConfig;
+  hasPassword: boolean;
+}
+
+export interface KindleSmtpSendResult {
+  ok: boolean;
+  blockedByCheck?: boolean;
+  warnings?: string[];
+  fileName?: string;
+  to?: string;
+  latencyMs?: number;
+}
+
+export interface WeReadUploadAccount {
+  loggedIn: boolean;
+  vid: string;
+  name: string;
+}
+
+export interface WeReadUploadQrStart {
+  sessionId: string;
+  qrDataUrl: string;
+  expiresAt: number;
+}
+
+export interface WeReadUploadQrPoll {
+  status: "pending" | "ok" | "need_otp" | "otp_mismatch" | "expired" | "declined";
+  account?: WeReadUploadAccount;
+  error?: string;
+}
+
+export interface WeReadUploadTask {
+  taskId: string;
+  bookId: string;
+  fileName: string;
+  stage:
+    | "prepare"
+    | "upload"
+    | "process"
+    | "done"
+    | "error"
+    | "cancelled"
+    | "session_expired"
+    | "verification_required";
+  sent: number;
+  total: number;
+  attempt: number;
+  attempts: number;
+  remoteBookId?: string | null;
+  alreadyExisted: boolean;
+  error?: string | null;
+  cancelled: boolean;
+}
+
+export interface BookPluginManifest {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  homepage: string;
+  author: string;
+  license: string;
+  kind: string;
+  runtime: {
+    binaryName: string;
+    detectInPath: boolean;
+    githubRelease?: {
+      repo: string;
+      tag: string;
+      checksumsAsset?: string;
+      assets: Record<string, string>;
+      binaryPathInArchive?: string;
+    };
+  };
+  auth?: {
+    checkArgs: string[];
+    loginTerminalCommand?: string;
+    loginHint?: string;
+  };
+}
+
+export interface InstalledBookPlugin {
+  manifest: BookPluginManifest;
+  manifestUrl: string;
+  binaryPath: string;
+  binarySource: "managed" | "system" | "custom" | string;
+  installedVersion: string;
+  enabled: boolean;
+  installedAt: number;
+}
+
+export interface BookPluginPreview {
+  manifest: BookPluginManifest;
+  manifestUrl: string;
+  platform: string;
+  alreadyInstalled: boolean;
+  detectedPathBinary?: string | null;
+  release: {
+    ok: boolean;
+    repo?: string;
+    tag?: string;
+    assetName?: string;
+    assetUrl?: string;
+    assetSize?: number;
+    hasChecksumVerification?: boolean;
+    error?: string;
+  };
+}
+
+export interface BookPluginStatus {
+  ok: boolean;
+  loggedIn: boolean;
+  authRequired?: boolean;
+  binaryVersion?: string;
+  accountName?: string;
+  accountEmail?: string;
+  quotaUsed?: number | null;
+  quotaLimit?: number | null;
+  quotaRemaining?: number | null;
+  error?: string;
+}
+
+export interface OpdsCatalog {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  hasPassword?: boolean;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface ExternalBookCandidate {
+  id: string;
+  title: string;
+  authors: string[];
+  year: string;
+  language: string;
+  format: string;
+  size: string;
+  coverUrl: string;
+  publisher: string;
+  description: string;
+  downloadUrl: string;
+  sourceId: string;
+  sourceName: string;
+  sourceKind: "plugin" | "opds" | string;
 }
 
 export interface MacOsVoiceItem {
@@ -2307,14 +2606,31 @@ export interface AssistantPersonaOverride {
   customPrompt?: string;
   replyLength?: AssistantReplyLength | "";
   styleTraits?: AssistantStyleTraitId[];
+  providerId?: string;
+  model?: string;
+}
+
+export interface AssistantCustomPersona {
+  id: string;
+  name: string;
+  avatar: string;
+  templateId?: string;
+  tag: string;
+  customPrompt: string;
+  replyLength?: AssistantReplyLength;
+  styleTraits?: AssistantStyleTraitId[];
+  providerId?: string;
+  model?: string;
 }
 
 export interface AssistantConfig {
   onboarded: boolean;
   activePersonaId: string;
   personas: Record<string, AssistantPersonaOverride>;
+  customPersonas?: AssistantCustomPersona[];
   heartbeatEnabled: boolean;
   learningHistoryEnabled?: boolean;
+  crossSessionEnabled?: boolean;
   quietHoursStart: number;
   quietHoursEnd: number;
   dailyProactiveCap: number;
@@ -2333,6 +2649,9 @@ export interface AssistantActivePersona {
   avatar: string;
   tag: string;
   greeting: string;
+  templateId?: string;
+  providerId?: string;
+  model?: string;
 }
 
 export interface AssistantPracticeMaterial {
@@ -2423,6 +2742,22 @@ export interface AssistantResourceRef {
   sourceStartSec?: number | null;
 }
 
+export interface AssistantMemorySource {
+  kind: "past" | "recent" | "summary" | "learning" | "profile" | "rules" | "memory" | "library" | "picks" | "study" | "quote";
+  sessionId?: string;
+  messageId?: string;
+  at?: number;
+  links?: [string,string][];
+  version?: string;
+}
+export interface AssistantSessionHit {
+  sessionId: string;
+  messageId: string;
+  at: number;
+  question: string;
+  reply: string;
+}
+
 export interface AssistantMessage {
   id: string;
   role: "user" | "assistant";
@@ -2436,6 +2771,7 @@ export interface AssistantMessage {
   picks?: AssistantPickCard[];
   refs?: AssistantResourceRef[];
   toolCalls?: AssistantToolCall[];
+  memorySources?: AssistantMemorySource[];
   memoryDiff?: string | null;
   unread?: boolean;
 }
@@ -2477,10 +2813,17 @@ export interface AssistantNextStep {
   timestamp: number;
 }
 
+export interface AssistantSessions {
+  active: string;
+  others: { id: string; title: string; updated: number; summary?: string | null }[];
+}
+
 export interface AssistantStatePayload {
+  sessions?: AssistantSessions;
   config: AssistantConfig;
   activePersona: AssistantActivePersona;
   presets: AssistantPreset[];
+  templates?: AssistantPreset[];
   messages: AssistantMessage[];
   unreadCount: number;
   nextStep?: AssistantNextStep | null;
@@ -2492,6 +2835,7 @@ export interface AssistantDailyLog {
 }
 
 export interface AssistantMemoryFiles {
+  memoryVersion?: string;
   assistantMarkdown: string;
   userProfileMarkdown: string;
   memoryMarkdown: string;

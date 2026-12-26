@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (Text, View), Icons (Check, Ico), SipArt (SipSpinner), and SipTooltip
- * [OUTPUT]: exports SipButton enforcing universal 5-state interaction feedback (hover, active press, pointer cursor, 60fps SipSpinner loading lock, danger variant, inline done state, and optional custom SipTooltip) with zero layout jitter
+ * [OUTPUT]: 等待按阶段唤醒。仅显示秒数时逐秒刷新。exports SipButton enforcing universal 5-state interaction feedback (hover, active press, pointer cursor, 60fps SipSpinner loading lock, danger variant, inline done state, and optional custom SipTooltip) with zero layout jitter
  * [POS]: 设置、发现、阅读与媒体共用按钮。仅在进入加载期后计时和复位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -145,44 +145,43 @@ export function SipButton(props: SipButtonProps) {
   const timeoutMs = props.safetyTimeoutMs ?? SIP_BUTTON_STALL_TIMEOUT_MS;
 
   const loadingElapsedMs = signal(-1);
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let deferTimer: ReturnType<typeof setTimeout> | null = null;
-  let startedAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let startedAt: number | null = null;
 
   function stopTimer() {
-    if (deferTimer) {
-      clearTimeout(deferTimer);
-      deferTimer = null;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  function updateLoading() {
+    timer = null;
+    if (startedAt === null) return;
+    const elapsed = Math.max(0, Date.now() - startedAt);
+    loadingElapsedMs.set(elapsed);
+    const phase = classifyLoadingPhase(elapsed, slowMs, timeoutMs);
+    if (phase === "stalled") return;
+    let next = Infinity;
+    if (deferMs > elapsed) next = deferMs;
+    if (slowMs > elapsed) next = Math.min(next, slowMs);
+    if (timeoutMs > elapsed) next = Math.min(next, timeoutMs);
+    if (phase === "slow" && elapsed >= deferMs) {
+      next = Math.min(next, (Math.floor(elapsed / 1000) + 1) * 1000);
     }
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
+    if (Number.isFinite(next)) timer = setTimeout(updateLoading, next - elapsed);
+  }
+
+  function beginLoading() {
+    stopTimer();
+    startedAt = Date.now();
+    updateLoading();
   }
 
   effect(() => {
-    const busy = Boolean(props.loading?.());
-    if (busy) {
-      if (!timer && !deferTimer && (deferMs > 0 || slowMs > 0 || timeoutMs > 0)) {
-        startedAt = Date.now();
-        loadingElapsedMs.set(0);
-        if (deferMs > 0) {
-          deferTimer = setTimeout(() => {
-            deferTimer = null;
-            if (props.loading?.()) {
-              loadingElapsedMs.set(Math.max(deferMs, Date.now() - startedAt));
-            }
-          }, deferMs);
-        }
-        if (slowMs > 0 || timeoutMs > 0) {
-          timer = setInterval(() => {
-            loadingElapsedMs.set(Date.now() - startedAt);
-          }, 1000);
-        }
-      }
-    } else if (startedAt !== 0) {
+    if (props.loading?.()) {
+      if (startedAt === null) beginLoading();
+    } else if (startedAt !== null) {
       stopTimer();
-      startedAt = 0;
+      startedAt = null;
       loadingElapsedMs.set(-1);
     }
   });
@@ -247,8 +246,7 @@ export function SipButton(props: SipButtonProps) {
       onPress={() => {
         if (isDisabled()) return;
         if (isStalled()) {
-          startedAt = Date.now();
-          loadingElapsedMs.set(0);
+          beginLoading();
         }
         void props.onPress();
       }}

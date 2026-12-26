@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on effect and signal from "nsh"; pure helpers (markComposerTyping, isComposerTypingRecently, advanceRevealLength) have zero external dependencies
- * [OUTPUT]: exports markComposerTyping, isComposerTypingRecently, advanceRevealLength, and createStreamingReveal (adaptive CJK-aware streaming text pacer that throttles while typing)
+ * [INPUT]: depends on effect, reduceMotion and signal from "nsh"; pure helpers (markComposerTyping, isComposerTypingRecently, commonPrefixLength, advanceRevealLength) have zero external dependencies
+ * [OUTPUT]: 长回复分批追上最新文本，减少动态效果时直接显示。exports markComposerTyping, isComposerTypingRecently, commonPrefixLength, advanceRevealLength, and createStreamingReveal (adaptive CJK-aware streaming text pacer that preserves common prefixes on in-place rewrites/contractions and throttles while typing)
  * [POS]: Shared streaming reveal stabilizer consumed by AiArtifactMessage and AiUnifiedComposer across Article, Media, and Book AI chat panels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { effect, signal } from "nsh";
+import { effect, reduceMotion, signal } from "nsh";
 
 const BREAK_AFTER = /[\s.,;:!?)\]}>，。；：！？、）】」』》…—-]/;
 const WIDE_CHAR = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
@@ -53,6 +53,11 @@ export function advanceRevealLength(
   if (currentLen >= total) return total;
   const safeDt = Math.max(0, Math.min(250, dtMs));
   const step = Math.max(1, Math.round((Math.max(20, charsPerSec) * safeDt) / 1000));
+  return nextBoundary(currentLen, targetText, step);
+}
+
+function nextBoundary(currentLen: number, targetText: string, step: number): number {
+  const total = targetText.length;
   let next = Math.min(total, Math.max(0, currentLen) + step);
 
   if (next < total) {
@@ -72,10 +77,21 @@ export function advanceRevealLength(
   return next;
 }
 
+/** Returns the UTF-16 length of the shared leading prefix between `a` and `b`. */
+export function commonPrefixLength(a: string, b: string): number {
+  if (a.length <= b.length ? b.startsWith(a) : a.startsWith(b)) return Math.min(a.length, b.length);
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
 /**
  * Adaptive streaming reveal controller (inspired by Cindy's streamingReveal.ts).
  * - When `streaming()` is false, exposes `sourceText()` immediately with zero delay.
- * - While streaming, paces bursty network chunks smoothly at 55~720 chars/sec.
+ * - 追加的小分片立即显示。收到最后一个大分片后，最多再刷新四次。
+ * - On in-place rewrites or tail contractions sharing a leading prefix (e.g. URL rewriting
+ *   or directive stripping), preserves the revealed prefix instead of replaying from char 0.
  * - When user is actively typing in the composer, reduces emit cadence to ~50ms.
  */
 export function createStreamingReveal(
@@ -84,8 +100,9 @@ export function createStreamingReveal(
 ): { text: () => string; dispose: () => void } {
   const revealedSig = signal("");
   let targetRef = "";
+  let revealedText = "";
   let revealedLen = 0;
-  let lastTickAt = 0;
+  let framesLeft = 0;
   let lastEmitAt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -97,6 +114,13 @@ export function createStreamingReveal(
     }
   }
 
+  function emitRevealed(nextText: string) {
+    if (revealedText === nextText) return;
+    revealedText = nextText;
+    revealedLen = nextText.length;
+    revealedSig.set(nextText);
+  }
+
   function scheduleTick() {
     if (disposed || timer !== null) return;
     const delayMs = isComposerTypingRecently() ? 50 : 24;
@@ -106,7 +130,7 @@ export function createStreamingReveal(
       const now = Date.now();
       const target = targetRef;
       if (revealedLen >= target.length) {
-        if (revealedSig() !== target) revealedSig.set(target);
+        emitRevealed(target);
         return;
       }
       const typing = isComposerTypingRecently(now);
@@ -114,15 +138,14 @@ export function createStreamingReveal(
         scheduleTick();
         return;
       }
-      const dt = lastTickAt > 0 ? now - lastTickAt : delayMs;
-      lastTickAt = now;
+      // 连续追加也不延后已排定的帧。输入时减少刷新，给编辑器留出时间。
       const backlog = target.length - revealedLen;
-      const speed = Math.max(55, Math.min(720, backlog * 5.5));
-      const nextLen = advanceRevealLength(revealedLen, target, dt, speed);
+      const step = Math.ceil(backlog / Math.max(1, framesLeft));
+      framesLeft--;
+      const nextLen = nextBoundary(revealedLen, target, step);
       if (nextLen !== revealedLen) {
-        revealedLen = nextLen;
         lastEmitAt = now;
-        revealedSig.set(nextLen >= target.length ? target : target.slice(0, nextLen));
+        emitRevealed(nextLen >= target.length ? target : target.slice(0, nextLen));
       }
       if (revealedLen < target.length) {
         scheduleTick();
@@ -131,33 +154,37 @@ export function createStreamingReveal(
   }
 
   effect(() => {
+    if (disposed) return;
     const target = sourceText();
     const isLive = streaming();
     targetRef = target;
-    if (!isLive) {
+    if (!isLive || !target || reduceMotion()) {
       clearTimer();
-      revealedLen = target.length;
-      lastTickAt = 0;
-      if (revealedSig() !== target) revealedSig.set(target);
+      emitRevealed(target);
       return;
     }
-    if (target.length < revealedLen) {
-      revealedLen = 0;
-      lastTickAt = Date.now();
-      revealedSig.set("");
+    const shared = commonPrefixLength(revealedText, target);
+    if (!shared) {
+      // 首包和下一轮直接替换，避免空白帧。
+      clearTimer();
+      const first = target.length <= 32 ? target.length : nextBoundary(0, target, 9);
+      emitRevealed(target.slice(0, first));
+      lastEmitAt = Date.now();
+    } else if (shared < revealedLen) {
+      // 已显示的链接被重写或截短时，不重播前文，也不拆开表情。
+      const end = revealedLen + (isHighSurrogate(target.charCodeAt(revealedLen - 1)) ? 1 : 0);
+      emitRevealed(target.slice(0, end));
     }
-    if (revealedLen === 0 && target.length > 0 && target.length <= 24) {
-      revealedLen = target.length;
-      lastTickAt = Date.now();
-      lastEmitAt = lastTickAt;
-      revealedSig.set(target);
-      return;
-    }
-    if (revealedLen < target.length) {
-      if (lastTickAt === 0) lastTickAt = Date.now();
+    const backlog = target.length - revealedLen;
+    if (backlog <= 0) {
+      clearTimer();
+    } else if (backlog <= 12 && !isComposerTypingRecently()) {
+      clearTimer();
+      emitRevealed(target);
+      lastEmitAt = Date.now();
+    } else {
+      framesLeft = isComposerTypingRecently() ? 2 : Math.min(4, Math.ceil(backlog / 12));
       scheduleTick();
-    } else if (revealedSig() !== target) {
-      revealedSig.set(target);
     }
   });
 

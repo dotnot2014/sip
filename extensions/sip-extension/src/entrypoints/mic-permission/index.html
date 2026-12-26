@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+[INPUT]: 同目录的样式和授权脚本。
+[OUTPUT]: 提供独立的扩展麦克风授权窗口容器。
+[POS]: Chrome 侧栏无法直接弹出麦克风授权框时由后台拉起，授权后自动关闭并返回侧栏。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>开启语音输入 · Sip</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

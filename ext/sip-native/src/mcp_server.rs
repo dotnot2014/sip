@@ -140,6 +140,7 @@ pub fn start_mcp_server(state: Arc<SipState>) {
         state: Arc::clone(&state),
         tokens: tokens.clone(),
         legacy_token,
+        port: std::sync::atomic::AtomicU16::new(0),
     });
 
     let port_res = state.rt.block_on(async move {
@@ -154,6 +155,7 @@ pub fn start_mcp_server(state: Arc<SipState>) {
             Err(_) => TcpListener::bind("127.0.0.1:0").await?,
         };
         let port = listener.local_addr()?.port();
+        endpoint.port.store(port, std::sync::atomic::Ordering::Relaxed);
         tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -490,20 +492,6 @@ pub fn get_mcp_status_payload(state: &SipState) -> Value {
             "books": book_count,
         }
     })
-}
-
-fn allowed_cors_origin(origin: &str) -> &str {
-    let clean = origin.trim();
-    if clean.starts_with("chrome-extension://")
-        || clean.starts_with("moz-extension://")
-        || clean.starts_with("safari-web-extension://")
-        || clean.starts_with("http://127.0.0.1")
-        || clean.starts_with("http://localhost")
-    {
-        clean
-    } else {
-        "http://127.0.0.1"
-    }
 }
 
 fn query_param(target: &str, key: &str) -> Option<String> {

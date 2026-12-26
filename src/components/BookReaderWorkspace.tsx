@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 选文存储提供书内浮卡偏好与划线记忆色（resolveHighlightColor）。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
- * [OUTPUT]: 确认保存封面后刷新缓存。区分本地有声书、同步播放和朗读。页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
+ * [INPUT]: knowledge 按书查询划线，按编号判定撤销目标。选文存储提供书内浮卡偏好与划线记忆色（resolveHighlightColor）。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [OUTPUT]: 切换 PDF 圈选、手写、文字与擦除工具。按书保存批注。确认保存封面后刷新缓存。区分本地有声书、同步播放和朗读。页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { highlightsForSource, highlightById } from "../store/knowledge";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
@@ -37,6 +38,8 @@ import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
+  activeChatModel,
+  activeChatProviderId,
   deleteHighlightById,
   escapeDismissTick,
   highlights,
@@ -80,8 +83,12 @@ import type {
   BookAudioState,
   BookBookmark,
   BookChatSession,
+  BookGlossaryEntry,
   BookTocItem,
   MacOsVoiceItem,
+  PdfMarkupState,
+  PdfToolMode,
+  SmartAnnotationCandidate,
 } from "../types";
 import { isNonChineseText } from "../utils/bilingual";
 import {
@@ -113,6 +120,8 @@ import {
   Clock,
   Copy,
   Ellipsis,
+  Eye,
+  EyeOff,
   Feather,
   Headphones,
   Highlighter,
@@ -148,6 +157,9 @@ interface SelectionPayload {
   cfi: string;
   page: number;
   rect: { x: number; y: number; width: number; height: number };
+  regionRect?: { x: number; y: number; width: number; height: number };
+  imageDataUrl?: string;
+  imageBase64?: string;
 }
 
 interface TtsSentenceItem {
@@ -205,18 +217,63 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const pdfViewMode = signal<"original" | "split" | "reflow" | "translation">("original");
   const layoutModelBusy = signal(false);
   const exportingAnnotatedPdf = signal(false);
+  const bookGlossary = signal<BookGlossaryEntry[]>([]);
+  const smartCandidates = signal<SmartAnnotationCandidate[]>([]);
+  const smartAnnotBusy = signal(false);
+  const smartAnnotIntensity = signal<"concise" | "standard" | "detailed">("standard");
+  const pdfAnnotBarOpen = signal(false);
+  const pdfToolMode = signal<PdfToolMode>("select");
+  const pdfInkColor = signal("#D94B4B");
+  const pdfInkWidth = signal(3);
+  const pdfTextFontSize = signal(14);
+  const pdfMarkupHidden = signal(false);
+  const pdfMarkupCanUndo = signal(false);
+  const pdfMarkupCanRedo = signal(false);
   const highlightUndoStack = signal<Array<{ id: string; bookId: string }>>([]);
+
+  function pushPdfMarkupConfig(patch?: {
+    toolMode?: PdfToolMode;
+    color?: string;
+    strokeWidth?: number;
+    fontSize?: number;
+    hidden?: boolean;
+  }) {
+    if (patch?.toolMode) pdfToolMode.set(patch.toolMode);
+    if (patch?.color) pdfInkColor.set(patch.color);
+    if (patch?.strokeWidth != null) pdfInkWidth.set(patch.strokeWidth);
+    if (patch?.fontSize != null) pdfTextFontSize.set(patch.fontSize);
+    if (patch?.hidden != null) pdfMarkupHidden.set(patch.hidden);
+    postToCanvas({
+      type: "setPdfMarkupConfig",
+      toolMode: patch?.toolMode ?? pdfToolMode(),
+      color: patch?.color ?? pdfInkColor(),
+      strokeWidth: patch?.strokeWidth ?? pdfInkWidth(),
+      fontSize: patch?.fontSize ?? pdfTextFontSize(),
+      hidden: patch?.hidden ?? pdfMarkupHidden(),
+    });
+  }
+
+  function togglePdfAnnotBar() {
+    const next = !pdfAnnotBarOpen();
+    pdfAnnotBarOpen.set(next);
+    if (!next) {
+      pushPdfMarkupConfig({ toolMode: "select" });
+    } else if (pdfToolMode() === "select") {
+      // Open straight into direct marquee box-select so user never needs Alt!
+      pushPdfMarkupConfig({ toolMode: "region" });
+    }
+  }
   let undoingHighlight = false;
   const currentBookUndoStack = computed(() => {
     const bid = activeBookDetail()?.book?.id;
     if (!bid) return [];
-    const liveIds = new Set(highlights().map((h) => h.id));
-    return highlightUndoStack().filter((entry) => entry.bookId === bid && liveIds.has(entry.id));
+    return highlightUndoStack().filter((entry) => entry.bookId === bid && highlightById(entry.id) !== undefined);
   });
   effect(() => {
-    const liveIds = new Set(highlights().map((h) => h.id));
+    // 空栈时也要订阅列表，首次划线后仍会清理已删除项。
+    highlights();
     highlightUndoStack.update((stack) => {
-      const pruned = stack.filter((entry) => liveIds.has(entry.id));
+      const pruned = stack.filter((entry) => highlightById(entry.id) !== undefined);
       return pruned.length === stack.length ? stack : pruned;
     });
   });
@@ -381,7 +438,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const activeHighlightItem = computed(() => {
     const ah = activeHighlight();
     if (!ah) return null;
-    return highlights().find((h) => h.id === ah.id) ?? null;
+    return highlightById(ah.id) ?? null;
   });
   function clearActiveHighlight() {
     activeHighlight.set(null);
@@ -440,8 +497,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   }
 
   function bookHighlightPayloads(bookId: string) {
-    return highlights()
-      .filter((h) => h.sourceKind === "book" && h.sourceId === bookId)
+    return highlightsForSource(bookId)
+      .filter((h) => h.sourceKind === "book")
       .map((h) => {
         let locationCfi = "";
         let locationPage = 0;
@@ -561,6 +618,13 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     toc.set([]);
     isPdf.set(false);
     pdfViewMode.set("original");
+    bookGlossary.set([]);
+    smartCandidates.set([]);
+    pdfAnnotBarOpen.set(false);
+    pdfToolMode.set("select");
+    pdfMarkupHidden.set(false);
+    pdfMarkupCanUndo.set(false);
+    pdfMarkupCanRedo.set(false);
     openedBookId = d.book.id;
     activeSessionMeta = {
       id: d.book.id,
@@ -815,6 +879,29 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         }
       }
       // Prepare default AI context: defer expensive full-PDF extraction until AI tab is open
+      smartCandidates.set([]);
+      if (msg.isPdf && b) {
+        void sipApi
+          .getBookGlossary(b.id)
+          .then((res) => {
+            if (book()?.id !== b.id) return;
+            const entries = Array.isArray(res.entries) ? res.entries : [];
+            bookGlossary.set(entries);
+            postToCanvas({ type: "setPdfGlossary", entries });
+          })
+          .catch(() => {});
+        void sipApi
+          .getBookPdfMarkup(b.id)
+          .then((res) => {
+            if (book()?.id !== b.id) return;
+            postToCanvas({
+              type: "loadPdfMarkup",
+              strokes: res.strokes ?? [],
+              textBoxes: res.textBoxes ?? [],
+            });
+          })
+          .catch(() => {});
+      }
       const mode = msg.isPdf && inspectorVisible() && inspectorTab() === "ai" ? "pdfFull" : "page";
       postToCanvas({ type: "extractAiContext", mode });
       return;
@@ -902,10 +989,13 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       if (!blocks.length) return;
       const b = book();
       const force = Boolean(msg.force);
+      const glossary = Array.isArray(msg.glossary)
+        ? (msg.glossary as Array<{ en: string; zh: string }>)
+        : bookGlossary().map(({ en, zh }) => ({ en, zh }));
       void sipApi
         .translateBilingualParagraphs(
           blocks.map((x) => x.text),
-          { force, title: b?.title, author: b?.author }
+          { force, title: b?.title, author: b?.author, glossary }
         )
         .then((res) => {
           const items = blocks.map((blk, idx) => ({
@@ -921,6 +1011,71 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
           });
           notify(`PDF 段落翻译失败：${String(e)}`, "error");
         });
+      return;
+    }
+    if (type === "pdfGlossarySave") {
+      const b = book();
+      if (!b) return;
+      const entries = Array.isArray(msg.entries) ? (msg.entries as BookGlossaryEntry[]) : [];
+      void sipApi
+        .saveBookGlossary(b.id, entries)
+        .then((res) => {
+          if (book()?.id === b.id) bookGlossary.set(res.entries || []);
+        })
+        .catch((e) => notify(`保存术语表失败：${String(e)}`, "error"));
+      return;
+    }
+    if (type === "savePdfTableCsv") {
+      const filename = String(msg.filename || "sip-table.csv");
+      const csv = String(msg.csv || "");
+      void sipApi
+        .savePdfTableCsv(filename, csv)
+        .then((res) => notifyFileSaved(`已导出表格 CSV：${res.path}`, res.path))
+        .catch((e) => notify(`导出表格 CSV 失败：${String(e)}`, "error"));
+      return;
+    }
+    if (type === "pdfFormulaAsk") {
+      const page = Number(msg.page || currentPage());
+      const tex = String(msg.text || "").trim();
+      if (!tex) return;
+      aiContext.set({
+        kind: "selection",
+        label: `公式推导 · 第 ${page} 页`,
+        text: `请结合本页上下文，逐项解释以下数学公式的物理/直觉含义、每个符号的作用以及关键假设：\n\n$$${tex}$$`,
+        sourceChars: tex.length,
+        cfi: `pdf-page:${page}`,
+        page,
+      });
+      inspectorTab.set("ai");
+      inspectorVisible.set(true);
+      notify("已将公式附加到 AI 伴读，可直接提问或点击「精读 / 剖析」");
+      return;
+    }
+    if (type === "pdfSmartCandidateClick") {
+      inspectorTab.set("notes");
+      inspectorVisible.set(true);
+      return;
+    }
+    if (type === "pdfMarkupSave") {
+      const b = book();
+      if (!b) return;
+      const state: PdfMarkupState = {
+        strokes: Array.isArray(msg.strokes) ? (msg.strokes as PdfMarkupState["strokes"]) : [],
+        textBoxes: Array.isArray(msg.textBoxes) ? (msg.textBoxes as PdfMarkupState["textBoxes"]) : [],
+      };
+      void sipApi.saveBookPdfMarkup(b.id, state).catch((e) => {
+        notify(`保存 PDF 涂画/文字批注失败：${String(e)}`, "error");
+      });
+      return;
+    }
+    if (type === "pdfMarkupMeta") {
+      pdfMarkupCanUndo.set(Boolean(msg.canUndo));
+      pdfMarkupCanRedo.set(Boolean(msg.canRedo));
+      return;
+    }
+    if (type === "pdfToolModeChanged") {
+      const next = (msg.mode as PdfToolMode) || "select";
+      pdfToolMode.set(next);
       return;
     }
     if (type === "openExternalUrl") {
@@ -954,11 +1109,17 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       const cfi = String(msg.cfi || `pdf-page:${page}`);
       const label = String(msg.label || `[图表区域 · 第 ${page} 页]`);
       const surrounding = String(msg.surrounding || "");
+      const imageDataUrl = typeof msg.imageDataUrl === "string" ? msg.imageDataUrl : "";
+      const imageBase64 = typeof msg.imageBase64 === "string" ? msg.imageBase64 : "";
+      const regionRect = msg.regionRect as SelectionPayload["regionRect"] | undefined;
       const sel: SelectionPayload = {
         text: label,
         sentence: surrounding || label,
         cfi,
         page,
+        regionRect,
+        imageDataUrl: imageDataUrl || undefined,
+        imageBase64: imageBase64 || undefined,
         rect: (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 120, height: 60 },
       };
       selection.set(sel);
@@ -982,6 +1143,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
           sourceChars: surrounding.length,
           cfi,
           page,
+          imageDataUrl: imageDataUrl || undefined,
+          imageBase64: imageBase64 || undefined,
         });
       }
       return;
@@ -1160,7 +1323,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     if (type === "highlightClick") {
       armTapZoneSuppression();
       const id = String(msg.id || "").trim();
-      const hit = id ? highlights().find((h) => h.id === id) : undefined;
+      const hit = id ? highlightById(id) : undefined;
       if (!hit) {
         inspectorTab.set("notes");
         inspectorVisible.set(true);
@@ -1313,7 +1476,9 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
   const matchedBookHighlight = computed(() => {
     if (!selection() || !book()) return null;
-    return findOverlappingHighlight(selectedPassage(), highlights());
+    const passage = selectedPassage();
+    const id = passage.quote.sourceId;
+    return findOverlappingHighlight(passage, id ? highlightsForSource(id) : highlights());
   });
 
   function selectedPassage(){
@@ -1332,9 +1497,125 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   function askAboutSelection(){
     const sel=selection();
     if(!sel)return;
-    aiContext.set({kind:"selection",label:"选文 · 第 "+sel.page+" 页",text:sel.text,
-      sourceChars:sel.text.length,cfi:sel.cfi,page:sel.page});
+    aiContext.set({
+      kind:"selection",
+      label: sel.imageDataUrl ? `图表区域 · 第 ${sel.page} 页` : "选文 · 第 "+sel.page+" 页",
+      text:sel.text,
+      sourceChars:sel.text.length,
+      cfi:sel.cfi,
+      page:sel.page,
+      imageDataUrl: sel.imageDataUrl,
+      imageBase64: sel.imageBase64,
+    });
     inspectorTab.set("ai");inspectorVisible.set(true);clearSelection();
+  }
+
+  function syncSmartCandidatesToCanvas(next: SmartAnnotationCandidate[]) {
+    smartCandidates.set(next);
+    if (isPdf()) {
+      postToCanvas({ type: "setPdfSmartCandidates", candidates: next });
+    }
+  }
+
+  async function runSmartAnnotations() {
+    const b = book();
+    if (!b || smartAnnotBusy()) return;
+    smartAnnotBusy.set(true);
+    try {
+      let contextText = aiContext()?.text?.trim() ?? "";
+      if (contextText.length < 40) {
+        contextText = await new Promise<string>((resolve) => {
+          pendingChapterResolver = resolve;
+          postToCanvas({ type: "extractAiContext", mode: "page" });
+          setTimeout(() => {
+            if (pendingChapterResolver === resolve) {
+              pendingChapterResolver = null;
+              resolve(aiContext()?.text || "");
+            }
+          }, 2500);
+        });
+      }
+      const res = await sipApi.generateBookSmartAnnotations({
+        bookId: b.id,
+        page: currentPage(),
+        contextText,
+        intensity: smartAnnotIntensity(),
+        providerId: activeChatProviderId() || undefined,
+        model: activeChatModel() || undefined,
+      });
+      if (book()?.id !== b.id) return;
+      const list = Array.isArray(res.candidates) ? res.candidates : [];
+      syncSmartCandidatesToCanvas(list);
+      notify(list.length > 0 ? `已生成 ${list.length} 条待审核标重点候选` : "当前页未发现新的可标注重点");
+    } catch (e) {
+      notify(`AI 预读标重点失败：${String(e)}`, "error");
+    } finally {
+      smartAnnotBusy.set(false);
+    }
+  }
+
+  async function acceptSmartCandidate(cand: SmartAnnotationCandidate) {
+    const b = book();
+    if (!b) return;
+    const colorMap: Record<SmartAnnotationCandidate["color"], "amber" | "emerald" | "sky" | "rose"> = {
+      yellow: "amber",
+      green: "emerald",
+      blue: "sky",
+      red: "rose",
+    };
+    const colorId = colorMap[cand.color] || "amber";
+    const style = cand.type === "underline" ? "underline" : "marker";
+    const pg = cand.page || currentPage();
+    const cfi = cand.cfi || `pdf-page:${pg}`;
+    const noteText = `[AI 标重点 · ${cand.category}] ${cand.reason}`.trim();
+    const saved = await saveHighlight({
+      sourceKind: "book",
+      sourceId: b.id,
+      sourceTitle: b.title,
+      sourceAuthor: b.author || "",
+      sourceUrl: `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(cfi)}&page=${pg}`,
+      quoteOrig: cand.quote,
+      timeLabel: `第 ${pg} 页 · ${cand.category}`,
+      note: noteText,
+      color: encodeHighlightColor(colorId, style),
+    });
+    if (saved?.id) {
+      highlightUndoStack.update((s) => [
+        ...s.filter((entry) => entry.id !== saved.id!).slice(-99),
+        { id: saved.id!, bookId: b.id },
+      ]);
+      books.update((list) =>
+        list.map((x) => (x.id === b.id ? { ...x, highlightCount: x.highlightCount + 1 } : x))
+      );
+    }
+    syncSmartCandidatesToCanvas(smartCandidates().filter((item) => item.id !== cand.id));
+  }
+
+  async function acceptAllSmartCandidates() {
+    const list = [...smartCandidates()];
+    for (const c of list) {
+      await acceptSmartCandidate(c);
+    }
+    notify(`已全部采纳 ${list.length} 条标重点候选`);
+  }
+
+  async function exportBookNoteToFolder() {
+    const b = book();
+    if (!b) return;
+    try {
+      const picked = await sipApi.pickLocalFolder("选择导出或增量更新笔记的文件夹（如 Obsidian Vault）");
+      if (!picked?.path) return;
+      const safeName = (b.title || "Sip-Book").replace(/[\/\\:*?"<>|]/g, " ").trim().slice(0, 80) || "Sip-Book";
+      const sep = picked.path.includes("\\") ? "\\" : "/";
+      const targetPath = `${picked.path.replace(/[\/\\]+$/, "")}${sep}${safeName}.md`;
+      const res = await sipApi.exportBookNoteToFile(b.id, targetPath);
+      notifyFileSaved(
+        res.merged ? `已增量更新受管区块（外部笔记已保留）：${res.path}` : `已导出 Markdown 笔记：${res.path}`,
+        res.path
+      );
+    } catch (e) {
+      notify(`导出笔记到文件失败：${String(e)}`, "error");
+    }
   }
 
   // ── Read-Aloud TTS Transport Controller (delegated to shared sipTts) ───────
@@ -1493,6 +1774,27 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                       </Text>
                     </View>
                   ))}
+                </View>
+                <View
+                  testID="pdf-annot-toggle"
+                  onPress={togglePdfAnnotBar}
+                  role="button"
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{
+                    cursor: "pointer",
+                    backgroundColor: pdfAnnotBarOpen() ? "rgba(233,111,26,0.14)" : hudPillBg(),
+                    borderColor: pdfAnnotBarOpen() ? "rgba(233,111,26,0.45)" : activeTheme().border,
+                    ...sipColorTransition(120),
+                  }}
+                  class="flex-row items-center gap-1 rounded-lg border px-2.5 h-7"
+                >
+                  <Ico icon={PenLine} size={12.5} class={pdfAnnotBarOpen() ? SIP_ACCENT.text : hudMutedClass()} />
+                  <Text
+                    class="text-[11px] font-semibold"
+                    style={{ color: pdfAnnotBarOpen() ? SIP_ACCENT.mark : hudMuted() }}
+                  >
+                    批注
+                  </Text>
                 </View>
               </If>
               {/* PDF Independent Zoom Controls (50% - 300%) */}
@@ -1822,6 +2124,186 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
           />
         </If>
 
+        {/* Dedicated Zero-Modifier PDF Annotation Bar (Select / Region / Ink / Text / Erase) */}
+        <If when={hudVisible() && isPdf() && pdfAnnotBarOpen()}>
+          <View
+            class="flex-row flex-wrap items-center justify-between gap-2 px-4 py-1.5 border-b"
+            style={{
+              backgroundColor: activeTheme().dark ? "rgba(28,30,31,0.96)" : "rgba(250,248,244,0.96)",
+              borderColor: activeTheme().border,
+            }}
+          >
+            <View class="flex-row flex-wrap items-center gap-2">
+              <View class="flex-row items-center rounded-lg border p-0.5" style={{ borderColor: activeTheme().border, backgroundColor: hudPillBg() }}>
+                {(
+                  [
+                    { id: "select", label: "选字" },
+                    { id: "region", label: "框选" },
+                    { id: "ink", label: "涂画" },
+                    { id: "text", label: "打字" },
+                    { id: "erase", label: "橡皮擦" },
+                  ] as const
+                ).map((tool) => (
+                  <View
+                    onPress={() => pushPdfMarkupConfig({ toolMode: tool.id })}
+                    role="button"
+                    activeStyle={sipPressStyle(false, 0.96)}
+                    style={{
+                      cursor: "pointer",
+                      backgroundColor: pdfToolMode() === tool.id ? hudPillActiveBg() : "transparent",
+                      ...sipColorTransition(120),
+                    }}
+                    class={
+                      pdfToolMode() === tool.id
+                        ? "px-2.5 py-0.5 rounded-md"
+                        : `px-2.5 py-0.5 rounded-md ${hudHoverClass()}`
+                    }
+                  >
+                    <Text
+                      class={pdfToolMode() === tool.id ? "text-[11.5px] font-semibold" : "text-[11.5px]"}
+                      style={{ color: pdfToolMode() === tool.id ? hudFg() : hudMuted() }}
+                    >
+                      {tool.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <If when={pdfToolMode() === "region"}>
+                <View
+                  onPress={() => postToCanvas({ type: "capturePdfFullPage", page: currentPage() })}
+                  role="button"
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", borderColor: activeTheme().border, backgroundColor: hudPillBg() }}
+                  class={`rounded-lg border px-2.5 py-1 ${hudHoverClass()}`}
+                >
+                  <Text class="text-[11px] font-medium" style={{ color: hudFg() }}>
+                    整页截图
+                  </Text>
+                </View>
+                <Text class="text-[11px]" style={{ color: hudMuted() }}>
+                  直接拖拽框选，无需按 Alt
+                </Text>
+              </If>
+
+              <If when={pdfToolMode() === "ink" || pdfToolMode() === "text"}>
+                <View class="flex-row items-center gap-1.5">
+                  {["#1D1D1D", "#D94B4B", "#2878C8", "#27845B"].map((hex) => (
+                    <View
+                      onPress={() => pushPdfMarkupConfig({ color: hex })}
+                      role="button"
+                      activeStyle={sipPressStyle(false, 0.9)}
+                      style={{
+                        cursor: "pointer",
+                        width: 16,
+                        height: 16,
+                        borderRadius: 99,
+                        backgroundColor: hex,
+                        borderWidth: 2,
+                        borderColor: pdfInkColor() === hex ? SIP_ACCENT.mark : "transparent",
+                      }}
+                    />
+                  ))}
+                </View>
+                <If
+                  when={pdfToolMode() === "ink"}
+                  else={
+                    <View class="flex-row items-center gap-1">
+                      {(
+                        [
+                          { val: 12, label: "小" },
+                          { val: 14, label: "中" },
+                          { val: 18, label: "大" },
+                        ] as const
+                      ).map((sz) => (
+                        <View
+                          onPress={() => pushPdfMarkupConfig({ fontSize: sz.val })}
+                          role="button"
+                          style={{
+                            cursor: "pointer",
+                            backgroundColor: pdfTextFontSize() === sz.val ? hudPillActiveBg() : "transparent",
+                          }}
+                          class={`rounded px-1.5 py-0.5 ${hudHoverClass()}`}
+                        >
+                          <Text class="text-[11px]" style={{ color: pdfTextFontSize() === sz.val ? hudFg() : hudMuted() }}>
+                            {sz.label}
+                          </Text>
+                        </View>
+                      ))}
+                      <Text class="text-[11px]" style={{ color: hudMuted() }}>点击页内空白打字</Text>
+                    </View>
+                  }
+                >
+                  <View class="flex-row items-center gap-1">
+                    {(
+                      [
+                        { val: 2, label: "细" },
+                        { val: 3, label: "中" },
+                        { val: 6, label: "粗" },
+                      ] as const
+                    ).map((sw) => (
+                      <View
+                        onPress={() => pushPdfMarkupConfig({ strokeWidth: sw.val })}
+                        role="button"
+                        style={{
+                          cursor: "pointer",
+                          backgroundColor: pdfInkWidth() === sw.val ? hudPillActiveBg() : "transparent",
+                        }}
+                        class={`rounded px-1.5 py-0.5 ${hudHoverClass()}`}
+                      >
+                        <Text class="text-[11px]" style={{ color: pdfInkWidth() === sw.val ? hudFg() : hudMuted() }}>
+                          {sw.label}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </If>
+              </If>
+            </View>
+
+            <View class="flex-row items-center gap-1">
+              <View
+                onPress={() => postToCanvas({ type: "pdfMarkupUndo" })}
+                role="button"
+                style={{ cursor: pdfMarkupCanUndo() ? "pointer" : "default", opacity: pdfMarkupCanUndo() ? 1 : 0.4 }}
+                class={`rounded-md px-2 py-1 ${hudHoverClass()}`}
+              >
+                <Text class="text-[11px]" style={{ color: hudFg() }}>撤销</Text>
+              </View>
+              <View
+                onPress={() => postToCanvas({ type: "pdfMarkupRedo" })}
+                role="button"
+                style={{ cursor: pdfMarkupCanRedo() ? "pointer" : "default", opacity: pdfMarkupCanRedo() ? 1 : 0.4 }}
+                class={`rounded-md px-2 py-1 ${hudHoverClass()}`}
+              >
+                <Text class="text-[11px]" style={{ color: hudFg() }}>重做</Text>
+              </View>
+              <View
+                onPress={() => pushPdfMarkupConfig({ hidden: !pdfMarkupHidden() })}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class={`flex-row items-center gap-1 rounded-md px-2 py-1 ${hudHoverClass()}`}
+              >
+                <Ico icon={pdfMarkupHidden() ? Eye : EyeOff} size={12.5} class={hudMutedClass()} />
+                <Text class="text-[11px]" style={{ color: hudMuted() }}>
+                  {pdfMarkupHidden() ? "显示" : "隐藏"}
+                </Text>
+              </View>
+              <View
+                onPress={() => {
+                  pdfAnnotBarOpen.set(false);
+                  pushPdfMarkupConfig({ toolMode: "select" });
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class={`rounded-md p-1 ${hudHoverClass()}`}
+              >
+                <Ico icon={X} size={13} class={hudMutedClass()} />
+              </View>
+            </View>
+          </View>
+        </If>
+
         {/* Native WKWebView Book Rendering Canvas */}
         <View class="flex-1 relative overflow-hidden" ref={r=>{canvas=r;}}
           onLayout={e => resizeCanvas(Math.round(e.bounds.size.width))}>
@@ -1902,23 +2384,99 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               <If
                 when={Boolean(inlinePopoverMode())}
                 else={
-                  <SelectionBar
-                    prefix="book"
-                    passage={selectedPassage}
-                    matchedHighlight={matchedBookHighlight}
-                    close={clearSelection}
-                    hold={(v) => held.set(v)}
-                    noteOpen={selectionNoteOpen}
-                    ask={askAboutSelection}
-                    read={() => {
-                      startReadAloud("selection");
-                      selection.set(null);
-                      held.set(false);
-                    }}
-                    onLookup={() => openSelectionPopover("lookup")}
-                    onTranslate={() => openSelectionPopover("translate")}
-                    canLookup={/[a-zA-Z]/.test(selection()?.text ?? "")}
-                  />
+                  <If
+                    when={Boolean(selection()?.imageDataUrl)}
+                    else={
+                      <SelectionBar
+                        prefix="book"
+                        passage={selectedPassage}
+                        matchedHighlight={matchedBookHighlight}
+                        close={clearSelection}
+                        hold={(v) => held.set(v)}
+                        noteOpen={selectionNoteOpen}
+                        ask={askAboutSelection}
+                        read={() => {
+                          startReadAloud("selection");
+                          selection.set(null);
+                          held.set(false);
+                        }}
+                        onLookup={() => openSelectionPopover("lookup")}
+                        onTranslate={() => openSelectionPopover("translate")}
+                        canLookup={/[a-zA-Z]/.test(selection()?.text ?? "")}
+                      />
+                    }
+                  >
+                    <View class="flex-row items-center gap-1 rounded-xl border border-border bg-card px-2 py-1.5 shadow-lg">
+                      <View
+                        onPress={askAboutSelection}
+                        role="button"
+                        activeStyle={sipPressStyle(false, 0.96)}
+                        style={{ cursor: "pointer", ...sipButtonTransition() }}
+                        class="flex-row items-center gap-1 rounded-lg bg-[#E96F1A]/12 px-2.5 py-1 hover:bg-[#E96F1A]/20"
+                      >
+                        <Ico icon={Feather} size={13} class={SIP_ACCENT.text} />
+                        <Text class="text-[12px] font-medium text-sip-accent">看图问 AI</Text>
+                      </View>
+                      <View
+                        onPress={() => {
+                          const url = selection()?.imageDataUrl || "";
+                          if (!url) return;
+                          void sipApi
+                            .savePoster(url)
+                            .then((saved) => notifyFileSaved(`已保存截图至 ${saved.filePath}`, saved.filePath))
+                            .catch((e) => notify(`保存截图失败：${String(e)}`, "error"));
+                          clearSelection();
+                        }}
+                        role="button"
+                        activeStyle={sipPressStyle(false, 0.96)}
+                        style={{ cursor: "pointer", ...sipButtonTransition() }}
+                        class="flex-row items-center gap-1 rounded-lg px-2 py-1 hover:bg-accent"
+                      >
+                        <Ico icon={ImageIcon} size={13} class="text-foreground" />
+                        <Text class="text-[12px] text-foreground">保存 PNG</Text>
+                      </View>
+                      <View
+                        onPress={() => {
+                          const sel = selection();
+                          if (sel) postToCanvas({ type: "openPdfPageLightbox", page: sel.page, rect: sel.regionRect });
+                          clearSelection();
+                        }}
+                        role="button"
+                        activeStyle={sipPressStyle(false, 0.96)}
+                        style={{ cursor: "pointer", ...sipButtonTransition() }}
+                        class="flex-row items-center gap-1 rounded-lg px-2 py-1 hover:bg-accent"
+                      >
+                        <Text class="text-[12px] text-foreground">灯箱放大</Text>
+                      </View>
+                      <View
+                        onPress={() => {
+                          const b = book();
+                          const sel = selection();
+                          if (b && sel) {
+                            void saveHighlight({
+                              sourceKind: "book",
+                              sourceId: b.id,
+                              sourceTitle: b.title,
+                              sourceAuthor: b.author || "",
+                              sourceUrl: `sip://book/${encodeURIComponent(b.id)}?cfi=${encodeURIComponent(sel.cfi)}&page=${sel.page}`,
+                              quoteOrig: sel.text,
+                              timeLabel: `第 ${sel.page} 页 · 图表区域`,
+                              note: "",
+                              color: encodeHighlightColor("amber", "marker"),
+                            }).then(() => notify("已保存图表区域批注"));
+                          }
+                          clearSelection();
+                        }}
+                        role="button"
+                        activeStyle={sipPressStyle(false, 0.96)}
+                        style={{ cursor: "pointer", ...sipButtonTransition() }}
+                        class="flex-row items-center gap-1 rounded-lg px-2 py-1 hover:bg-accent"
+                      >
+                        <Ico icon={Highlighter} size={13} class="text-foreground" />
+                        <Text class="text-[12px] text-foreground">区域批注</Text>
+                      </View>
+                    </View>
+                  </If>
                 }
               >
                 <If when={resolvedPopoverMode()}>
@@ -2216,7 +2774,44 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               >
                 <Text class="text-[12.5px] text-foreground">导出本书 Markdown 笔记</Text>
               </View>
+              <View
+                onPress={() => {
+                  overflowOpen.set(false);
+                  void exportBookNoteToFolder();
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="rounded-lg px-3 py-2 hover:bg-accent active:opacity-75"
+              >
+                <Text class="text-[12.5px] text-foreground">同步/导出 Markdown 到文件夹…</Text>
+              </View>
               <If when={isPdf()}>
+                <View
+                  onPress={() => {
+                    overflowOpen.set(false);
+                    inspectorTab.set("notes");
+                    inspectorVisible.set(true);
+                    void runSmartAnnotations();
+                  }}
+                  role="button"
+                  style={{ cursor: smartAnnotBusy() ? "default" : "pointer" }}
+                  class="rounded-lg px-3 py-2 hover:bg-accent active:opacity-75"
+                >
+                  <Text class="text-[12.5px] text-foreground">
+                    {smartAnnotBusy() ? "正在生成 AI 标重点候选…" : "AI 预读标重点（本页）"}
+                  </Text>
+                </View>
+                <View
+                  onPress={() => {
+                    overflowOpen.set(false);
+                    postToCanvas({ type: "openPdfPageLightbox", page: currentPage() });
+                  }}
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  class="rounded-lg px-3 py-2 hover:bg-accent active:opacity-75"
+                >
+                  <Text class="text-[12.5px] text-foreground">打开原页高清灯箱</Text>
+                </View>
                 <View
                   onPress={() => {
                     overflowOpen.set(false);
@@ -2468,6 +3063,18 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
           onJumpTo={jumpTo}
           onBookmarksChanged={(list) => bookmarks.set(list)}
           onChatsChanged={(list) => chats.set(list)}
+          smartCandidates={smartCandidates}
+          smartAnnotBusy={smartAnnotBusy}
+          smartAnnotIntensity={smartAnnotIntensity}
+          onSmartIntensityChange={(next) => smartAnnotIntensity.set(next)}
+          onRunSmartAnnotations={() => void runSmartAnnotations()}
+          onAcceptSmartCandidate={(c) => void acceptSmartCandidate(c)}
+          onDismissSmartCandidate={(id) =>
+            syncSmartCandidatesToCanvas(smartCandidates().filter((item) => item.id !== id))
+          }
+          onAcceptAllSmartCandidates={() => void acceptAllSmartCandidates()}
+          onClearSmartCandidates={() => syncSmartCandidatesToCanvas([])}
+          onExportBookNoteToFolder={() => void exportBookNoteToFolder()}
           onRequestVideoChapter={() =>
             new Promise<string>((resolve) => {
               const requestId = ++videoChapterId;

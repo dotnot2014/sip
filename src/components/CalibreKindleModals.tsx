@@ -15,7 +15,7 @@ import {
   openBookReader,
   reloadBooks,
 } from "../store/bookStore";
-import type { CalibreBookItem, KindleConfig, KindleSyncResult } from "../types";
+import type { CalibreBookItem, KindleConfig, KindleSmtpConfig, KindleSyncResult } from "../types";
 import {
   BookOpen,
   Check,
@@ -197,6 +197,7 @@ export function CalibreImportModal() {
 }
 
 export function KindleSendModal() {
+  const kindleTab = signal<"smtp" | "wifi">("smtp");
   const cfg = signal<KindleConfig>({
     mode: "koreader",
     host: "",
@@ -205,6 +206,58 @@ export function KindleSendModal() {
     paired: false,
     remoteDir: "/mnt/us/documents",
   });
+  const smtpCfg = signal<KindleSmtpConfig>({
+    preset: "qq",
+    to: "",
+    from: "",
+    smtpHost: "smtp.qq.com",
+    smtpPort: 465,
+    smtpSecurity: "auto",
+    checkContent: true,
+  });
+  const smtpPassword = signal("");
+  const smtpHasPassword = signal(false);
+  const smtpTesting = signal(false);
+  const smtpSending = signal(false);
+  const smtpWarnings = signal<string[]>([]);
+  const smtpMsg = signal<string | null>(null);
+  const smtpTone = signal<"ok" | "err">("ok");
+
+  const SMTP_PRESETS: Record<string, { label: string; host: string; port: number; security: "auto" | "tls" | "starttls" }> = {
+    qq: { label: "QQ 邮箱", host: "smtp.qq.com", port: 465, security: "tls" },
+    "163": { label: "163 邮箱", host: "smtp.163.com", port: 465, security: "tls" },
+    "126": { label: "126 邮箱", host: "smtp.126.com", port: 465, security: "tls" },
+    gmail: { label: "Gmail", host: "smtp.gmail.com", port: 587, security: "starttls" },
+    outlook: { label: "Outlook", host: "smtp-mail.outlook.com", port: 587, security: "starttls" },
+    icloud: { label: "iCloud", host: "smtp.mail.me.com", port: 587, security: "starttls" },
+    custom: { label: "自定义", host: "", port: 465, security: "auto" },
+  };
+  const showSmtpAdvanced = signal(false);
+
+  function detectSmtpPresetByEmail(email: string): string | null {
+    const low = email.trim().toLowerCase();
+    if (low.endsWith("@qq.com") || low.endsWith("@foxmail.com")) return "qq";
+    if (low.endsWith("@163.com")) return "163";
+    if (low.endsWith("@126.com")) return "126";
+    if (low.endsWith("@gmail.com") || low.endsWith("@googlemail.com")) return "gmail";
+    if (low.endsWith("@outlook.com") || low.endsWith("@hotmail.com") || low.endsWith("@live.com")) return "outlook";
+    if (low.endsWith("@icloud.com") || low.endsWith("@me.com")) return "icloud";
+    return null;
+  }
+
+  function applySmtpPreset(key: string) {
+    const p = SMTP_PRESETS[key];
+    if (!p) return;
+    if (key === "custom") showSmtpAdvanced.set(true);
+    smtpCfg.update((c) => ({
+      ...c,
+      preset: key,
+      smtpHost: key === "custom" ? c.smtpHost : p.host,
+      smtpPort: key === "custom" ? c.smtpPort : p.port,
+      smtpSecurity: key === "custom" ? c.smtpSecurity : p.security,
+    }));
+  }
+
   const usbDevices = signal<{ path: string; name: string; version: string; hasKoreader: boolean }[]>([]);
   const scanningUsb = signal(false);
   const pairing = signal(false);
@@ -230,9 +283,72 @@ export function KindleSendModal() {
     if (kindleModalBookId()) {
       statusMsg.set(null);
       lastSync.set(null);
+      smtpMsg.set(null);
+      smtpWarnings.set([]);
+      smtpPassword.set("");
       void sipApi.kindleConfig().then((c) => cfg.set(c));
+      void sipApi.kindleSmtpConfig().then((res) => {
+        smtpCfg.set(res.config);
+        smtpHasPassword.set(res.hasPassword);
+      }).catch(() => {});
     }
   });
+
+  async function saveAndTestSmtp() {
+    if (smtpTesting()) return;
+    smtpTesting.set(true);
+    smtpMsg.set(null);
+    try {
+      const saved = await sipApi.kindleSmtpSave({
+        ...smtpCfg(),
+        ...(smtpPassword().trim() ? { password: smtpPassword().trim() } : {}),
+      });
+      smtpCfg.set(saved.config);
+      smtpHasPassword.set(saved.hasPassword);
+      smtpPassword.set("");
+      const res = await sipApi.kindleSmtpTest(saved.config);
+      smtpTone.set("ok");
+      smtpMsg.set(`✓ ${res.message}`);
+    } catch (e) {
+      smtpTone.set("err");
+      smtpMsg.set(String(e));
+    } finally {
+      smtpTesting.set(false);
+    }
+  }
+
+  async function sendViaSmtp(skipCheck = false) {
+    const bid = kindleModalBookId();
+    if (!bid || bid === "__sync__" || smtpSending()) return;
+    smtpSending.set(true);
+    smtpMsg.set(null);
+    if (!skipCheck) smtpWarnings.set([]);
+    try {
+      const saved = await sipApi.kindleSmtpSave({
+        ...smtpCfg(),
+        ...(smtpPassword().trim() ? { password: smtpPassword().trim() } : {}),
+      });
+      smtpCfg.set(saved.config);
+      smtpHasPassword.set(saved.hasPassword);
+      smtpPassword.set("");
+      const res = await sipApi.kindleSmtpSend(bid, skipCheck);
+      if (res.blockedByCheck && res.warnings?.length) {
+        smtpWarnings.set(res.warnings);
+        smtpTone.set("err");
+        smtpMsg.set("发前检查发现以下问题，已暂停发送。确认无误后可点击「忽略警告仍发送」。");
+        return;
+      }
+      smtpWarnings.set([]);
+      smtpTone.set("ok");
+      smtpMsg.set(`✓ 已发送至 ${res.to}（${res.fileName} · ${res.latencyMs ?? 0} ms）`);
+      notify(`已通过邮箱推送至 Kindle：${res.fileName}`);
+    } catch (e) {
+      smtpTone.set("err");
+      smtpMsg.set(String(e));
+    } finally {
+      smtpSending.set(false);
+    }
+  }
 
   async function runPullSync(source: "ssh" | "usb" | "clippingsPath") {
     if (source === "ssh") pullingSsh.set(true);
@@ -282,22 +398,33 @@ export function KindleSendModal() {
   }
 
   const kindleBusy = () =>
-    scanningUsb() || pairing() || testing() || sending() || pullingSsh() || pullingUsb() || pushingProgress() || importingClippings();
+    smtpTesting() || smtpSending() || scanningUsb() || pairing() || testing() || sending() || pullingSsh() || pullingUsb() || pushingProgress() || importingClippings();
 
   return (
     <If when={Boolean(kindleModalBookId())}>
       <SipDialog
-        width={580}
-        height={620}
+        width={600}
+        height={640}
         maxWidth="92%"
-        title="Kindle 无线传书与同步"
+        title="Kindle 推送与同步"
         bodyClass="p-0 flex-1 flex-col overflow-hidden"
         closeDisabled={kindleBusy}
         onClose={() => kindleModalBookId.set(null)}
         footerRight={
           <View class="flex-row items-center gap-2">
             <SipButton label="关闭" variant="secondary" disabled={kindleBusy} onPress={() => kindleModalBookId.set(null)} />
-            <If when={Boolean(targetBook())}>
+            <If when={Boolean(targetBook()) && kindleTab() === "smtp"}>
+              <SipButton
+                label="发送到 Kindle 邮箱"
+                loadingLabel="检查并发送中…"
+                loading={() => smtpSending()}
+                disabled={() => kindleBusy() && !smtpSending()}
+                icon={Upload}
+                variant="primary"
+                onPress={() => void sendViaSmtp(false)}
+              />
+            </If>
+            <If when={Boolean(targetBook()) && kindleTab() === "wifi"}>
               <SipButton
                 label="发送本书到 Kindle"
                 loadingLabel="转换并发送中…"
@@ -330,6 +457,221 @@ export function KindleSendModal() {
           </View>
         }
       >
+          {/* Top 2-tab Switcher */}
+          <View class="flex-row gap-2 px-5 pt-3.5 pb-2.5 border-b border-border bg-background">
+            {(
+              [
+                ["smtp", "邮箱推送（Send to Kindle）"],
+                ["wifi", "Wi-Fi / USB 无线同步"],
+              ] as const
+            ).map(([t, label]) => (
+              <View
+                role="button"
+                onPress={() => kindleTab.set(t)}
+                style={{ cursor: "pointer" }}
+                class={
+                  kindleTab() === t
+                    ? "rounded-lg bg-sip-dot/12 px-3 py-1.5"
+                    : "rounded-lg px-3 py-1.5 hover:bg-accent active:opacity-75"
+                }
+              >
+                <Text
+                  class={
+                    kindleTab() === t
+                      ? "text-[12.5px] font-semibold text-sip-accent"
+                      : "text-[12.5px] font-medium text-muted-foreground"
+                  }
+                >
+                  {label}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          <If when={kindleTab() === "smtp"}>
+            <Scroll class="flex-1" contentStyle={{ padding: 18, gap: 14 }}>
+              <If when={Boolean(targetBook())}>
+                <View class="rounded-xl bg-muted border border-border px-3.5 py-2.5">
+                  <Text class="text-[13px] font-semibold text-foreground">
+                    《{targetBook()?.title}》
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground">
+                    格式：{targetBook()?.format.toUpperCase()} · 通过 TLS/STARTTLS 加密直连发件邮箱推送至 Kindle
+                  </Text>
+                </View>
+              </If>
+
+              <View class="gap-2">
+                <Text class="text-[12px] font-semibold text-foreground">邮箱服务商预设</Text>
+                <View class="flex-row flex-wrap gap-1.5">
+                  {Object.entries(SMTP_PRESETS).map(([key, meta]) => (
+                    <View
+                      role="button"
+                      onPress={() => applySmtpPreset(key)}
+                      style={{ cursor: "pointer" }}
+                      class={
+                        smtpCfg().preset === key
+                          ? "rounded-lg border border-sip-dot/40 bg-sip-dot/10 px-2.5 py-1.5"
+                          : "rounded-lg border border-border bg-card px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                      }
+                    >
+                      <Text
+                        class={
+                          smtpCfg().preset === key
+                            ? "text-[12px] font-medium text-sip-accent"
+                            : "text-[12px] text-foreground"
+                        }
+                      >
+                        {meta.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <View class="gap-2.5">
+                <View class="gap-1">
+                  <Text class="text-[12px] font-medium text-foreground">Kindle 接收邮箱</Text>
+                  <Input
+                    value={smtpCfg().to}
+                    onChange={(e) => smtpCfg.update((c) => ({ ...c, to: e.value }))}
+                    placeholder="例如 yourname@kindle.com"
+                    class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
+                  />
+                </View>
+                <View class="gap-1">
+                  <Text class="text-[12px] font-medium text-foreground">发件邮箱（自动匹配服务器，需加入 Amazon 已认可发件人）</Text>
+                  <Input
+                    value={smtpCfg().from}
+                    onChange={(e) => {
+                      const nextFrom = e.value;
+                      const detected = detectSmtpPresetByEmail(nextFrom);
+                      if (detected && SMTP_PRESETS[detected]) {
+                        const p = SMTP_PRESETS[detected];
+                        smtpCfg.update((c) => ({
+                          ...c,
+                          from: nextFrom,
+                          preset: detected,
+                          smtpHost: p.host,
+                          smtpPort: p.port,
+                          smtpSecurity: p.security,
+                        }));
+                      } else {
+                        smtpCfg.update((c) => ({ ...c, from: nextFrom }));
+                      }
+                    }}
+                    placeholder="例如 you@qq.com（支持自动识别 QQ / 163 / 126 / Gmail / Outlook / iCloud）"
+                    class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
+                  />
+                </View>
+                <View
+                  role="button"
+                  onPress={() => showSmtpAdvanced.update((v) => !v)}
+                  style={{ cursor: "pointer" }}
+                  class="flex-row items-center justify-between rounded-lg px-1 py-0.5 hover:bg-accent active:opacity-75"
+                >
+                  <Text class="text-[11.5px] text-muted-foreground">
+                    {showSmtpAdvanced() || smtpCfg().preset === "custom"
+                      ? "收起高级服务器设置"
+                      : `已自动匹配：${smtpCfg().smtpHost || "未设置"}:${smtpCfg().smtpPort}（点击修改）`}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {showSmtpAdvanced() || smtpCfg().preset === "custom" ? "▲" : "▼"}
+                  </Text>
+                </View>
+                <If when={showSmtpAdvanced() || smtpCfg().preset === "custom"}>
+                  <View class="flex-row gap-2">
+                    <View class="flex-1 gap-1">
+                      <Text class="text-[12px] font-medium text-foreground">SMTP 服务器</Text>
+                      <Input
+                        value={smtpCfg().smtpHost}
+                        onChange={(e) => smtpCfg.update((c) => ({ ...c, smtpHost: e.value, preset: "custom" }))}
+                        placeholder="smtp.qq.com"
+                        class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
+                      />
+                    </View>
+                    <View class="gap-1" style={{ width: 90 }}>
+                      <Text class="text-[12px] font-medium text-foreground">端口</Text>
+                      <Input
+                        value={String(smtpCfg().smtpPort)}
+                        onChange={(e) => smtpCfg.update((c) => ({ ...c, smtpPort: Number(e.value) || 465 }))}
+                        class="h-9 rounded-lg border border-border bg-sidebar px-2.5 text-[12.5px] text-foreground"
+                      />
+                    </View>
+                  </View>
+                </If>
+                <View class="flex-row items-end gap-2">
+                  <View class="flex-1 gap-1">
+                    <Text class="text-[12px] font-medium text-foreground">SMTP 授权码 / 应用专用密码</Text>
+                    <Input
+                      value={smtpPassword()}
+                      masked
+                      onChange={(e) => smtpPassword.set(e.value)}
+                      placeholder={smtpHasPassword() ? "已安全保存，留空则沿用现有授权码" : "填写邮箱 SMTP 授权码"}
+                      class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px] text-foreground"
+                    />
+                  </View>
+                  <SipButton
+                    label="保存并测试"
+                    loadingLabel="测试中…"
+                    loading={smtpTesting}
+                    variant="secondary"
+                    onPress={() => void saveAndTestSmtp()}
+                  />
+                </View>
+              </View>
+
+              <View
+                role="button"
+                onPress={() => smtpCfg.update((c) => ({ ...c, checkContent: !c.checkContent }))}
+                style={{ cursor: "pointer" }}
+                class="flex-row items-center gap-2 rounded-xl border border-border bg-muted px-3 py-2.5"
+              >
+                <View
+                  class={
+                    smtpCfg().checkContent
+                      ? "w-4 h-4 rounded bg-sip-dot items-center justify-center"
+                      : "w-4 h-4 rounded border border-border bg-card"
+                  }
+                >
+                  <If when={smtpCfg().checkContent}>
+                    <Ico icon={Check} size={11} class="text-white" />
+                  </If>
+                </View>
+                <View class="flex-1">
+                  <Text class="text-[12px] font-medium text-foreground">发前检查 EPUB 章节与编码</Text>
+                  <Text class="text-[11px] text-muted-foreground">提前拦截缺失章节（防 Amazon E999 退信）和无效 UTF-8 乱码</Text>
+                </View>
+              </View>
+
+              <If when={smtpWarnings().length > 0}>
+                <View class="rounded-xl bg-[#FEF2F2] dark:bg-[#2E1A1A] p-3 gap-1.5">
+                  <Each of={smtpWarnings()}>
+                    {(w) => (
+                      <Text class="text-[11.5px] text-[#B91C1C] dark:text-[#F87171]">• {w()}</Text>
+                    )}
+                  </Each>
+                  <View class="flex-row justify-end pt-1">
+                    <SipButton
+                      label="忽略警告仍发送"
+                      size="xs"
+                      variant="secondary"
+                      loading={smtpSending}
+                      onPress={() => void sendViaSmtp(true)}
+                    />
+                  </View>
+                </View>
+              </If>
+
+              <If when={Boolean(smtpMsg())}>
+                <Text class={smtpTone() === "ok" ? "text-[12px] text-[#15803D] dark:text-[#6BCB8B]" : "text-[12px] text-[#B91C1C] dark:text-[#F87171]"}>
+                  {smtpMsg()}
+                </Text>
+              </If>
+            </Scroll>
+          </If>
+
+          <If when={kindleTab() === "wifi"}>
           <Scroll class="flex-1" contentStyle={{ padding: 18, gap: 14 }}>
 
           <If when={Boolean(targetBook())}>
@@ -613,6 +955,7 @@ export function KindleSendModal() {
             </Text>
           </If>
           </Scroll>
+          </If>
       </SipDialog>
     </If>
   );

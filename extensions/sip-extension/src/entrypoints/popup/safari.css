@@ -1,0 +1,132 @@
+/*
+[INPUT]: Safari 扩展协议启用 sip-safari。基础样式提供主题色和交互状态。
+[OUTPUT]: 弹窗以 376px 申请宽度。受限时随宿主收缩。阅读操作优先，连接和账号入口置底。
+[POS]: 只调整 Safari 弹窗。Chrome 沿用原工具栏宽度。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+*/
+.sip-safari {
+  color-scheme: light dark;
+  --bg: #fff;
+  --ink: #262320;
+  --surface: #f6f5f3;
+  --muted: #706d68;
+  --subtle: #76726d;
+  --accent: #d74e0c;
+  --accent-hover: #bf440d;
+  --link: #b7440e;
+  --border: #e9e7e3;
+}
+@media (prefers-color-scheme: dark) {
+  .sip-safari {
+    --bg: #222220;
+    --ink: #f5f3ef;
+    --surface: #30302e;
+    --muted: #bcbab5;
+    --subtle: #afada9;
+    --link: #ffad75;
+    --border: #41413e;
+  }
+}
+.sip-safari body {
+  /* -- Safari 先读内容的固有宽度。百分比单独使用时窗口会缩至 256px。 -- */
+  width: 376px;
+  min-width: 100%;
+  max-width: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}
+.sip-safari .wrap { padding: 14px clamp(12px, 4vw, 22px) 10px; gap: 10px; }
+.sip-safari .header { padding: 0 2px 3px; }
+.sip-safari .brand { gap: 10px; }
+.sip-safari .brand-mark, .sip-safari .brand img { width: 32px; height: 32px; }
+.sip-safari .conn-dot { display: none; }
+.sip-safari .site-host { font-size: 15px; line-height: 1.3; }
+.sip-safari .site-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.sip-safari .header-actions { gap: 6px; }
+.sip-safari .icon-btn { width: 30px; height: 30px; color: var(--muted); }
+.sip-safari .icon-btn svg { width: 17px; height: 17px; }
+.sip-safari .hero { gap: 6px; }
+.sip-safari :is(.hero,.menu-list) button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+.sip-safari .hero > .btn-pri {
+  height: 44px;
+  gap: 9px;
+  justify-content: flex-start;
+  padding: 0 15px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.sip-safari .hero > .btn-pri svg { width: 18px; height: 18px; }
+.sip-safari .hero-sub { padding: 3px 7px; font-size: 12px; gap: 5px; }
+.sip-safari .btn-kbd, .sip-safari .mr-kbd {
+  font: 500 12px/19px -apple-system, sans-serif;
+  letter-spacing: .04em;
+  min-width: 38px;
+  text-align: center;
+  padding: 0 5px;
+  border-radius: 5px;
+}
+.sip-safari .btn-kbd { position: static; margin-left: auto; flex-shrink: 0; background: #ffffff29; opacity: 1; }
+.sip-safari .mr-kbd { color: var(--muted); background: var(--surface); }
+.sip-safari .menu-list { padding: 5px 0 0; margin-top: -4px; gap: 0; }
+.sip-safari .menu-row { height: 39px; padding: 0 10px; font-size: 13.5px; }
+.sip-safari .mr-icon { color: var(--ink); }
+.sip-safari .menu-row:has(.mr-kbd) .mr-label { flex: 0 1 auto; }
+.sip-safari .menu-row .mr-kbd { background: transparent; padding: 0; text-align: left; font-size: 11px; }
+.sip-safari .companion-actions { gap: 1px; }
+.sip-safari #btn-companion-window { gap: 6px; color: var(--link); font-weight: 500; }
+.sip-safari .site-prefs {
+  padding: 6px;
+  border: none;
+  background: var(--surface);
+  border-radius: 13px;
+  gap: 1px;
+}
+.sip-safari .pref-row, .sip-safari .pref-row-sel { height: 36px; padding: 0 7px; }
+.sip-safari .seg { background: var(--hover); }
+.sip-safari .seg button.active { color: var(--ink); background: var(--bg); }
+.sip-safari .more-toggle {
+  margin-top: 3px;
+  border-radius: 0 0 8px 8px;
+  border-top: 1px solid var(--border);
+  height: 34px;
+  padding-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.safari-account { display: flex; align-items: center; gap: 5px; }
+.safari-account button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 12px -apple-system, sans-serif;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  padding: 7px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.safari-account #btn-autopair { margin-right: auto; color: var(--ink); }
+.safari-account button:hover, .safari-account [aria-expanded=true] { background: var(--hover); color: var(--ink); }
+.safari-connection .pair-row { margin: 5px 6px; }
+.sip-safari .popup-footer { padding: 9px 6px 0; }
+.sip-safari .popup-foot-link { font-size: 11.5px; color: var(--muted); }
+@media (max-width: 350px) {
+  .sip-safari .wrap { padding-inline: 10px; }
+  .sip-safari .menu-row { padding-inline: 5px; gap: 6px; }
+  .sip-safari .pref-row-sel { padding-inline: 3px; gap: 2px; }
+  .safari-account { gap: 2px; }
+  .safari-account button { padding-inline: 4px; }
+}
+@media (max-width: 299px) {
+  .sip-safari .menu-row .mr-kbd, .sip-safari .btn-kbd { display: none; }
+  .sip-safari .header-actions { gap: 0; }
+  .sip-safari .site-host { font-size: 13px; }
+  .sip-safari .hero > .btn-pri { justify-content: center; padding-inline: 6px; }
+  .sip-safari .safari-account button { gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sip-safari *, .sip-safari *::after { transition: none; animation: none; }
+}
