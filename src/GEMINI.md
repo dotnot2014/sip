@@ -20,7 +20,7 @@ utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览�
 utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: Pinterest 标记为图片平台。灯箱和图库共用缩略图地址。刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
-utils/articleImages.ts: 校验原文字色并解包 wechat2rss 原文跳转。对明确的 HTTP(S) 原图链接提升缩图。原图按栏宽排版。加载时保留点击区域。灯箱识别旧缩图地址。保留普通链接和小图有效尺寸。拆分图文混排，按正文顺序收集图注和灯箱图片。
+utils/articleImages.ts: 展开过深的引用，保留原文和图片顺序。校验原文字色并解包 wechat2rss 原文跳转。对明确的 HTTP(S) 原图链接提升缩图。原图按栏宽排版。加载时保留点击区域。灯箱识别旧缩图地址。保留普通链接和小图有效尺寸。拆分图文混排，按正文顺序收集图注和灯箱图片。
 utils/wechatLinks.ts: 将 wechat2rss `/link-proxy/?u=...` 或 `weixin://` 跳转解包为桌面浏览器可直接打开的 `mp.weixin.qq.com` 原文链接，改写「跳转微信打开」文案，并清理摘要末尾残留提示。
 utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文、媒体和首屏译文。切篇停止后续预取，已发请求回填原篇。预取不改已读状态。
 utils/hudPlacement.ts: 按 NSH 坐标选屏。根据屏幕可用区域定位桌面提示。
@@ -60,7 +60,7 @@ utils/useChatImageGen.ts: 读图方案跳过正文拼接。文章、音视频与
 utils/updater.ts: 按开关、安装权限和跳过记录决定下载。合并分片回调。Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: 下载和准备安装各设置一次菜单。macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
 utils/threadLedger.ts: 对话与伴读按发送编号合并历史，保留已删除记录的边界。
-utils/whatsNew.ts: 0.5.7 说明新增可选来源。0.5.6 说明图标、会话、图解、订阅与剪藏。按运行版本筛选离线说明。0.5.5 的五条说明与三端候选共用词典顺序。
+utils/whatsNew.ts: 0.5.7 说明新增可选来源与原生 Markdown 修复。0.5.6 说明图标、会话、图解、订阅与剪藏。按运行版本筛选离线说明。0.5.5 的五条说明与三端候选共用词典顺序。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。

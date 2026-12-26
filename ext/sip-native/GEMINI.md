@@ -15,7 +15,7 @@ src/book_ocr.rs: 按书籍编号读取 PDF。macOS 识别指定页并预取下�
 src/macos_vision_ocr.m: 从 PDF 首页生成 JPEG。PDFKit 绘制书页。Vision 返回文字和行框。
 src/macos_media_session.m: 把朗读状态送到系统媒体控制器。
 src/everyinfra.rs: 使用独立 45 秒客户端、断连重试与直连兜底查询内容和订阅，并返回中文错误原因。缓存结果十分钟。
-Cargo.toml: 三端通过 unicode-normalization 归一化助理检索文本。助理和阅读器共用 markdown-rs 1.0。三平台共用 unicode-segmentation 1.14 切分原句。macOS 用 objc2-app-kit 读取 NSEvent。macOS 用 read-fonts 解析打印字体。lopdf 与 unicode-normalization 修正系统字体检索。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
+Cargo.toml: 三端通过 unicode-normalization 归一化助理检索文本。助理和阅读器共用 markdown-rs 1.0。三平台共用 unicode-segmentation 1.14 切分原句。macOS 用 objc2-app-kit 读取 NSEvent。macOS 用 read-fonts 解析打印字体。lopdf 与 unicode-normalization 修正系统字体检索。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.11.1, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
 build.rs: 编译 Dock 图标桥接。会话检索链接 NaturalLanguage。macOS 链接 Vision、PDFKit 和 MediaPlayer。优先读取发布目标版本。仅在未指定时跟踪 nsh.json 中的版本。仅在 macOS 编译麦克风授权、Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
 assets/starter-books/covers/catalog.json: 记录六张封面的来源、许可与哈希。

@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 def seed_nsh_locks():
-    # 图标库接受 >=0.7。空工作区会选到与宿主并存、Registry 类型不同的 0.11。
+    # 图标库接受 >=0.7。空工作区会选到与宿主并存、Registry 类型不同的新版核心。
     # 从原生库锁文件开始解析，Cargo 会补齐 NSH 的其他依赖。已有同版锁保留。
     versions = re.compile(r'^name = "nsh-core"\r?\nversion = "([^"]+)"', re.MULTILINE)
     source = Path("ext/sip-native/Cargo.lock").read_text(encoding="utf-8")

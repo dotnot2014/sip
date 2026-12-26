@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
-# [INPUT]: rustup 所选的工具链。release.sh 的签名应用、架构、归档路径和 Apple 公证配置。
+# [INPUT]: sip-native 的精确版本与本机 NSH CLI。rustup 所选的工具链。release.sh 的签名应用、架构、归档路径和 Apple 公证配置。
 # [OUTPUT]: 本次构建使用原生 Cargo 和同版 LLVM。应用和镜像逐步验收。失败时停止该架构，保留首个错误。仅缓存和移交通过公证的产物。
 # [POS]: 本机安装和发布共用工具链选择。仅 release.sh 调用公证。每个子任务只写所属架构的文件。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
+# -- 打包前核对 CLI、宿主与原生库使用同一补丁版本。 --
+sip_check_nsh_version() {
+  local cli core
+  cli="$(nsh --version | awk 'NR == 1 {print $2}')" || return 1
+  core="$(sed -nE 's/^nsh-core[[:space:]]*=[[:space:]]*"=([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' ext/sip-native/Cargo.toml)" || return 1
+  if [[ -z "$core" || "$cli" != "$core" ]]; then
+    echo "请核对 NSH 版本。当前 CLI 为 ${cli:-未知}，sip-native 要求 ${core:-未精确指定}。" >&2
+    return 1
+  fi
+}
+
 # -- 在 Bash 内恢复所选工具链。系统启动脚本时会移除外层 DYLD 变量。 --
 sip_use_macos_rust() {
   local cargo_path lib_dir

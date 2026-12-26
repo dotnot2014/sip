@@ -180,7 +180,8 @@
   "release057": {
     "blogs": "「探索发现」新增 BestBlogs AI 早报、Cursor 和 Obsidian 等来源。可以先预览，再决定是否订阅。",
     "wechat": "微信公众号目录新增京东零售技术、深焦等账号。已有订阅保持不变。",
-    "media": "在「播客与视频」搜索 Fresh Air 或 GitHub，查看最近的节目。"
+    "media": "在「播客与视频」搜索 Fresh Air 或 GitHub，查看最近的节目。",
+    "runtime": "桌面版升级至 NSH 0.11.1，修复了原生 Markdown 组件处理多层引用和流式输出的代码块时的问题。"
   },
   "release056": {
     "icons": "默认图标换成鲜橘猫。在「设置 → 外观与界面」可换回经典 S，还能通过收藏、划线和听看解锁四款新图标。",

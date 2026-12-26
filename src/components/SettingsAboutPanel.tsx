@@ -1,6 +1,6 @@
 /**
  * [INPUT]: updaterPhase 切换操作区。updaterState 只向进度条和状态文字提供下载进度。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
- * [OUTPUT]: 书源开关遮蔽输入。开启时校验口令，关闭时清空输入。下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
+ * [OUTPUT]: 关于页只显示实际读到的版本。书源开关遮蔽输入。开启时校验口令，关闭时清空输入。下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -507,6 +507,7 @@ export function SettingsAboutSection() {
   }
   const windows = isWindowsDesktop();
   const pkg = updaterRunningPkg();
+  const appVersion = pkg?.version || shell.version;
 
   const checking = () => updaterPhase() === "checking";
 
@@ -582,8 +583,8 @@ export function SettingsAboutSection() {
                 class="rounded-full bg-muted px-2.5 py-0.5 hover:bg-accent active:opacity-75"
               >
                 <Text class="text-[11px] font-mono text-sip-accent">
-                  v{pkg?.version || shell.version || "0.2.0"}
-                  {pkg ? ` · 增量包 #${pkg.build}` : ` · NSH ${shell.nshVersion}`}
+                  {appVersion ? `v${appVersion}` : "Sip"}
+                  {pkg ? ` · 增量包 #${pkg.build}` : shell.nshVersion ? ` · NSH ${shell.nshVersion}` : ""}
                 </Text>
               </View>
             </View>

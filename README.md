@@ -82,7 +82,7 @@
 
 ## 核心能力全景
 
-Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信息学习客户端，把碎片化的资讯、音视频、社交动态、长文与大部头电子书统一为可精读、可回溯、可沉淀的长期知识库。
+Sip 是一款基于 **Native Shell（NSH 0.11.1）+ Rust** 的原生桌面 AI 信息学习客户端，把碎片化的资讯、音视频、社交动态、长文与大部头电子书统一为可精读、可回溯、可沉淀的长期知识库。
 
 | 板块 | 核心能力 |
 | --- | --- |
@@ -283,7 +283,7 @@ Windows 使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.c
 
 ### macOS（Apple Silicon）
 
-准备好 Xcode 命令行工具、CMake、Python 3、Rust（`1.99.1`，见 [rust-toolchain.toml](rust-toolchain.toml)）与 [Native Shell](https://nsh.dev/)（当前使用 `nsh 0.10.x`）。请在空的父目录中开始：
+准备好 Xcode 命令行工具、CMake、Python 3、Rust（`1.99.1`，见 [rust-toolchain.toml](rust-toolchain.toml)）与 [Native Shell](https://nsh.dev/)（当前使用 `nsh 0.11.1`）。请在空的父目录中开始：
 
 ```sh
 git clone https://github.com/joeseesun/sip.git
@@ -435,6 +435,6 @@ Current and past issues show available Chinese text first. Sip translates missin
 
 **Privacy and costs.** Reading history, notes, and local keys stay on your device. Sip shares media data with the local SubCast installation by default. Community cache sharing is on by default: eligible transcripts, guides, deep reads, and AI card decks may be uploaded to SubCast. Avoid those features for confidential material. Online translation, cloud transcription, and AI providers receive the selected text, audio, or context. Local CLI agents may still invoke paid cloud services. Local transcription requires downloading a model first. See [SECURITY.md](SECURITY.md) and [ext/sip-native/src/cards.rs](ext/sip-native/src/cards.rs).
 
-**Build from source.** Follow the [commands above](#从源码运行) with **NSH 0.10**, **Rust 1.99.1**, CMake, Python 3, and Xcode Command Line Tools (or MSVC + LLVM 18 on Windows). `subcast-core` and the compressed offline dictionary are bundled directly inside `ext/subcast-core/` and `ext/sip-native/assets/dict/en.sqlite.gz`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [NOTICE.md](NOTICE.md). Sip’s own code is licensed under [AGPL-3.0-only](LICENSE).
+**Build from source.** Follow the [commands above](#从源码运行) with **NSH 0.11.1**, **Rust 1.99.1**, CMake, Python 3, and Xcode Command Line Tools (or MSVC + LLVM 18 on Windows). `subcast-core` and the compressed offline dictionary are bundled directly inside `ext/subcast-core/` and `ext/sip-native/assets/dict/en.sqlite.gz`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [NOTICE.md](NOTICE.md). Sip’s own code is licensed under [AGPL-3.0-only](LICENSE).
 
 [Follow or support Sip](#support) · [Acknowledgments](#thanks) · [Report an issue](https://github.com/joeseesun/sip/issues)

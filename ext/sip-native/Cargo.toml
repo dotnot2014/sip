@@ -1,3 +1,7 @@
+# [INPUT]: 使用与桌面 CLI 同版的 nsh-core 和仓库内嵌的 subcast-core。
+# [OUTPUT]: 定义 sip-native 的依赖、目标平台与编译配置。
+# [POS]: NSH 宿主和 sip-cli 共用此原生库。两个 Cargo.lock 须同步。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
 [package]
 name = "sip-native"
 version = "0.1.0"
@@ -11,7 +15,7 @@ license = "AGPL-3.0-only"
 serde_json = "1"
 
 [dependencies]
-nsh-core = "0.10.1"
+nsh-core = "=0.11.1"
 subcast-core = { path = "../subcast-core" }
 anyhow = "1"
 libloading = "0.8.9"
