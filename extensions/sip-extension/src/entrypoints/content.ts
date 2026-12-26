@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
  * [OUTPUT]: YouTube 视频按单集剪藏。剪藏传递正文范围与首发信息。核对来源后定位指定划线。划词操作条默认关闭，支持开启操作条或即刻译，并响应 Alt+T / Alt+Q / Alt+Enter 选区快捷键与伴读引用。按用户设置和本页临时选择挂载悬浮球。
- * [POS]: 页面入口，与后台交换结构化内容。
+ * [POS]: 页面入口。停用的网站不向伴读窗交付正文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { buildCleanBilingualHtml, exportToSipEpub, extractReadingContext, openCleanPrintPdf } from "../lib/bilingualExporter";
@@ -938,6 +938,7 @@ export default defineContentScript({
           return reply(sendResponse, { ok: true });
         }
         case "TOGGLE_COMPANION_DRAWER": {
+          if (isDisabledOnHost()) return reply(sendResponse, { ok: false, open: false });
           if (msg.tab === "ai" || msg.tab === "notes" || msg.tab === "vocab") {
             drawer.openTab(msg.tab);
             return reply(sendResponse, { ok: true, open: true });
@@ -1005,6 +1006,7 @@ export default defineContentScript({
         case "EXPORT_HIGHLIGHTS_MD":
           return reply(sendResponse, { ok: true, markdown: webHighlights.exportPageHighlightsMarkdown() });
         case "EXTRACT_PAGE_CONTEXT": {
+          if (isDisabledOnHost()) return reply(sendResponse, null);
           const promise = extractPageContext();
           if (usesPromiseApi) return promise;
           void promise.then((res) => sendResponse(res));

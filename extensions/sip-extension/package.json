@@ -1,6 +1,6 @@
 {
   "name": "sip-extension",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Sip · 细品 browser extension for Safari and Chrome (bilingual web translation, contextual lookup, CSS.highlights vocab recall, YouTube dual subtitles, and clipping).",

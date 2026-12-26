@@ -1,6 +1,6 @@
 /**
  * [INPUT]: package.json 版本与 WXT 生成的 manifest.json。
- * [OUTPUT]: 仅 Chrome 包含固定指南。校验浏览器版本、命令、图标像素和入口文件。发现缺件时终止构建。
+ * [OUTPUT]: 仅 Chrome 包含固定指南。校验浏览器版本、命令、图标像素、设置与伴读入口。发现缺件时终止构建。
  * [POS]: 网页扩展和 Safari 原生封装共用的产物检查。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -33,7 +33,9 @@ for (const size of [16, 20, 24, 28, 32, 40, 48, 64, 128]) {
   assert.equal(bytes.readUInt32BE(20), size, `${file} 高度不符`);
 }
 
+assert.equal(manifest.options_ui?.page, "options.html", "缺少扩展设置页");
 const files = [
+  manifest.options_ui.page,
   ...Object.values(manifest.icons),
   ...manifest.content_scripts.flatMap((entry) => entry.js),
 ];
@@ -49,7 +51,7 @@ if (browser === "chrome") {
 } else {
   assert.ok(!existsSync(join(root, "welcome.html")), "Safari 不应包含 Chrome 固定指南");
   assert.ok(!manifest.side_panel && !manifest.permissions.includes("sidePanel"));
-  files.push(manifest.browser_action.default_popup, ...manifest.background.scripts, ...manifest.web_accessible_resources);
+  files.push("sidepanel.html", manifest.browser_action.default_popup, ...manifest.background.scripts, ...manifest.web_accessible_resources);
 }
 assert.ok(files.includes("yt-hook.js"));
 for (const file of new Set(files)) {

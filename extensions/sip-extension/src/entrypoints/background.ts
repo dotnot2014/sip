@@ -1,9 +1,10 @@
 /**
  * [INPUT]: Chrome 安装事件、浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 翻译或剪藏成功后标记一次性固定提醒。校验朗读消息来源。仅按已选配置合成。校验 YouTube 视频来源后导入单集，不启动听写。仅扩展弹窗可请求下载模型。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。管理侧栏麦克风授权弹窗与设置跳转。
+ * [OUTPUT]: 翻译或剪藏成功后标记一次性固定提醒。校验朗读消息来源。仅按已选配置合成。校验 YouTube 视频来源后导入单集，不启动听写。仅扩展弹窗可请求下载模型。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。按来源窗口复用 Safari 独立伴读窗。管理侧栏麦克风授权弹窗与设置跳转。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { activeSource, createCompanionWindows, safariExtension } from "../lib/companionWindow.ts";
 import { cloudSpeechMessage } from "../lib/cloudTtsStore.ts";
 import { registerPinGuide, recordPinMilestone } from "../lib/toolbarPin.ts";
 import {
@@ -46,7 +47,7 @@ import {
   submitManualCallbackUrl,
 } from "../lib/standalone/oauth.ts";
 import {
-  STANDALONE_PROVIDER_PRESETS,
+  availableProviderPresets,
   getProviderPreset,
   loadStandaloneConfig,
   redactStandaloneConfig,
@@ -180,8 +181,7 @@ function getChromeExtApi() {
 
 function getExtPageUrl(path: string): string {
   const api = getChromeExtApi();
-  const getURL = api.chrome?.runtime?.getURL ?? api.browser?.runtime?.getURL;
-  return typeof getURL === "function" ? getURL(path) : path;
+  return api.browser?.runtime?.getURL?.(path) ?? api.chrome?.runtime?.getURL?.(path) ?? path;
 }
 
 function broadcastMicPermResult(status: string, message?: string): void {
@@ -371,6 +371,7 @@ async function broadcastToTabs(message: Record<string, unknown>): Promise<void> 
 
 type SourceTab = { id?: number; url?: string; windowId?: number };
 type LifecyclePort = { postMessage: (msg: unknown) => void };
+const companionWindows = createCompanionWindows();
 const openSidePanels = new Map<LifecyclePort, { windowId?: number; tabId?: number }>();
 const shortcutRecorders = new Set<LifecyclePort>();
 
@@ -386,7 +387,7 @@ function findMatchingSidePanel(source?: SourceTab): LifecyclePort | null {
       if (meta.tabId === source.id) return port;
     }
   }
-  if (openSidePanels.size === 1) {
+  if (openSidePanels.size === 1 && !safariExtension()) {
     return openSidePanels.keys().next().value ?? null;
   }
   return null;
@@ -431,6 +432,12 @@ async function openCompanionBrain(
 ): Promise<{ ok: boolean; mode: "sidepanel" | "drawer"; open?: boolean; error?: string }> {
   if (allowToggle && !tab && closeOpenSidePanel(source)) {
     return { ok: true, mode: "sidepanel", open: false };
+  }
+  if (safariExtension() && validBrowserId(source?.id) && findMatchingSidePanel(source)) {
+    const result = await Promise.resolve(getBrowserRuntime()?.runtime?.sendMessage({
+      type: "SIP_SIDE_SELECT_TAB", tabId: source.id, tab: tab ?? "ai",
+    })).catch(() => null) as { handled?: boolean } | null;
+    if (result?.handled) return { ok: true, mode: "sidepanel", open: true };
   }
   if (tab && validBrowserId(source?.id)) {
     pendingCompanionTabs.set(source.id, { ts: Date.now(), tab });
@@ -728,6 +735,7 @@ async function handleMessage(
       return await localVoice(String(msg.action), msg.data, allowed);
     }
     case "SIP_REQUEST_MIC_PERMISSION":
+      if (safariExtension()) return { ok: false, error: "请在当前 Safari 网页或伴读窗口允许麦克风访问" };
       return await openMicPermissionHelper();
     case "SIP_MIC_PERMISSION_RESULT": {
       const status = String(msg.status ?? "dismissed");
@@ -745,7 +753,8 @@ async function handleMessage(
       return { ok: true };
     }
     case "SIP_OPEN_MIC_SETTINGS":
-      return await openChromeMicSettings();
+      if (!safariExtension()) return await openChromeMicSettings();
+      // Safari 的站点权限需从网站设置调整。
     case "SIP_OPEN_OPTIONS_MEDIA": {
       const url = getExtPageUrl("options.html#media");
       const createTab = getChromeExtApi().chrome?.tabs?.create ?? getChromeExtApi().browser?.tabs?.create;
@@ -800,11 +809,12 @@ const selectionEngineOnly =
       return { ok: true, settings: next };
     }
     case "SIP_STANDALONE_CONFIG_GET": {
+      const oauthSupported = !safariExtension() && isOAuthSupportedBrowser();
       const [cfg, pending] = await Promise.all([loadStandaloneConfig(), getPendingSyncCount()]);
       return {
         ok: true,
-        oauthSupported: isOAuthSupportedBrowser(),
-        presets: STANDALONE_PROVIDER_PRESETS,
+        oauthSupported,
+        presets: availableProviderPresets(oauthSupported),
         config: redactStandaloneConfig(cfg),
         pendingSync: pending,
         dictStats: getOfflineDictStats(),
@@ -1302,6 +1312,21 @@ const selectionEngineOnly =
         return { ok: true, tab: null };
       }
       return { ok: true, tab: item.tab };
+    }
+    case "SIP_OPEN_COMPANION_WINDOW": {
+      const windowId = msg.windowId;
+      const tabId = msg.tabId;
+      if (!safariExtension() || sender?.url !== getExtPageUrl("popup.html") ||
+          typeof windowId !== "number" || !validBrowserId(windowId) ||
+          typeof tabId !== "number" || !validBrowserId(tabId)) {
+        return { ok: false, error: "请从 Safari 的 Sip 弹窗打开伴读窗口" };
+      }
+      const [tab]: SourceTab[] = await getBrowserRuntime()?.tabs?.query(activeSource(windowId)) ?? [];
+      if (tab?.id !== tabId || tab.windowId !== windowId) {
+        return { ok: false, error: "当前标签已切换，请在原网页重试" };
+      }
+      if (await companionWindows.open(windowId)) return { ok: true, mode: "window" };
+      return openCompanionBrain(tab, false, "ai");
     }
     case "SIP_OPEN_COMPANION":
       return await openCompanionBrain(

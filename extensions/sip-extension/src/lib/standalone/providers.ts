@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器 local 存储与用户配置的独立模型/账号偏好。
- * [OUTPUT]: 定义主流优先的独立厂商目录（OAuth 第一、主流 API 第二、本机模型沉底折叠）、类型定义与配置读写清洗。
+ * [OUTPUT]: 未开放 OAuth 时，兼容的服务改用密钥入口。定义主流优先的独立厂商目录（OAuth 第一、主流 API 第二、本机模型沉底折叠）、类型定义与配置读写清洗。
  * [POS]: 独立运行核心层配置源。API Key 与 OAuth 令牌只保存在 storage.local，绝不发送到网页或第三方。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -281,6 +281,20 @@ export const STANDALONE_PROVIDER_PRESETS: StandaloneProviderPreset[] = [
 ];
 
 export const STANDALONE_CONFIG_KEY = "sip_ext_standalone_config_v1";
+
+// -- 只切换目录入口。已有模型、账号编号和请求协议保持不变。 --
+export function availableProviderPresets(oauth: boolean): StandaloneProviderPreset[] {
+  if (oauth) return STANDALONE_PROVIDER_PRESETS;
+  return STANDALONE_PROVIDER_PRESETS.flatMap((preset): StandaloneProviderPreset[] => {
+    if (preset.tier !== "oauth") return [preset];
+    if (preset.id !== "openrouter" && preset.id !== "tokendance") return [];
+    return [{
+      ...preset, tier: "api", keyRequired: true, oauthKind: undefined,
+      name: preset.id === "openrouter" ? "OpenRouter" : preset.name,
+      note: "输入该服务的 API Key。密钥保存在当前浏览器中。",
+    }];
+  });
+}
 
 export function getProviderPreset(id: string): StandaloneProviderPreset | undefined {
   return STANDALONE_PROVIDER_PRESETS.find((p) => p.id === id);

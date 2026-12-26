@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 方案 1 弹窗主视图（极简顶部栏、场景主动作、统一菜单行与人话开关）。
- * [OUTPUT]: 为固定指南预留页脚。克制的 Apple / Safari 原生菜单视觉：无左竖线、无悬停抖动、固定 24x24 品牌图标。
+ * [OUTPUT]: Safari 的独立窗口按钮与伴读入口并排。为固定指南预留页脚。克制的 Apple / Safari 原生菜单视觉：无左竖线、无悬停抖动、固定 24x24 品牌图标。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -622,6 +622,23 @@ body {
   flex-direction: column;
   gap: 5px;
 }
+
+.companion-actions { display: flex; align-items: center; gap: 4px; }
+.companion-actions .menu-row { flex: 1; min-width: 0; }
+#btn-companion-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#btn-companion-window:hover { background: rgba(127,127,127,.12); }
 
 .menu-row {
   width: 100%;
