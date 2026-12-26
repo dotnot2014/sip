@@ -60,7 +60,7 @@ SubscriptionManagement.test.tsx: 用手动时钟区分立即搜索和自动搜�
 SettingsRedesign.tsx: 固定简体中文。区分手动刷新和前台补查。合成图标进度、多款同时解锁与选用失败。记录模拟本机工具的检查和执行次数。内存中单航道（singleflight）初始化并模拟 Claude Code (3 档)、Codex CLI (带原生 `modelEfforts`) 与 OpenCode (30 档) 本机 Agent 及设置持久化，隔离验证设置重设计交互。
 SettingsRedesign.test.tsx: 两端留存图鉴与解锁截图。覆盖图标挑战、前后台切换、提示队列、稍后、选用、重试和重进。验证窄窗直达双击查词。核对 Windows 启动、手动更新和行内反馈。验证方向键、Esc、按卡片定位与临时侧栏编辑的两种退出路径。验证大量 Agent 模型默认折叠与关键词搜索选型、按模型条件显露原始原生推理档（无推理档模型自动隐藏）、8 大场景路由（含知识卡片与双语对照及条件推理档选择）下拉搜索分配及设置左栏全局搜索直达。
 SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文件夹导入与书房三项聚合导航提供离线隔离窗口。
-SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
+SidebarOrder.test.tsx: 仅读取 OPML 导入和导出菜单项。验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
 SidebarVisibility.test.tsx: 固定简体中文核对剪藏标签。验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
 MotionPolish.tsx: 展示明暗主题下的整行开关与独立开关。隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。

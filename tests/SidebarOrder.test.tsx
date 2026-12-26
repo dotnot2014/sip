@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SidebarOrder.tsx 提供隔离侧栏测试窗口。sidebarOrder.ts 提供纯排序与拖拽命中计算函数。
- * [OUTPUT]: 验证侧栏分组默认折叠、四维排序切换、本地多文件夹添加，以及拖拽排序/跨组移入/移出分组纯函数。
+ * [OUTPUT]: 只核对 OPML 菜单项，不触发文件操作。验证侧栏分组默认折叠、四维排序切换、本地多文件夹添加，以及拖拽排序/跨组移入/移出分组纯函数。
  * [POS]: 侧栏「订阅」层级重构、排序与多本地 Obsidian 文件夹回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -171,6 +171,7 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   // 3. 通过侧栏「···」菜单子菜单切换为「未读数优先」，验证组内和分组顺位均重排
   await app.press("id:sidebar-more-btn");
   await app.wait(120);
+  expect(app.menu()?.map((item) => item.label)).toContain("导出 OPML…");
   await app.chooseMenuItem("排序方式 > 未读数优先");
   await app.waitFor("text:未读");
   expect(app.texts().indexOf("BestBlogs 精选") < app.texts().indexOf("阮一峰的网络日志")).toBe(true);
@@ -207,14 +208,7 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   // 5. 通过「+」菜单轻量新建分组弹窗创建新分组
   await app.press("id:sidebar-add-btn");
   await app.wait(120);
-  await app.chooseMenuItem("导入 OPML / 订阅列表…");
-  await app.wait(80);
-  await app.press("id:sidebar-more-btn");
-  await app.wait(120);
-  await app.chooseMenuItem("导出 OPML…");
-  await app.wait(80);
-  await app.press("id:sidebar-add-btn");
-  await app.wait(120);
+  expect(app.menu()?.map((item) => item.label)).toContain("导入 OPML / 订阅列表…");
   await app.chooseMenuItem("新建分组…");
   await app.waitFor("id:subscription-action-input");
   await app.type("id:subscription-action-input", "深度研究");
