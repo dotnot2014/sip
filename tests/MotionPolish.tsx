@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SipMotion、ArtToggle、动效图标、内置主题和 NSH 测试窗口。
+ * [INPUT]: 计数使用非零时长。SipMotion、ArtToggle、动效图标、内置主题和 NSH 测试窗口。
  * [OUTPUT]: 提供独立交互样本。开关样本支持换主题和切换明暗。
  * [POS]: 供 MotionPolish.test.tsx 读取控件颜色与交互状态。只改本窗口外观。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -130,7 +130,7 @@ function MotionExamples() {
       </View>
 
       <View class="flex-row items-center gap-2">
-        <SipCountingNumber value={num} format={(n) => `${n} 篇`} durationMs={0} />
+        <SipCountingNumber value={num} format={(n) => `${n} 篇`} durationMs={96} />
         <View
           testID="motion-count-inc"
           role="button"

@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 选文存储提供书内浮卡偏好与划线记忆色（resolveHighlightColor）。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [INPUT]: knowledge 按书查询划线，按编号判定撤销目标。选文存储提供书内浮卡偏好与划线记忆色（resolveHighlightColor）。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
  * [OUTPUT]: 切换 PDF 圈选、手写、文字与擦除工具。按书保存批注。确认保存封面后刷新缓存。区分本地有声书、同步播放和朗读。页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { highlightsForSource, highlightById } from "../store/knowledge";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
@@ -265,13 +266,13 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const currentBookUndoStack = computed(() => {
     const bid = activeBookDetail()?.book?.id;
     if (!bid) return [];
-    const liveIds = new Set(highlights().map((h) => h.id));
-    return highlightUndoStack().filter((entry) => entry.bookId === bid && liveIds.has(entry.id));
+    return highlightUndoStack().filter((entry) => entry.bookId === bid && highlightById(entry.id) !== undefined);
   });
   effect(() => {
-    const liveIds = new Set(highlights().map((h) => h.id));
+    // 空栈时也要订阅列表，首次划线后仍会清理已删除项。
+    highlights();
     highlightUndoStack.update((stack) => {
-      const pruned = stack.filter((entry) => liveIds.has(entry.id));
+      const pruned = stack.filter((entry) => highlightById(entry.id) !== undefined);
       return pruned.length === stack.length ? stack : pruned;
     });
   });
@@ -436,7 +437,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const activeHighlightItem = computed(() => {
     const ah = activeHighlight();
     if (!ah) return null;
-    return highlights().find((h) => h.id === ah.id) ?? null;
+    return highlightById(ah.id) ?? null;
   });
   function clearActiveHighlight() {
     activeHighlight.set(null);
@@ -488,8 +489,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   }
 
   function bookHighlightPayloads(bookId: string) {
-    return highlights()
-      .filter((h) => h.sourceKind === "book" && h.sourceId === bookId)
+    return highlightsForSource(bookId)
+      .filter((h) => h.sourceKind === "book")
       .map((h) => {
         let locationCfi = "";
         let locationPage = 0;
@@ -1314,7 +1315,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     if (type === "highlightClick") {
       armTapZoneSuppression();
       const id = String(msg.id || "").trim();
-      const hit = id ? highlights().find((h) => h.id === id) : undefined;
+      const hit = id ? highlightById(id) : undefined;
       if (!hit) {
         inspectorTab.set("notes");
         inspectorVisible.set(true);
@@ -1467,7 +1468,9 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
   const matchedBookHighlight = computed(() => {
     if (!selection() || !book()) return null;
-    return findOverlappingHighlight(selectedPassage(), highlights());
+    const passage = selectedPassage();
+    const id = passage.quote.sourceId;
+    return findOverlappingHighlight(passage, id ? highlightsForSource(id) : highlights());
   });
 
   function selectedPassage(){

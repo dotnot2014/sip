@@ -1,6 +1,6 @@
 /**
  * [INPUT]: folderTree pure helpers and subscriptionManagerModel computeScopedBeforeHealth.
- * [OUTPUT]: Verifies 2-level folder flattening, scope aggregation, legacy slash preservation, cycle/depth guards, and parent-folder filtering in SubscriptionManager.
+ * [OUTPUT]: 验证大分组、特殊名称和父项晚于子项的索引。Verifies 2-level folder flattening, scope aggregation, legacy slash preservation, cycle/depth guards, and parent-folder filtering in SubscriptionManager.
  * [POS]: Unit test suite for Plan B lightweight 2-level folder hierarchy.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import {
   flattenFoldersHierarchical,
   formatFolderPathLabel,
   getChildFolders,
+  indexFolders,
   getFolderParent,
   getFolderScopeNames,
   getTopLevelFolders,
@@ -92,4 +93,16 @@ test("computeScopedBeforeHealth includes child-folder rows when filtering by par
   expect(
     computeScopedBeforeHealth(rows, [], "all", "", "设计", parents).map((r) => r.id)
   ).toEqual(["c"]);
+});
+
+test("分组索引保留子项顺序，兼容重复项、孤立项及同名对象属性", () => {
+  const names = ["子二", "子一", "子一", "constructor", "toString", "孤立", "父"];
+  const parents = { 子二: "父", 子一: "父", 孤立: "已移除" };
+  const tree = indexFolders(names, parents);
+  expect(tree.tops).toEqual(["constructor", "toString", "孤立", "父"]);
+  expect(tree.children.get("父")).toEqual(getChildFolders("父", names, parents));
+  expect(flattenFoldersHierarchical(names, parents).map(item => item.name))
+    .toEqual(["constructor", "toString", "孤立", "父", "子二", "子一"]);
+  const many = Array.from({ length: 2000 }, (_, i) => "分组" + i);
+  expect(flattenFoldersHierarchical(many, {}).map(item => item.name)).toEqual(many);
 });

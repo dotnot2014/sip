@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供链接动作与账号标签。depends on types (DiscoverPreviewTarget, DiscoveryItem, HackerBookEntry, MediaSearchResult, MediaShow, PersonalFeed, QiaomuSource, SocialSearchPerson), classifyClipboardUrl/isLikelyMediaUrl/isLikelySocialUrl from ./format, platformBadgeMeta from ./socialMeta
- * [OUTPUT]: commandSources 统一键盘、鼠标与订阅动作的目标。exports DiscoverCandidate, CommandSearchScope, normDiscoverUrl, isDiscoverSubscribed, buildLocalDiscoverCandidates, mergeRemoteDiscoverCandidates, buildLinkDirectSpec, isPersonSearchIntent, countSocialByPlatform, socialTrustTag
+ * [OUTPUT]: indexSubscriptions 保留同址首项。matchQiaomuSources 按入口字段和结果上限查找。commandSources 统一键盘、鼠标与订阅动作的目标。exports DiscoverCandidate, CommandSearchScope, normDiscoverUrl, isDiscoverSubscribed, buildLocalDiscoverCandidates, mergeRemoteDiscoverCandidates, buildLinkDirectSpec, isPersonSearchIntent, countSocialByPlatform, socialTrustTag
  * [POS]: Shared discovery normalization, deduplication, and link classification helper used by Cmd+K Spotlight and Discover flows
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -47,6 +47,42 @@ export interface LinkDirectSpec {
 
 export function normDiscoverUrl(url: string): string {
   return url.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+export function indexSubscriptions<T>(items: readonly T[], url: (item: T) => string) {
+  const index = new Map<string, T>();
+  for (const item of items) {
+    const key = normDiscoverUrl(url(item));
+    if (key && !index.has(key)) index.set(key, item);
+  }
+  return index;
+}
+
+// 保留三个入口各自的匹配字段。源对象随刷新替换，旧对象和检索文本一起回收。
+const catalogText = {
+  command: new WeakMap<QiaomuSource, string>(),
+  discover: new WeakMap<QiaomuSource, string>(),
+  browse: new WeakMap<QiaomuSource, string>(),
+};
+
+export function matchQiaomuSources(
+  sources: readonly QiaomuSource[], query: string, mode: keyof typeof catalogText, limit = Infinity,
+) {
+  const matches: QiaomuSource[] = [];
+  const cache = catalogText[mode];
+  for (const s of sources) {
+    let text = cache.get(s);
+    if (text === undefined) {
+      const name = mode === "discover" ? s.name : s.name + " " + (s.originalName ?? "");
+      const detail = mode === "command" ? s.divider : s.divider + " " + (s.description ?? "");
+      text = (name + " " + detail + " " + s.category).toLowerCase();
+      cache.set(s, text);
+    }
+    if (!text.includes(query)) continue;
+    matches.push(s);
+    if (matches.length >= limit) break;
+  }
+  return matches;
 }
 
 const showsUrlSetCache = new WeakMap<MediaShow[], Set<string>>();

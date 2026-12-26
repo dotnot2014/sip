@@ -12,11 +12,11 @@ utils/assistantPickReason.ts: 选读卡和聊天搜索共用四语推荐理由�
 utils/assistantNextStep.ts: 复制短聊带时间和地址。朗读只补来源。隐藏流式预测标记和预测文字。短划线要求回忆原词。导读与对读共用文章原句。给未读笔记标明来源。逐字核对后按原句出追问。保留符号和小数。百分比显示差值。只将新问题的作答交给模型。统一流式和中断回复的可读正文。用原句共有的短语解释显式偏好。主动导读和单篇选读按比例、因果、限制、比较、适用条件和并列作用提问。追问将短问题与练习材料分开传递。复制和朗读保留出处和试读问题。生成回忆题、筛除泄题译文并核对作答。
 utils/assistantPersonas.ts: 将内置助理映射到本地头像与口吻。
 utils/assistantThinking.ts: 为 9 位学习助理提供四语无名前缀、带冷幽默与深夜彩蛋的分拍思考文案轮播引擎。
-utils/folderTree.ts: 把分组路径整理为侧栏可展开的树。
+utils/folderTree.ts: 为侧栏与分组编辑按原序建立两级索引。
 utils/passageFocus.ts: 将归一化锚点换算成原生正文中的 UTF-16 位置。
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 区分 Pinterest 公开源和单张图片地址。识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
-utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
+utils/discoverSearch.ts: 按入口缓存目录检索文本。按地址查找首个订阅。翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
 utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: Pinterest 标记为图片平台。灯箱和图库共用缩略图地址。刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
@@ -47,7 +47,8 @@ utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无�
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、表格、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
 utils/markdownTable.ts: GFM Markdown 表格拆分与单元格规范化纯函数（忽略代码围栏、兼容转义/行内代码竖线、`\<br\>` 换行与流式未完成表头保护），供 `AiArtifactMessage` 与 `ChatMarkdownTable` 消除横向滚动条。
-utils/streamingReveal.ts: CJK 边界自适应流式吐字平滑控制器（`createStreamingReveal` / `advanceRevealLength`）与输入框打字降频信号（`markComposerTyping` / `isComposerTypingRecently`）。
+utils/motion.ts: 统一按钮、弹窗、阅读和音视频专注过渡。尊重减少动态效果。
+utils/streamingReveal.ts: 短追加即时显示。大分片在末次追加后至多四次追平。CJK 边界自适应流式吐字平滑控制器（`createStreamingReveal` / `advanceRevealLength`）与输入框打字降频信号（`markComposerTyping` / `isComposerTypingRecently`）。
 utils/scrollFollowIntent.ts: 程序滚动保护窗、NSH/DOM 滚轮归一化（`extractWheelDelta`）、顶部锚定留白与 Cindy 首屏可见保护（`computeAnchorSpacerHeight` + `MIN_VISIBLE_REPLY_OPENING_PX`）、阅读位置恢复目标（`resolveReadingRestoreTarget`）、刻度轨激活轮次（`computeActiveTurnIndex`）、悬浮回底胶囊迟滞阈值（`shouldShowJumpToBottomPill`）与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
 utils/chatInteractions.ts: 跨模态 AI 对话共享状态与纯函数工具（`createChatQueueState` 生成中排队与停止暂停队列、`formatQuotedFollowUp`/`clampQuotePreview` 回答划词引用拼接、`findChatMatches` 对话内检索、`createChatDraftStore` LRU 草稿表、`buildInterruptedReplyMarkdown`/`isInterruptedReply`/`CONTINUE_GENERATION_PROMPT` 中断与一键继续、长粘贴折叠 `shouldFoldPastedText`/`createPastedTextBlock`/`composeFinalPrompt`、`estimateChatContextUsage` 上下文容量估算、`buildMultiSelectPosterDraft` 多选长图草稿、`createPromptHistoryNav` 空框历史提问回溯、跨重启未完成恢复 `markChatInFlight`/`getInterruptedRecovery`）。
 utils/auxiliaryModelHealth.ts: 后台轻量 AI 任务健康监控与熔断冷却器（区分配置错误立即熔断与运行时滑窗 3 次提醒/5 次 60s 冷却/单次成功清零，并提供 `resolveLightestEffort` 轻量思考档降级）。
@@ -60,7 +61,7 @@ utils/useChatImageGen.ts: 读图方案跳过正文拼接。文章、音视频与
 utils/updater.ts: 按开关、安装权限和跳过记录决定下载。合并分片回调。Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: 下载和准备安装各设置一次菜单。macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
 utils/threadLedger.ts: 对话与伴读按发送编号合并历史，保留已删除记录的边界。
-utils/whatsNew.ts: 0.5.7 说明新增可选来源与原生 Markdown 修复。0.5.6 说明图标、会话、图解、订阅与剪藏。按运行版本筛选离线说明。0.5.5 的五条说明与三端候选共用词典顺序。
+utils/whatsNew.ts: 0.5.7 说明可选来源、原生 Markdown 修复和分组、划线与回复速度。0.5.6 说明图标、会话、图解、订阅与剪藏。按运行版本筛选离线说明。0.5.5 的五条说明与三端候选共用词典顺序。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
@@ -80,7 +81,7 @@ store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排�
 store/updater.ts: 检查与下载共用一把锁。阶段与传输进度分开通知。全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
 
 utils/tagSuggestions.ts: 为标注提供标签候选和笔记投影。
-utils/aiArtifacts.ts: 解析对话中的图表。生成离线画布页面。
+utils/aiArtifacts.ts: 无围栏时跳过代码解析。解析对话中的图表。生成离线画布页面。
 utils/hnSummaryStream.ts: 提取流式 JSON 中已就绪的讨论摘要。
 utils/aiMemoryPrompt.ts: 生成伴读提示与记忆模板。表单回读与主题评分共用四语分段和标题继承。
 utils/floatingPlayerPos.ts: 为悬浮播放器计算位置。

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: NSH Storage 保存书摘排版。拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights, forgetImportedFontSettings), utils/fonts (registerCustomFontNative, registeredCustomFamilies, 中英文字体预设), utils/i18n, types
- * [OUTPUT]: 封面地址包含书籍更新时间。打开在线书前核对引擎、书源和目录。文件选择器接收 DOCX、ODT、RTF。原生端转换为书库 HTML 副本。助理确认书籍可读才导航并保留返回点。书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [OUTPUT]: 书架仅接收末次刷新。等待中有书目变更则重读。封面地址包含书籍更新时间。打开在线书前核对引擎、书源和目录。文件选择器接收 DOCX、ODT、RTF。原生端转换为书库 HTML 副本。助理确认书籍可读才导航并保留返回点。书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -388,19 +388,28 @@ export async function releaseLocalBookCache(book: BookItem) {
   }
 }
 
+let shelfRequest = 0;
 export async function reloadBooks() {
+  const request = ++shelfRequest;
   booksLoading.set(true);
   try {
-    await waitForPendingBookProgressSave();
-    const res = await sipApi.listBooks();
-    books.set(res.books);
-    if (res.bookServer) bookServer.set(res.bookServer);
-    void reloadWeReadStatus();
-    void reloadWebDavStatus();
+    while (request === shelfRequest) {
+      await waitForPendingBookProgressSave();
+      if (request !== shelfRequest) return;
+      const before = books();
+      const res = await sipApi.listBooks();
+      if (request !== shelfRequest) return;
+      if (before !== books()) continue;
+      books.set(res.books);
+      if (res.bookServer) bookServer.set(res.bookServer);
+      void reloadWeReadStatus();
+      void reloadWebDavStatus();
+      return;
+    }
   } catch (e) {
-    notify(`加载书架失败：${String(e)}`, "error");
+    if (request === shelfRequest) notify(`加载书架失败：${String(e)}`, "error");
   } finally {
-    booksLoading.set(false);
+    if (request === shelfRequest) booksLoading.set(false);
   }
 }
 
@@ -521,7 +530,7 @@ export async function openBookReader(
     bookQuickPrompts.set(detail.prompts);
     return true;
   } catch (e) {
-    if (reqSeq === openBookReqSeq && (!beforeNavigate || activeChannel() === origin)) {
+    if (reqSeq === openBookReqSeq && activeChannel() === (beforeNavigate ? origin : channel)) {
       notify(`打开书籍失败：${String(e)}`, "error");
     }
     return false;

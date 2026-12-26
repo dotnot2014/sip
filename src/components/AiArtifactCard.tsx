@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), markdownTable (ParsedMarkdownTable, splitMarkdownTables), ChatMarkdownTable, streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
+ * [INPUT]: computed 缓存每次可见回复的分段与表格。depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), markdownTable (ParsedMarkdownTable, splitMarkdownTables), ChatMarkdownTable, streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
  * [OUTPUT]: 无宿主回调时按回答收集可翻页图片。统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + responsive table + Artifact renderer for Article, Media, Book, and Assistant AI Q&A)
  * [POS]: Shared AI Artifact presentation layer mounted inside all 3 AI chat panels; clicking expand opens global AiArtifactModal
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, colorScheme, effect, Image, signal, Text, View, WebView } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, effect, Image, signal, Text, View, WebView } from "nsh";
 import { TextView, type TextViewContextMenuSelectEvent, type TextViewMenuItem, type TextViewSelectionEvent } from "nsh/base";
 import { showImageContextMenu } from "../utils/mediaContextMenu";
 import { openDocumentImageLightbox, prepareDocumentImages, type ArticleImageItem } from "../utils/articleImages";
@@ -557,6 +557,7 @@ function encodeFileUrl(raw: string): string {
 }
 
 function splitChatImages(markdown: string): MessageChunk[] {
+  if (!markdown.includes("![")) return [{ kind: "text", content: markdown.trim() || markdown }];
   const out: MessageChunk[] = [];
   let lastIndex = 0;
   CHAT_IMAGE_RE.lastIndex = 0;
@@ -643,12 +644,12 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
     () => Boolean(props.streaming?.())
   );
   cleanup(() => revealed.dispose());
-  const segments = () =>
+  const segments = computed(() =>
     splitAiArtifactSegments(
       revealed.text(),
       Boolean(props.streaming?.()),
       props.cardScope?.anchorValidator
-    );
+    ));
 
   // 点击时再解析这一条回答。排除思考区、代码块和其他会话的图片。
   function openImage(event: { image: { src: string } }) {
@@ -687,14 +688,16 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
       <Each of={segments()} key="index">
         {(seg, idx) => {
           const isLast = () => idx() === segments().length - 1;
-          const chunks = () => {
-            const raw = (seg() as { kind: "text"; content: string }).content;
+          const chunks = computed(() => {
+            const part = seg();
+            if (part.kind !== "text") return [];
+            const raw = part.content;
             const prepared =
               props.streaming?.() && isLast()
                 ? repairStreamingMarkdown(raw)
                 : repairCjkBareUrls(raw);
             return splitMarkdownChunks(prepared);
-          };
+          });
           return (
             <If
               when={seg().kind === "artifact"}

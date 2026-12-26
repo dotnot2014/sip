@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [INPUT]: knowledge 按当前来源提供划线。输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
  * [OUTPUT]: 编辑本书术语，切换问答风格与多书对照。会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，问答选区浮条复用 `createAiAnswerSelectionState` 并补齐「存笔记」动作，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { highlightsForSource } from "../store/knowledge";
 import { t } from "../utils/i18n";
 import { isNetBookSourcesEnabled } from "../utils/labs";
 import { toFileUrl } from "../utils/desktopFiles";
@@ -19,7 +20,6 @@ import {
   companionPrefs,
   deleteHighlightById,
   escapeDismissTick,
-  highlights,
   notify,
   openKnowledgeHub,
   openPosterForQuote,
@@ -777,7 +777,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   let loadId=0;
   effect(()=>{
     const id=props.book().id;
-    const local=highlights().filter(h=>h.sourceKind==="book" && h.sourceId===id);
+    const local=highlightsForSource(id).filter(h => h.sourceKind === "book");
     weReadStatus();
     const ticket=++loadId;
     allNotes.set(local);

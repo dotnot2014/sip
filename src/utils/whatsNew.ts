@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
- * [OUTPUT]: 0.5.7 说明按需订阅、公众号、节目来源与原生 Markdown 修复。changelogThrough 按版本筛选离线记录。安装提示和手动查看共用四语说明。
+ * [OUTPUT]: 0.5.7 说明按需订阅、公众号、节目来源、原生 Markdown 修复与全局交互优化。changelogThrough 按版本筛选离线记录。安装提示和手动查看共用四语说明。
  * [POS]: 设置页与 appStore 共用离线版本记录。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,7 @@ const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
     ver: "v0.5.7",
     date: "2026-12-26",
     get notes() {
-      return [t("release057.blogs"), t("release057.wechat"), t("release057.media"), t("release057.runtime")];
+      return [t("release057.blogs"), t("release057.wechat"), t("release057.media"), t("release057.runtime"), t("release057.fluid")];
     },
   },
   {

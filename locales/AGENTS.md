@@ -4,7 +4,7 @@
 pinterest 提供画板筛选、图库、登录和搜索操作。
 recall 和 imageAction 提供记忆、检索和图片操作文案。
 iconShelf 提供六款图标、挑战条件和解锁提示。
-release057 说明探索发现中的博客、公众号、节目与原生 Markdown 修复。
+release057 说明探索发现中的博客、公众号、节目、原生 Markdown 修复和分组、划线与回复速度。
 release056 提供图标、会话、图解、订阅和剪藏说明。
 release055 提供 PDF 批注、术语与导出、书库与传书、Pinterest、对话与返回按钮的五条说明。
 release054 提供 Pinterest、读图、资料出处、书架和剪藏的五条说明。书架条目包含封面与同步设置修复。

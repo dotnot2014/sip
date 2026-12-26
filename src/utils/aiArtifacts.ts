@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on SipThemePalette from "./tokens"
- * [OUTPUT]: exports AiArtifact types, parseMindMapMarkdown, splitAiArtifactSegments, buildMindMapPrompt, buildVisualArtifactPrompt, and self-contained offline WKWebView HTML renderers (buildArtifactCanvasHtml) for mindmap, mermaid (pele), infographic (@antv/infographic), svg, and interactive html artifacts
+ * [OUTPUT]: 无围栏文本在流式截尾后直接返回。exports AiArtifact types, parseMindMapMarkdown, splitAiArtifactSegments, buildMindMapPrompt, buildVisualArtifactPrompt, and self-contained offline WKWebView HTML renderers (buildArtifactCanvasHtml) for mindmap, mermaid (pele), infographic (@antv/infographic), svg, and interactive html artifacts
  * [POS]: Pure parsing and offline canvas HTML engine powering inline AI Artifact cards and fullscreen interactive Lightbox across Article, Media, and Book AI Q&A
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -455,6 +455,11 @@ export function splitAiArtifactSegments(
         src = src.slice(0, lastNl + 1);
       }
     }
+  }
+
+  if (!src.includes("```") && !src.includes("~~~")) {
+    const content = src.trim();
+    return content ? [{ kind: "text", content }] : [];
   }
 
   const segments: AiMessageSegment[] = [];

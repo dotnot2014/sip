@@ -1,6 +1,6 @@
 /**
  * [INPUT]: NSH 的动画与无障碍状态、motion 动效参数和主题颜色。图标与提示来自 Icons 和 SipTooltip。
- * [OUTPUT]: SipSwitch 在深色开启时使用按钮前景色，关闭和浅色保持白色滑块。提供 SipChevron、SipPulseIcon、SipSpinIcon、SipCopyButton 和 SipCountingNumber。
+ * [OUTPUT]: 计数按目标值启动，插值帧不重启计时。SipSwitch 在深色开启时使用按钮前景色，关闭和浅色保持白色滑块。提供 SipChevron、SipPulseIcon、SipSpinIcon、SipCopyButton 和 SipCountingNumber。
  * [POS]: 设置、伴读栏和海报共用开关。整行可点击时由父级接收操作，内层只显示状态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import {
   AnimatedValue,
   cleanup,
   effect,
+  untracked,
   reduceMotion,
   signal,
   Text,
@@ -389,20 +390,21 @@ export function SipCountingNumber(props: SipCountingNumberProps) {
   effect(() => {
     const raw = props.value();
     const target = Number.isFinite(raw) ? raw : 0;
-    const from = display();
-    if (target === lastTarget && from === target) return;
+    const from = untracked(display);
+    const reduced = reduceMotion();
+    if (target === lastTarget && (from === target || (timer !== null && !reduced))) return;
     lastTarget = target;
     stop();
 
     const duration = props.durationMs ?? 380;
-    if (reduceMotion() || duration <= 0 || Math.abs(target - from) < 1) {
+    if (reduced || duration <= 0 || Math.abs(target - from) < 1) {
       display.set(target);
       return;
     }
 
     const startAt = Date.now();
     timer = setInterval(() => {
-      const t = Math.min(1, (Date.now() - startAt) / duration);
+      const t = Math.max(0, Math.min(1, (Date.now() - startAt) / duration));
       const eased = 1 - Math.pow(1 - t, 3);
       if (t >= 1) {
         stop();
