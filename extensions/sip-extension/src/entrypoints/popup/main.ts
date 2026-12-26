@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 工具栏固定状态、扩展连接状态、当前标签、页面语言探测、本地偏好与多倍率图标。
- * [OUTPUT]: Safari 可选择独立伴读窗。连接动作在站点偏好下方。极简原生菜单风弹窗：域名主标题 + 图标角连接圆点 + 本机与云端正文朗读 + 场景自适应主动作 + 统一清单 + 人话站点开关。
+ * [OUTPUT]: Safari 用方向键选择阅读动作，按系统符号显示快捷键。可选择独立伴读窗。连接动作在站点偏好下方。极简原生菜单风弹窗：域名主标题 + 图标角连接圆点 + 本机与云端正文朗读 + 场景自适应主动作 + 统一清单 + 人话站点开关。
  * [POS]: 工具栏弹窗入口。保留打开弹窗时的标签编号供伴读、剪藏与语音使用；低频设置统一去完整设置页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,7 +16,7 @@ import {
   type PageLang,
 } from "../../lib/popupModel";
 import { detectPdfOrArxivUrl } from "../../lib/readability";
-import { formatShortcut } from "../../lib/shortcuts";
+import { formatShortcut, parseCommandShortcut } from "../../lib/shortcuts";
 import { getBrowserRuntime, sendBgMessage } from "../../lib/storage";
 import {
   DEFAULT_EXT_SETTINGS,
@@ -1173,6 +1173,22 @@ function bindEvents(hiddenRules: string[]): void {
   });
 }
 
+// -- Safari 默认不一定让 Tab 停在按钮。方向键只在阅读操作内移动。 --
+if (safariExtension()) {
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const actions = Array.from(app.querySelectorAll<HTMLButtonElement>(
+      ".hero > button, .menu-list .menu-row, #btn-companion-window",
+    )).filter(button => !button.disabled && button.getClientRects().length);
+    const current = actions.findIndex(button => button === document.activeElement);
+    if (!actions.length || (current === -1 && document.activeElement !== document.body)) return;
+    const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? actions.length - 1 : current - 1;
+    event.preventDefault();
+    actions[(next + actions.length) % actions.length].focus();
+  });
+}
+
 async function init(): Promise<void> {
   const api = getBrowserRuntime();
   const commandsApi = (getBrowserRuntime() as { commands?: { getAll?: () => Promise<Array<{ name?: string; shortcut?: string }>> } } | undefined)?.commands;
@@ -1192,7 +1208,10 @@ async function init(): Promise<void> {
     commandsApiAvailable = true;
     liveShortcuts = {};
     for (const c of cmds) {
-      if (c?.name) liveShortcuts[c.name] = (c.shortcut || "").trim();
+      if (!c?.name) continue;
+      const shortcut = (c.shortcut || "").trim();
+      const parsed = safariExtension() ? parseCommandShortcut(shortcut, true) : null;
+      liveShortcuts[c.name] = parsed ? formatShortcut(parsed, true) : shortcut;
     }
   }
   status = st;

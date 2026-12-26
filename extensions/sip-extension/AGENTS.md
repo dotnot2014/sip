@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 README.md: 构建和安装双端扩展，说明悬浮球的开启和恢复、听写权限、按键、剪藏与跨书库复习。
-package.json: 固定 markdown-it 与 highlight.js。声明扩展版本以及 Chrome、Safari 和 Node 测试入口。
+package.json: 固定 markdown-it 与 highlight.js。声明扩展版本、Safari 构建修订号以及 Chrome、Safari 和 Node 测试入口。
 package-lock.json: 锁定 npm ci 的依赖版本和完整性摘要。
 tsconfig.json: 继承 WXT 类型，允许运行时导入 TypeScript 测试依赖。
 wxt.config.ts: 允许网页抽屉加载随包的文楷。按浏览器声明权限和命令。只在 Chrome 声明侧边栏。
@@ -17,7 +17,7 @@ scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标并同步 Safari 引导图
 public/yt-hook.js: 从网页播放器向隔离内容脚本转发字幕数据。
 scripts/check-manifest.mjs: 检查设置页与独立伴读窗入口。核对固定指南仅随 Chrome 打包。核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
 scripts/package-chrome.mjs: 按固定顺序和时间戳打包 Chrome ZIP。
-scripts/package-safari.sh: 核对桌面图标、引导图与 Safari 宿主。比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
+scripts/package-safari.sh: 按版本和构建修订号生成宿主与扩展的统一构建号。核对桌面图标、引导图与 Safari 宿主。比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
 scripts/build-chrome-fast.mjs: 基于 esbuild 的 Chrome MV3 增量快构器（热重构 ~12ms），支持 --watch / --if-stale / --check。
 scripts/cdp-client.mjs: 零依赖 CDP WebSocket 客户端（Node 24 原生 WebSocket），供开发守护进程与控制 CLI 共用。
 scripts/chrome-dev.mjs: 常驻隔离 Chromium + 内置 Mock Sip 桥接/夹具服务 + 增量热重载守护进程。
@@ -47,7 +47,7 @@ tests/clip-benchmark/: [网页快照与剪藏回放](tests/clip-benchmark/AGENTS
 tests/passage.node.ts: 核对署名、正文、公式去重和整页裸代码。验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion_voice_e2e.py: 使用临时 Chromium、模拟识别服务和问答流式端口。核对选区替换、取消、切页、权限与手动提问。
 tests/companionWindow.node.ts: 验证窗口绑定、重复打开、麦克风引导、模型与抽屉回退。
-tests/safari_companion_e2e.py: WebKit 加载 Safari 产物。模拟标签切换。验证四种宽度、剪藏来源和按页草稿。
+tests/safari_companion_e2e.py: WebKit 加载 Safari 产物。模拟标签切换。验证六种宽度、方向键、按键符号、剪藏来源和按页草稿。
 tests/companion.node.ts: 验证抽屉换边时保留草稿。驱动侧栏和伴读按钮。验证对读与单句上下文隔离。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/youtubeTimeline.node.ts: 验证分屏、词级时间、译轨、单集链接和剪藏回执。
 tests/youtube_e2e.py: Chromium 模拟播放器与回环服务，核对切页、拖动、字号、保存和重试。

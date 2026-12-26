@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: 桌面 ICNS、浏览器图标、WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
+# [INPUT]: 桌面 ICNS、浏览器图标、package.json 的版本和重构建序号、WXT 的 Safari MV2 产物与随库 Xcode 工程。公证模式额外读取签名环境变量。
 # [OUTPUT]: 宿主和扩展使用同一版本与递增构建号。默认生成未签名测试包。显式公证后重新压缩已装订的应用。
 # [POS]: 核对图标后封装 Safari 宿主和扩展。安装需要单独选择。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -37,6 +37,10 @@ npm run build:safari
 VERSION="$(node -p "require('./package.json').version")"
 # 宿主与 appex 必须同时递增，避免系统保留旧版脚本。
 BUILD_NUMBER="$(node -p "require('./package.json').version.split('.').reduce((v,n)=>v*100+Number(n),0)")"
+# 同一版本的公证修订递增尾段。下个补丁版本会自动提升首段。
+REVISION="$(node -p "require('./package.json').safariBuildRevision ?? 0")"
+[[ "$REVISION" =~ ^(0|[1-9][0-9]?)$ ]] || { echo 'Safari 构建修订号应为 0 到 99' >&2; exit 1; }
+if [[ "$REVISION" != 0 ]]; then BUILD_NUMBER="$BUILD_NUMBER.$REVISION"; fi
 BUILD_DIR="$PWD/safari-app/build"
 PROJ="safari-app/Sip Extension/Sip Extension.xcodeproj"
 BUILT_APP="$BUILD_DIR/Build/Products/Release/Sip Extension.app"

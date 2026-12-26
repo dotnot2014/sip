@@ -172,6 +172,8 @@ SIP_EXT_EVIDENCE="$(mktemp -d)" SIP_MV3_E2E_PYTHON="$(command -v python3)" \
 
 ## 在 Safari 中使用伴读
 
+打开工具栏弹窗后，用上下方向键选择阅读操作，按回车执行。窄窗优先显示操作名称。
+
 - **网页伴读**　按 `⌥⇧B` 打开或收起。拖动边缘调宽，双击换边。聚焦边缘后可用方向键调宽、回车换边。
 - **独立窗口**　点工具栏 Sip →「独立窗口」。在原窗口切换标签，伴读会跟随当前网页。切回时可继续原来的提问。独立窗口按来源窗口打开，关掉原窗口时一并关闭。无法创建窗口时会尝试在网页内打开。
 - **权限**　只需允许访问想读的网站。若无法听写，请检查 Safari 的网站麦克风权限和系统设置中的麦克风权限。连接桌面端的入口在弹窗底部。
@@ -179,6 +181,8 @@ SIP_EXT_EVIDENCE="$(mktemp -d)" SIP_MV3_E2E_PYTHON="$(command -v python3)" \
 用 `python3 tests/safari_companion_e2e.py` 检查 Safari 构建产物。需要 Playwright 与 WebKit。测试在 WebKit 中模拟扩展接口，覆盖不同宽度、跨页草稿和剪藏来源。Safari 网站授权、原生窗口和系统快捷键需在 Safari 中另验。
 
 ## Safari 宿主
+
+同一扩展版本需要重新公证时，递增 `package.json` 中的 `safariBuildRevision`。宿主和插件共用构建号，例如 0.4.1 的第 1 次修订为 401.1。
 
 在装有完整 Xcode 的 Mac 上运行 `npm run package:safari`。默认仅生成未签名的通用应用，路径为 `safari-app/build/Build/Products/Release/Sip Extension.app`。
 
