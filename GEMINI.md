@@ -4,12 +4,12 @@ Native Shell (nsh 0.11.1) + TSX (Solid Signals) + Embedded WKWebView Book Engine
 <directory>
 .github/ - Windows 在原生窗口检查图标切换、草稿恢复、四语放大剪藏栏、听写按钮、同主题续读、重复引文定位与助理窄窗。所有者推送 main 后并行派发 Windows 和 Linux 构建。回执绑定触发提交。Windows 解压并启动验证。候选任务只生成 CI 产物。本机验收后委托云端复制八件草稿附件。仅 release.sh 复验并统一公开。
 docs/ - ASSISTANT-CONTEXT.md 说明会话、记忆和图片的边界。提供外部书库插件接入指南。发布与 Apple 公证手册（RELEASING.md）、SQLite 性能基线（perf/baseline.md）及 README 使用的界面截图和海报样张。
-postmortem/ - 编号事故复盘与红线索引（PM-001–005），排查或改动回环 HTTP、流式对话状态、FTS5、NSH 缓存与学习助理连续性前先行查阅。
+postmortem/ - 编号事故复盘与红线索引（PM-001–006），排查或改动回环 HTTP、流式对话状态、FTS5、NSH 缓存、学习助理连续性或跨平台应用图标留白前先行查阅。
 locales/ - NSH 编译简体中文、繁体中文、英文和日文词典。I18n.test.ts 核对键和参数。
 licenses/ - 随源码分发的第三方许可。NOTICE.md 说明来源。
 tests/ - 验证两万条划线、两千个分组与乱序回执。核对新书标记、续读卡片与书源入口。用合成语音回执验证听写和草稿隔离。验证会话草稿、图标切换与解锁。验证四语短答与原段回跳。以合成书库验证偏好重排、填空核对和重复引文定位。Windows 原生窗口检查剪藏窄栏。覆盖收藏跨页查找、跨栏撤销和迟到响应。覆盖栏目往返、长文续读、写入失败与节目检索恢复。验证窄窗阅读、两千个订阅和跨来源搜索。覆盖长文双语、缺段重试、检索过期响应、批量操作失败与文章已读范围。本地订阅、播放器、大书架、随机漫步、选文工具与核心数据可靠性（退出刷盘串行、短文零阻塞、分页与短词召回）回归测试。使用独立合成数据。
 design-previews/ - 本地设计样机及选型记录。客户端不打包样机。
-assets/ - assistant-avatars/ 提供可切换的助理头像。fonts/ 保存默认字体和三款离线字样。像素书友图集和鲜橘歪头猫。app-icons/ 提供五款可选图标。AppIcon.icon 保存原图与系统遮罩。app-icon.png 供 NSH 打包。sip-logo.png 供应用内显示。
+assets/ - assistant-avatars/ 提供可切换的助理头像。fonts/ 保存默认字体和三款离线字样。像素书友图集和鲜橘歪头猫。app-icons/ 提供五款可选图标。AppIcon.icon 保存原图与系统遮罩。app-icon.png 供 macOS 打包（保留 824/1024 透明边距）。app-icon-desktop.png 供 Windows/Linux 打包（1024 满画布圆角）。sip-logo.png 供应用内显示。
 book-engine/ - 离线渲染公式、定位图表引用和绘制 PDF 批注。构建 Joka 离线画布和海报样张。Offline esbuild bundler compiling Foliate.js, PDF.js (44 CMaps + WASM), Text-Book, and Kindle EPUB→AZW3 converter into `ext/sip-native/assets/book-engine/`
 extensions/ - Chrome 首装引导固定橙底歪头猫。支持独立阅读、云端朗读、流式伴读与双语字幕。扩展经握手交付已圈定的网页正文。独立评测对照最终 Markdown。Sip 扩展 0.4.0 的侧栏和网页抽屉共用选文讲解、划线对读、听写预览与本机语音。工具栏按倍率提供歪头猫。两版译文可切换。手动改译和批注独立保存。共用网页双语、批注、伴读与剪藏。划词引擎可单独设置或跟随网页。Chrome 使用 MV3 侧栏。Safari 使用 MV2 与原生安装引导。
 ext/subcast-core/ - picks.json 保存可选播客和视频的订阅地址。Claude 进程按轮隔离。云端和本机协议只给本轮问题附图。跟读和助手听写互斥采集。听写只使用本机模型或指定的云服务。内嵌 OAR 本机客户端。Windows 创建进程时同时隐藏窗口并绑定作业。通过固定版本的 OAR 管理本机 CLI 进程和会话。三款官方 Index 翻译模型按输入限长分批，校验输出截断与行序。Vendored standalone media/podcast/YouTube/ASR/TTS/AI/vocab core crate (synced with SubCast v0.3.28 + QuickJS-ng/BgUtil PO-Token YouTube extraction, cloud+local shadowing, dynamic proxy refresh, and fast multi-engine free translation with Microsoft Edge / Google2 / Google / Yandex / DeepL Free + 5-min endpoint cooldowns, with `assets/logo.png` so Sip builds with zero sibling-repo dependencies)

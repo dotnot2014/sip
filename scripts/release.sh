@@ -202,7 +202,7 @@ if [[ "$MODE" == "ota" && "$FORCE_OTA" != "1" ]]; then
   # 原生代码、图标、签名权限与 nsh.json 配置改动需要完整应用更新。
   LAST_APP_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Ev '(-ota\.|-beta)' | head -n 1 || true)"
   if [[ -n "$LAST_APP_TAG" ]]; then
-    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/AppIcon.icon scripts/macos_sign.py 2>/dev/null || true)"
+    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/app-icon-desktop.png assets/AppIcon.icon scripts/macos_sign.py 2>/dev/null || true)"
     NSH_JSON_NON_VER_CHANGED="$(python3 - "$LAST_APP_TAG" <<'PY'
 import json, subprocess, sys
 tag = sys.argv[1]

@@ -3,7 +3,8 @@
 
 - AppIcon.icon/ — 图标源包。icon.json 定位鲜橘猫 Assets/Mark.svg。
 - app-icons/ — 经典 S 和四款解锁图标。见 [图标清单](app-icons/AGENTS.md)。
-- app-icon.png — macOS 渲染图保留透明边距。nsh.json 读取此图。
+- app-icon.png — macOS 渲染图（1024×1024 保留 100px 透明边距，底板占 824/1024）。仅用于 `nsh.json` 的 `icon.macos`。
+- app-icon-desktop.png — Windows / Linux 桌面端满画布圆角图（1024×1024，由 `AppIcon.icon` 经 `ictool` 导出，四角透明）。用于 `nsh.json` 的 `icon.windows` 与 `icon.linux`（见 PM-006）。
 - app-icon.icns — NSH 从 app-icon.png 编译的多尺寸图标。
 - sip-pixel-friends.png — 18 个书友与 2 帧闭眼插画。PixelFriends.ts 记录取图区。
 - sip-paper.png — 使用指南的透明双色纸纹。叠加在正文纸面上。
