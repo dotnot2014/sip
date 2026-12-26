@@ -6,7 +6,7 @@ Use Chinese or English. Describe the user-visible change, include checks and use
 
 ## 开发与测试
 
-按 [README](README.md#从源码运行) 准备环境。`subcast-core` 与离线词典已内嵌在本仓库 `ext/subcast-core/` 与 `ext/sip-native/assets/dict/en.json`，无需克隆相邻 `../subcast` 目录。使用 Rust 1.99.1、NSH 0.9.0、CMake 和 Xcode 命令行工具。缺少 Rust 工具链时执行 `rustup toolchain install 1.99.1`。
+按 [README](README.md#从源码运行) 准备环境。`subcast-core` 与离线词典已内嵌在本仓库 `ext/subcast-core/` 与 `ext/sip-native/assets/dict/en.json`，无需克隆相邻 `../subcast` 目录。使用 Rust 1.99.1、NSH 0.11.1、CMake 和 Xcode 命令行工具。缺少 Rust 工具链时执行 `rustup toolchain install 1.99.1`。
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.99.1

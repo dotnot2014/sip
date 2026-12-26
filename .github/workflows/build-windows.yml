@@ -1,4 +1,4 @@
-# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.11.1 的 runner 配置。
 # [OUTPUT]: 截图检查四语 115% 字号的剪藏窄栏与听写控件。原生窗口核对会话草稿和图标解锁。运行原文分句与定位回归。独立构建原生测试窗口，留存同主题续读、剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开收起、四语重答、前后文、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  NSH_VERSION: v0.10.1
+  NSH_VERSION: v0.11.1
   # rust-cache 会设置此值。命中原生程序时也须使用同一编译环境。
   CARGO_INCREMENTAL: "0"
   PYTHONUTF8: "1"
@@ -135,21 +135,25 @@ jobs:
         run: python scripts/check-build-cache.py before ${{ matrix.task }}
 
       - name: Install Native Shell (nsh)
+        env:
+          NSH_WINDOWS_SHA256: 1fd76c6694523373cdcc0e7fdc9c9c18d3e8d4e8bd88e7c925d0a51134435be6
         shell: pwsh
         run: |
-          irm https://nsh.dev/install.ps1 | iex
-          $nshDirs = @(
-            "$env:USERPROFILE\.local\bin",
-            "$env:USERPROFILE\.nsh\bin",
-            "$env:LOCALAPPDATA\nsh\bin"
-          )
-          foreach ($d in $nshDirs) {
-            if (Test-Path "$d\nsh.exe") {
-              Add-Content -Path $env:GITHUB_PATH -Value $d
-              $env:PATH = "$d;$env:PATH"
-            }
+          $archive = "nsh-windows-x86_64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP $archive
+          $url = "https://github.com/longbridge/nsh/releases/download/$env:NSH_VERSION/$archive"
+          curl.exe -fsSL --retry 3 --max-time 180 --connect-timeout 15 $url -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "NSH download failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:NSH_WINDOWS_SHA256) {
+            throw "NSH checksum mismatch"
           }
-          nsh --version
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+          $install = Join-Path $env:USERPROFILE '.nsh'
+          Move-Item (Join-Path $env:RUNNER_TEMP 'nsh') $install
+          $bin = Join-Path $install 'bin'
+          $env:PATH = "$bin;$env:PATH"
+          if ("v$((nsh --version).Split(' ')[1])" -ne $env:NSH_VERSION) { throw "NSH version mismatch" }
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
 
       - name: Prepare sample book catalog
         shell: pwsh

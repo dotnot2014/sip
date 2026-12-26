@@ -1,5 +1,5 @@
 # Sip (细品) - Native AI Information Learning Client (RSS + Video/Podcast + Ebooks + Transcription)
-Native Shell (nsh 0.10) + TSX (Solid Signals) + Embedded WKWebView Book Engine (`foliate-js` + `pdfjs-dist` + `marked`) + Rust (`ext/sip-native` + `subcast-core`) + SQLite + Lucide (`nsh-icon-lucide`)
+Native Shell (nsh 0.11.1) + TSX (Solid Signals) + Embedded WKWebView Book Engine (`foliate-js` + `pdfjs-dist` + `marked`) + Rust (`ext/sip-native` + `subcast-core`) + SQLite + Lucide (`nsh-icon-lucide`)
 
 <directory>
 .github/ - Windows 在原生窗口检查图标切换、草稿恢复、四语放大剪藏栏、听写按钮、同主题续读、重复引文定位与助理窄窗。所有者推送 main 后并行派发 Windows 和 Linux 构建。回执绑定触发提交。Windows 解压并启动验证。候选任务只生成 CI 产物。本机验收后委托云端复制八件草稿附件。仅 release.sh 复验并统一公开。
